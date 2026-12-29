@@ -1,0 +1,108 @@
+A menu entry chosen by its title (GRUB 2.14): «default» looks for the title first — a name that starts with a digit
+(«95 Games») was read as entry number 95, and then the FIRST entry was started.  New command «menuhas TITLE»: the GRUB of an
+OS Adapter install starts a machine without its menu only when that machine is in it.
+docs/platform/DESIGN-INSTALL-LAYOUT.md §own-grub.
+
+--- a/grub-core/normal/main.c
++++ b/grub-core/normal/main.c
+@@ -592,7 +592,8 @@
+   return 0;
+ }
+ 
+-static grub_command_t cmd_clear, cmd_normal, cmd_normal_exit;
++grub_err_t grub_cmd_menuhas (struct grub_command *cmd, int argc, char **args);	/* menu.c */
++static grub_command_t cmd_clear, cmd_normal, cmd_normal_exit, cmd_menuhas;
+ 
+ static void (*grub_xputs_saved) (const char *str);
+ static const char *features[] = {
+@@ -630,6 +631,9 @@
+     grub_register_command ("clear", grub_mini_cmd_clear,
+ 			   0, N_("Clear the screen."));
+ 
++  cmd_menuhas = grub_register_command ("menuhas", grub_cmd_menuhas, N_("TITLE"),
++				       N_("Is there a menu entry with this title?"));
++
+   grub_set_history (GRUB_DEFAULT_HISTORY_SIZE);
+ 
+   grub_register_variable_hook ("pager", 0, grub_env_write_pager);
+@@ -684,6 +688,7 @@
+   grub_register_variable_hook ("color_highlight", NULL, NULL);
+   grub_fs_autoload_hook = 0;
+   grub_unregister_command (cmd_clear);
++  grub_unregister_command (cmd_menuhas);
+   grub_unregister_command (cmd_normal);
+   grub_unregister_command (cmd_normal_exit);
+ }
+--- a/grub-core/normal/menu.c
++++ b/grub-core/normal/menu.c
+@@ -489,6 +489,31 @@
+ }
+ 
+ 
++/* The entry with this title or id, or -1.  */
++static int
++find_entry (grub_menu_t menu, const char *val)
++{
++  grub_menu_entry_t e;
++  int i;
++
++  for (i = 0, e = menu->entry_list; e; i++, e = e->next)
++    if (menuentry_eq (e->title, val) || menuentry_eq (e->id, val))
++      return i;
++  return -1;
++}
++
++/* menuhas TITLE — true when the menu read so far has such an entry.  */
++grub_err_t grub_cmd_menuhas (struct grub_command *cmd, int argc, char **args);
++grub_err_t
++grub_cmd_menuhas (struct grub_command *cmd __attribute__ ((unused)), int argc, char **args)
++{
++  grub_menu_t menu = grub_env_get_menu ();
++
++  if (argc == 1 && menu && find_entry (menu, args[0]) >= 0)
++    return GRUB_ERR_NONE;
++  return grub_error (GRUB_ERR_TEST_FAILURE, N_("false"));
++}
++
+ /* Get the entry number from the variable NAME.  */
+ static int
+ get_entry_number (grub_menu_t menu, const char *name)
+@@ -500,33 +525,15 @@
+   if (! val)
+     return -1;
+ 
++  /* The title first: "95 Games" is a name, not entry 95.  */
++  entry = find_entry (menu, val);
++  if (entry >= 0)
++    return entry;
++
+   grub_error_push ();
+ 
+   entry = (int) grub_strtoul (val, 0, 0);
+ 
+-  if (grub_errno == GRUB_ERR_BAD_NUMBER)
+-    {
+-      /* See if the variable matches the title of a menu entry.  */
+-      grub_menu_entry_t e = menu->entry_list;
+-      int i;
+-
+-      grub_errno = GRUB_ERR_NONE;
+-
+-      for (i = 0; e; i++)
+-	{
+-	  if (menuentry_eq (e->title, val)
+-	      || menuentry_eq (e->id, val))
+-	    {
+-	      entry = i;
+-	      break;
+-	    }
+-	  e = e->next;
+-	}
+-
+-      if (! e)
+-	entry = -1;
+-    }
+-
+   if (grub_errno != GRUB_ERR_NONE)
+     {
+       grub_errno = GRUB_ERR_NONE;

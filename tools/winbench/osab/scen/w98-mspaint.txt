@@ -1,0 +1,48 @@
+# W98: mspaint x40 (12-12 HV crash repro - illegal operation in round2 of w98-wins)
+log logon
+sleep 20000
+marker ff00ff 1500
+log loop
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+marker 00ffff 1500
+sleep 2000
+poweroff

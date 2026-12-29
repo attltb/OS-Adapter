@@ -1,0 +1,42 @@
+{
+ "name": "box-dos-cirrus-busy",
+ "date": "20261218-1700",
+ "kind": "manual",
+ "host": {
+  "os": "Windows",
+  "kernel": "10.0.19045",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.9,
+  "id": "amd-ryzen-3-2200g-windows"
+ },
+ "cond": {
+  "commit": "01ae4c37",
+  "dirty": false
+ },
+ "axes": {
+  "ours-JIT_ONLY": {
+   "values": {
+    "doom1 fps ↑": [295.2],
+    "doom2 fps ↑": [291.4],
+    "heretic fps ↑": [755.9],
+    "pcpb fps ↑": [751.6],
+    "quake fps ↑": [191.1],
+    "quaked2 fps ↑": [193.7]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HYBRID": {
+   "values": {
+    "doom1 fps ↑": [282.9],
+    "doom2 fps ↑": [280.9],
+    "heretic fps ↑": [755.9],
+    "pcpb fps ↑": [758.2],
+    "quake fps ↑": [171.4],
+    "quaked2 fps ↑": [168.5]
+   },
+   "runs": ["r1"]
+  }
+ },
+ "note": "박스 러너 (wbox · Manager → Start) · 바쁨 (논리 CPU 마다 고정 부하 · busy.ps1) · 표시 노브 없음 · 각 1 판 · box-check.sh 와 같은 장면 · Cirrus HV 는 뺌 (13h 창 · 판이 20 분 넘음)"
+}

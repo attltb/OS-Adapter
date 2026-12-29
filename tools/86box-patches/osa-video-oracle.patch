@@ -1,0 +1,246 @@
+diff --git a/src/include/86box/video.h b/src/include/86box/video.h
+index 77f3d4c..ac18b5e 100644
+--- a/src/include/86box/video.h
++++ b/src/include/86box/video.h
+@@ -139,6 +139,15 @@ typedef struct monitor_t {
+     int                      mon_video_timing_write_l;
+     int                      mon_overscan_x;
+     int                      mon_overscan_y;
++    /* Where the ACTIVE IMAGE starts inside target_buffer.  This is NOT
++       (mon_overscan_[xy] >> 1): that halving assumes the top border equals the
++       bottom one, and a CRTC is free to program them differently (a Cirrus
++       640x480 gives 8 rows on top and 0 below).  svga_doblit draws the border
++       at rows 0..y_add-1 and blits from y_add, so y_add is the origin; the
++       halved value is a leftover of USE_OLD_CALCULATION.  -1 = the card did not
++       publish one, fall back to the old halving. */
++    int                      mon_img_xoffs;
++    int                      mon_img_yoffs;
+     int                      mon_force_resize;
+     int                      mon_fullchange;
+     int                      mon_changeframecount;
+diff --git a/src/unix/sdl_monitor.c b/src/unix/sdl_monitor.c
+index 8747fd8..5fe14df 100644
+--- a/src/unix/sdl_monitor.c
++++ b/src/unix/sdl_monitor.c
+@@ -208,6 +208,26 @@ monitor_execute_line(char *line)
+             ++monitors[0].mon_screenshots_raw;
+             endblit();
+             device_force_redraw();
++        } else if (strncasecmp(xargv[0], "vramdump", 8) == 0 && cmdargc >= 2) {
++            /* OS-Adapter oracle: dump primary SVGA VRAM to a raw file for
++             * before/after byte-diff against our emulator (Cirrus drag/tear
++             * comparisons).  Impl lives in vid_svga.c (svga_t defined). */
++            extern void svga_dump_vram(const char *fn);
++            svga_dump_vram(xargv[1]);
++        } else if (strncasecmp(xargv[0], "geomdump", 8) == 0 && cmdargc >= 2) {
++            /* OS-Adapter oracle: dump the DERIVED scan-out geometry (rowoffset,
++             * hdisp, bpp) beside the registers it came from — the A/B channel
++             * for "same VRAM bytes, different picture". */
++            extern void svga_dump_geom(const char *fn);
++            svga_dump_geom(xargv[1]);
++        } else if (strncasecmp(xargv[0], "blkarm", 6) == 0) {
++            /* OS-Adapter blkring: start a fill-once block-start trace. */
++            extern void osa_blkring_arm(void);
++            osa_blkring_arm();
++        } else if (strncasecmp(xargv[0], "blkdump", 7) == 0 && cmdargc >= 2) {
++            /* OS-Adapter blkring: dump captured block-start trace to a file. */
++            extern void osa_blkring_dump(const char *fn);
++            osa_blkring_dump(xargv[1]);
+         } else if (strncasecmp(xargv[0], "pause", 5) == 0) {
+             plat_pause(dopause ^ 1);
+             printf("%s", dopause ? "Paused.\n" : "Unpaused.\n");
+@@ -355,16 +375,29 @@ void
+ monitor_thread(UNUSED(void *param))
+ {
+ #if !defined(USE_CLI)
+-    if (isatty(fileno(stdin)) && isatty(fileno(stdout))) {
++    /* OS-Adapter: the upstream gate was `isatty(stdin) && isatty(stdout)`, which
++     * disables the monitor console under headless piping.  tools/86run.sh drives
++     * the console over a FIFO (non-tty stdin) for scripted capture (vramdump /
++     * screenshot), so run the loop whenever stdin exists — readline + prompt
++     * only in the true interactive (tty) case, plain fgets otherwise. */
++    int mon_tty = isatty(fileno(stdin)) && isatty(fileno(stdout));
++    {
+         char  *line = NULL;
+ 
+-        printf(EMU_NAME " monitor console.\n");
++        /* OS-Adapter: a non-tty stdin (86run.sh's FIFO) is fully buffered by
++         * default, so fgets() blocks until ~4KB or EOF and a single-line command
++         * never arrives.  Unbuffer it so each line is delivered immediately. */
++        if (!mon_tty)
++            setvbuf(stdin, NULL, _IONBF, 0);
++
++        if (mon_tty)
++            printf(EMU_NAME " monitor console.\n");
+         while (!exit_event) {
+             if (feof(stdin))
+                 break;
+ 
+ #    ifdef ENABLE_READLINE
+-            if (f_readline) {
++            if (mon_tty && f_readline) {
+                 line = f_readline("(" EMU_NAME ") ");
+                 monitor_execute_line(line);
+                 free(line);
+@@ -372,7 +405,8 @@ monitor_thread(UNUSED(void *param))
+ #    endif
+                 char tmp[1024] = { 0 };
+ 
+-                printf("(" EMU_NAME ") ");
++                if (mon_tty)
++                    printf("(" EMU_NAME ") ");
+                 line = fgets(tmp, sizeof(tmp), stdin);
+ 
+                 monitor_execute_line(line);
+diff --git a/src/video/vid_cl54xx.c b/src/video/vid_cl54xx.c
+index 94cbc6f..44df4a6 100644
+--- a/src/video/vid_cl54xx.c
++++ b/src/video/vid_cl54xx.c
+@@ -1156,6 +1156,14 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
+             old                       = svga->crtc[svga->crtcreg];
+             svga->crtc[svga->crtcreg] = val;
+ 
++            /* OSA mode-set blkring trigger: CRTC[0x12]=0xdf (480 lines) in
++             * protected mode = 640x480x16 desktop mode-set. */
++            if (svga->crtcreg == 0x12 && val == 0xdf &&
++                (cpu_cur_status & CPU_STATUS_PMODE) && !(cpu_cur_status & CPU_STATUS_V86)) {
++                extern void osa_blkring_trigger(const char *why);
++                osa_blkring_trigger("modeset");
++            }
++
+             if (svga->crtcreg == 0x11) {
+                 if (!(val & 0x10)) {
+                     if (gd54xx->vblank_irq > 0)
+diff --git a/src/video/vid_svga.c b/src/video/vid_svga.c
+index 31596a2..e16325f 100644
+--- a/src/video/vid_svga.c
++++ b/src/video/vid_svga.c
+@@ -82,6 +82,79 @@ svga_get_pri(void)
+     return svga_pri;
+ }
+ 
++/* OS-Adapter: raw VRAM dump for the byte-exact A/B against our own `vramdump`.
++ * Driven from the SDL monitor (`vramdump <file>`), which declares it extern at
++ * its call site.  Restored after an accidental `git checkout` of this file
++ * wiped it — it is a local customisation of this tree, not upstream 86Box. */
++void
++svga_dump_vram(const char *fn)
++{
++    svga_t *svga = svga_get_pri();
++    FILE   *f;
++
++    if ((svga == NULL) || (svga->vram == NULL))
++        return;
++    f = fopen(fn, "wb");
++    if (f == NULL)
++        return;
++    fwrite(svga->vram, 1, svga->vram_max, f);
++    fclose(f);
++}
++
++/* OS-Adapter: dump the DERIVED scan-out geometry next to the registers it was
++ * derived from.  A VRAM A/B says the two emulators hold the same bytes; it
++ * cannot say how each one WALKS them, and that is the open question when the
++ * bytes agree and the pictures do not.  Same local-customisation status as
++ * svga_dump_vram above. */
++void
++svga_dump_geom(const char *fn)
++{
++    svga_t *svga = svga_get_pri();
++    FILE   *f;
++
++    if (svga == NULL)
++        return;
++    f = fopen(fn, "w");
++    if (f == NULL)
++        return;
++    fprintf(f, "rowoffset=%d pitch(<<3)=%d hdisp=%d dispend=%d bpp=%d "
++               "interlace=%d linedbl=%d dots_per_clock=%d\n",
++            svga->rowoffset, svga->rowoffset << 3, svga->hdisp, svga->dispend,
++            svga->bpp, svga->interlace, svga->linedbl, svga->dots_per_clock);
++    fprintf(f, "CR13=%02x CR1B=%02x CR14=%02x CR17=%02x CR09=%02x CR01=%02x "
++               "CR12=%02x CR1A=%02x CR1D=%02x CR0C=%02x CR0D=%02x\n",
++            svga->crtc[0x13], svga->crtc[0x1b], svga->crtc[0x14], svga->crtc[0x17],
++            svga->crtc[0x09], svga->crtc[0x01], svga->crtc[0x12], svga->crtc[0x1a],
++            svga->crtc[0x1d], svga->crtc[0x0c], svga->crtc[0x0d]);
++    fprintf(f, "SR01=%02x SR07=%02x memaddr_latch=%x vram_display_mask=%x "
++               "vram_mask=%x scrblank=%d attr_pal_en=%d\n",
++            svga->seqregs[0x01], svga->seqregs[0x07], svga->memaddr_latch,
++            svga->vram_display_mask, svga->vram_mask, svga->scrblank,
++            svga->attr_palette_enable);
++    /* OS-Adapter: the two ATTRIBUTE-controller terms the indexed renderer folds
++     * into every pixel, plus what svga_poll DERIVED from them this frame.  A
++     * geometry dump without these cannot answer "same bytes, different picture"
++     * when the difference is per-pixel rather than per-address: AR13 drives
++     * scrollcache/half_pixel (which mixes adjacent bytes' nibbles) and AR10
++     * bit 3 drives the blink substitution (which rewrites bits 3 and 7 of an
++     * 8-bit index).  Both are invisible in the CRTC/SEQ lines above. */
++    fprintf(f, "AR10=%02x AR13=%02x AR12=%02x scrollcache=%d half_pixel=%d "
++               "blink=%d disable_blink=%d dac_mask=%02x\n",
++            svga->attrregs[0x10], svga->attrregs[0x13], svga->attrregs[0x12],
++            svga->scrollcache, svga->half_pixel, svga->blink,
++            svga->disable_blink, svga->dac_mask);
++    fprintf(f, "render=%s gdcreg5=%02x gdcreg6=%02x seqregs4=%02x "
++               "packed_chain4=%d chain4=%d\n",
++            svga->render == svga_render_8bpp_highres ? "8bpp_highres"
++          : svga->render == svga_render_8bpp_lowres  ? "8bpp_lowres"
++          : svga->render == svga_render_text_80      ? "text_80"
++          : svga->render == svga_render_text_40      ? "text_40"
++          : svga->render == svga_render_blank        ? "blank" : "other",
++            svga->gdcreg[5], svga->gdcreg[6], svga->seqregs[4],
++            svga->packed_chain4, svga->chain4);
++    fclose(f);
++}
++
+ void
+ svga_set_poll(svga_t *svga)
+ {
+@@ -2215,6 +2288,14 @@ svga_doblit(int wx, int wy, svga_t *svga)
+         }
+     }
+ 
++    /* Publish where the image actually begins in target_buffer — the same
++       origin the border loops above used, after the line-doubling adjustment.
++       A consumer that reads the buffer directly (the unit tester) would
++       otherwise have to guess it from the overscan total, and that guess is
++       wrong whenever the top and bottom borders differ. */
++    svga->monitor->mon_img_xoffs = svga->left_overscan;
++    svga->monitor->mon_img_yoffs = svga->y_add;
++
+     video_blit_memtoscreen_monitor(x_start, y_start, svga->monitor->mon_xsize + x_add, svga->monitor->mon_ysize + y_add, svga->monitor_index);
+ 
+     if (svga->vertical_linedbl)
+diff --git a/src/video/video.c b/src/video/video.c
+index 600e597..475a698 100644
+--- a/src/video/video.c
++++ b/src/video/video.c
+@@ -810,6 +810,8 @@ video_monitor_init(int index)
+     monitors[index].mon_blit_data_ptr->monitor_index     = index;
+     monitors[index].mon_pal_lookup                       = calloc(sizeof(uint32_t), 256);
+     monitors[index].mon_cga_palette                      = calloc(1, sizeof(int));
++    monitors[index].mon_img_xoffs                        = -1;
++    monitors[index].mon_img_yoffs                        = -1;
+     monitors[index].mon_force_resize                     = 1;
+     monitors[index].mon_vid_type                         = VIDEO_FLAG_TYPE_NONE;
+     monitors[index].mon_dpms                             = 0;
+
+--- a/src/video/vid_svga.c
++++ b/src/video/vid_svga.c
+@@
++/* OS-Adapter: 0x3DA / 0x3BA Input-Status-1 read counter.
++ * The A/B channel for "how much does the guest spin on the retrace bit".  Our
++ * side counts the same event (vga_regs.c g_dbg_3da_reads / the VGA trace's
++ * POLL record); without the same number from the reference there is no way to
++ * tell an authentic driver busy-wait from one our timing made pathological.
++ * Measured 2026-08-01: 1024x768 interlaced, mouse moving = 908,617 reads/s on
++ * the reference, 0 at idle and 0 in every non-interlaced mode. */
++uint64_t osa_3da_reads = 0;
++
+ /* the svga_dump_vram / svga_dump_geom helpers follow */
+@@ svga_in(), case 0x3da:
+         case 0x3da:
++            osa_3da_reads++;            /* OS-Adapter oracle counter */
+             svga->attrff = 0;
+@@ svga_dump_geom()
++    fprintf(f, "osa_3da_reads=%llu\n", (unsigned long long) osa_3da_reads);
+     fprintf(f, "rowoffset=%d pitch(<<3)=%d hdisp=%d dispend=%d bpp=%d "

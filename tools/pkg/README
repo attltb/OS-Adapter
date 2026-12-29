@@ -1,0 +1,35 @@
+OS Adapter — runs operating systems that predate UEFI on this computer, as a boot entry.
+
+The easy way: run «Installer (OS Adapter)» (osa-setup) from the applications menu.
+
+Or the command line — set up an install folder (a folder on a volume of this computer; machines and disk images live there):
+    sudo osa-install volumes
+    sudo osa-install install --payload /usr/share/os-adapter/payload --dest /var/lib/os-adapter
+Then reboot and choose «OS Adapter Manager» in the GRUB menu, or «OS Adapter» in the computer's own boot menu (often F8,
+F11 or F12).  --grub-menu no leaves this Linux's GRUB menu alone: only the computer's own boot menu gets an entry.
+A boot USB instead (ERASES the stick):
+    sudo osa-install disks
+    sudo osa-install usb --device /dev/sdX --payload /usr/share/os-adapter/payload --yes
+
+OS Adapter installed from another system on this computer (Windows, another Linux, a boot USB): only record its folder for the
+Manager here — its boot entries stay as they are, also when this package is removed («Install the management programs only»):
+    sudo osa-install bundle --dest "/media/you/Drive/OS Adapter"
+
+Updates: OS Adapter updates itself — when the appliance is online it checks for a new version and asks
+(the Manager, or the blinking note next to the version in Setup); the new version starts from the next
+start.  Upgrading this package changes only these tools and the boot menu script, never the install folder.
+
+Also in the applications menu: «Machine Manager (OS Adapter)» (your machines and their settings, on this desktop —
+a machine started there runs in a window) and «Disk Mounter (OS Adapter)» (mounts a machine's hard disks into this
+computer, for your file manager).
+
+Source code: OS Adapter is free software (GNU General Public License, version 2 — the LICENSE file) and carries other free software — Linux, BusyBox,
+GRUB, FreeDOS, Mesa, FFmpeg and more.  The complete source code of every release is beside it on the download page
+(https://github.com/attltb/OS-Adapter/releases): the osa-source files, and SOURCES for what is built from what.
+
+Removing: remove the package as any other (sudo apt remove os-adapter · sudo dnf remove os-adapter ·
+the tar bundle: sudo ./uninstall.sh).  That takes away these programs and the OS Adapter entries of the boot
+menus.  (The installer's «Remove» takes only the boot menu entries away — also those of an OS Adapter
+that was installed from Windows or from a boot USB.)  The install folder stays — your machines and their disk images are in it (the installer chose
+it; /etc/default/os-adapter names it while the package is installed).  To delete those too, delete that
+folder.

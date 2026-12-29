@@ -1,0 +1,62 @@
+{
+ "name": "box-dos-trio64",
+ "date": "20261221-0916",
+ "kind": "manual",
+ "host": {
+  "os": "Windows",
+  "kernel": "10.0.26300",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 15.2,
+  "id": "amd-ryzen-7-pro-7745-windows"
+ },
+ "cond": {
+  "commit": "44333921e",
+  "dirty": false,
+  "ini": "experiments/ini/msdoskr/trio64/bench.ini",
+  "raw": "build/win/boxcheck/20261221-newpc"
+ },
+ "axes": {
+  "ours-JIT_ONLY": {
+   "values": {
+    "doom1 fps â": [455.4],
+    "doom2 fps â": [489.0],
+    "heretic fps â": [1846.2],
+    "pcpb fps â": [2997.9],
+    "quake fps â": [465.7],
+    "quaked2 fps â": [488.0]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HV_ONLY": {
+   "values": {
+    "heretic fps â": [3428.8],
+    "pcpb fps â": [7619.3],
+    "quake fps â": [1717.1],
+    "quaked2 fps â": [1739.8]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HYBRID": {
+   "values": {
+    "doom1 fps â": [373.4],
+    "doom2 fps â": [387.3],
+    "heretic fps â": [3200.2],
+    "pcpb fps â": [7686.0],
+    "quake fps â": [1693.7],
+    "quaked2 fps â": [1720.7]
+   },
+   "runs": ["r1"]
+  },
+  "qemu-whpx": {
+   "values": {
+    "heretic fps â": [4000.2],
+    "pcpb fps â": [6993.2],
+    "quake fps â": [416.2],
+    "quaked2 fps â": [318.8]
+   },
+   "runs": ["r1"]
+  }
+ },
+ "note": "새 PC (Ryzen 7 PRO 7745) 윈도우 11 26H2 · SATA HDD · 박스 러너 (wbox · Manager → Start) · 한가함 · 각 1 판 · tools/win-box-check.sh · 우리 exe = 새 PC 에서 빌드 (cc680e296 · DOS 6 판과 w98 JIT · 그 뒤 판은 0ca2523a1 §r0-exit — 성능 경로 같음) · qemu-whpx = QEMU 11.2.0 qemu-system-x86_64 -accel whpx -cpu host (win-box-check qwhpx) · 시계가 1 에서 벗어난 판은 record 가 뺀다"
+}

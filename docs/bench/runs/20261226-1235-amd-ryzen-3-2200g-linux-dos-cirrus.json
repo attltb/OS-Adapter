@@ -1,0 +1,48 @@
+{
+ "name": "dos-cirrus",
+ "date": "20261226-1235",
+ "kind": "dos",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-44-generic",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "isolated": "",
+  "governor": "performance",
+  "id": "amd-ryzen-3-2200g-linux"
+ },
+ "cond": {
+  "commit": "79d55eee7",
+  "disk": "NVMe",
+  "ini": "experiments/ini/msdoskr/cirrus/bench.ini"
+ },
+ "note": "베어메탈 기록 (20261226 …-baremetal-*) 과 같은 머신 폴더 · 디스크 · 커밋 — tools 하니스 없이 VMM 을 바로 띄움 · 화면 내보내기 1 초 (헤드리스) · 코어 격리 없음 · 게스트 BIOS 틱 ↔ TSC 300 MHz 일치 · Whetstone 은 너무 짧아 뺌 (틱 해상도)",
+ "raw": "bench-results/20261226-baremetal-2200g (잰 뒤 Ryzen 7 PRO 7745 PC 에만)",
+ "axes": {
+  "ours-HYBRID": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [19287148.0, 19084698.0, 19044716.0],
+    "doom1 fps ↑": [299.96, 307.37, 304.86],
+    "doom2 fps ↑": [300.93, 300.93, 295.81],
+    "heretic fps ↑": [2823.68, 2823.68, 2823.68],
+    "pcpb fps ↑": [2847.9, 2820.8, 2811.4],
+    "quake fps ↑": [922.5, 913.2, 894.6],
+    "quaked2 fps ↑": [901.9, 899.2, 889.7]
+   }
+  },
+  "ours-JIT_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [1831267.0, 1586485.6, 1809070.6],
+    "doom1 fps ↑": [308.64, 315.15, 312.51],
+    "doom2 fps ↑": [314.86, 314.86, 310.49],
+    "heretic fps ↑": [932.09, 932.09, 905.71],
+    "pcpb fps ↑": [791.5, 787.9, 791.3],
+    "quake fps ↑": [210.1, 210.6, 209.9],
+    "quaked2 fps ↑": [215.3, 214.8, 214.8]
+   }
+  }
+ }
+}

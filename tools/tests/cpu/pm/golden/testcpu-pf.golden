@@ -1,0 +1,17 @@
+# TESTCPU golden checksums — class "pf" (page-fault behaviour).
+# The COM enables its own paging (PD + one PT identity-mapping the low 4 MB) +
+# CR0.WP, then reads/writes a dedicated test page whose PTE flag byte is swept
+# 0..255, INVLPG'ing between; captures #PF vector + error code (P/W/U) + CR2.
+# A #PF in PM16 is CPL0->CPL0 so it reuses the 6b fault handler + a CR2 read.
+# CR2 = the faulting linear address (architectural).  Captured under the native
+# hypervisor; the pure-jit leg must reproduce it byte-identically.
+#
+# HISTORY: the prior golden (read=74298dc5 write=dad0f7c5) folded CR2=0 — a
+# latent SVM bug: VMCB_CR2 was defined at save-area 0x140 (VMCB 0x540, a
+# RESERVED slot) instead of the architectural 0x240 (VMCB 0x640, after the
+# syscall MSRs), so svm_set_cr2 wrote a dead field and the CPU's real CR2 stayed
+# 0.  Invisible for 1.5 years because DOS/SeaBIOS never read CR2 after a #PF;
+# tcpupf was the first guest to.  The JIT's correct in-jit #PF
+# delivery (CR2 = fault address) surfaced the divergence, which fixed the HV.
+read=3baf96c5
+write=c7443d45

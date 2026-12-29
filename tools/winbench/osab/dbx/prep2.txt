@@ -1,0 +1,7 @@
+log logon
+sleep 20000
+run prep2 60000 regedit /s %D%\OSAB\PREP2.REG
+regdel HKLM Software\Microsoft\Windows\CurrentVersion\Run Welcome
+regdel HKLM Software\Microsoft\Windows\CurrentVersion\Run TaskMonitor
+sleep 2000
+poweroff

@@ -1,0 +1,209 @@
+diff --git a/src/video/vid_s3.c b/src/video/vid_s3.c
+index 3adc64c..f52900d 100644
+--- a/src/video/vid_s3.c
++++ b/src/video/vid_s3.c
+@@ -4756,6 +4756,29 @@ s3_recalctimings(svga_t *svga)
+         svga->render = svga_render_2bpp_s3_lowres;
+     else if (svga->render == svga_render_2bpp_highres)
+         svga->render = svga_render_2bpp_s3_highres;
++
++    /* OSA probe — the resolved scan-out geometry, one line per mode set.
++     * Gated on OSA_S3GEOM: unset (every ordinary run, and every golden freeze)
++     * costs one predicate and prints nothing, so this cannot move the oracle's
++     * answers.  It is the axis that tells `our address is wrong` apart from
++     * `our VRAM is wrong` — the two look identical in a frame. */
++    {
++        extern unsigned long osa_vsync_count;
++        static int en = -1;
++        if (en < 0) { const char *e = getenv("OSA_S3GEOM"); en = (e && *e && *e != '0') ? 1 : 0; }
++        if (en)
++            fprintf(stderr,
++                "[S3GEOM] vs=%lu hdisp=%d dispend=%d rowoff=%d latch=%06x dispmask=%06x "
++                "split=%d bpp=%d lowres=%d enh8=%d cr31=%02x cr32=%02x cr3a=%02x cr50=%02x "
++                "cr51=%02x cr67=%02x cr69=%02x ar10=%02x width=%d oldaddr=%d msl=%d "
++                "vtotal=%d vsyncstart=%d vblankstart=%d\n",
++                osa_vsync_count, svga->hdisp, svga->dispend, svga->rowoffset, svga->memaddr_latch,
++                svga->vram_display_mask, svga->split, svga->bpp, svga->lowres,
++                enhanced_8bpp_modes, svga->crtc[0x31], svga->crtc[0x32], svga->crtc[0x3a],
++                svga->crtc[0x50], svga->crtc[0x51], svga->crtc[0x67], svga->crtc[0x69],
++                svga->attrregs[0x10], s3->width, svga->force_old_addr, svga->rowcount,
++                svga->vtotal, svga->vsyncstart, svga->vblankstart);
++    }
+ }
+ 
+ static void
+diff --git a/src/video/vid_svga.c b/src/video/vid_svga.c
+index 31596a2..42253f0 100644
+--- a/src/video/vid_svga.c
++++ b/src/video/vid_svga.c
+@@ -82,6 +82,87 @@ svga_get_pri(void)
+     return svga_pri;
+ }
+ 
++/* OS-Adapter: 0x3DA / 0x3BA Input-Status-1 read counter.
++ * The A/B channel for "how much does the guest spin on the retrace bit".  Our
++ * side counts the same event (vga_regs.c g_dbg_3da_reads / the VGA trace's
++ * POLL record); without the same number from the reference there is no way to
++ * tell an authentic driver busy-wait from one our timing made pathological. */
++uint64_t osa_3da_reads = 0;
++
++/* OS-Adapter: raw VRAM dump for the byte-exact A/B against our own `vramdump`.
++ * Driven from the SDL monitor (`vramdump <file>`), which declares it extern at
++ * its call site.  Restored after an accidental `git checkout` of this file
++ * wiped it — it is a local customisation of this tree, not upstream 86Box. */
++void
++svga_dump_vram(const char *fn)
++{
++    svga_t *svga = svga_get_pri();
++    FILE   *f;
++
++    if ((svga == NULL) || (svga->vram == NULL))
++        return;
++    f = fopen(fn, "wb");
++    if (f == NULL)
++        return;
++    fwrite(svga->vram, 1, svga->vram_max, f);
++    fclose(f);
++}
++
++/* OS-Adapter: dump the DERIVED scan-out geometry next to the registers it was
++ * derived from.  A VRAM A/B says the two emulators hold the same bytes; it
++ * cannot say how each one WALKS them, and that is the open question when the
++ * bytes agree and the pictures do not.  Same local-customisation status as
++ * svga_dump_vram above. */
++void
++svga_dump_geom(const char *fn)
++{
++    svga_t *svga = svga_get_pri();
++    FILE   *f;
++
++    if (svga == NULL)
++        return;
++    f = fopen(fn, "w");
++    if (f == NULL)
++        return;
++    fprintf(f, "osa_3da_reads=%llu\n", (unsigned long long) osa_3da_reads);
++    fprintf(f, "rowoffset=%d pitch(<<3)=%d hdisp=%d dispend=%d bpp=%d "
++               "interlace=%d linedbl=%d dots_per_clock=%d\n",
++            svga->rowoffset, svga->rowoffset << 3, svga->hdisp, svga->dispend,
++            svga->bpp, svga->interlace, svga->linedbl, svga->dots_per_clock);
++    fprintf(f, "CR13=%02x CR1B=%02x CR14=%02x CR17=%02x CR09=%02x CR01=%02x "
++               "CR12=%02x CR1A=%02x CR1D=%02x CR0C=%02x CR0D=%02x\n",
++            svga->crtc[0x13], svga->crtc[0x1b], svga->crtc[0x14], svga->crtc[0x17],
++            svga->crtc[0x09], svga->crtc[0x01], svga->crtc[0x12], svga->crtc[0x1a],
++            svga->crtc[0x1d], svga->crtc[0x0c], svga->crtc[0x0d]);
++    fprintf(f, "SR01=%02x SR07=%02x memaddr_latch=%x vram_display_mask=%x "
++               "vram_mask=%x scrblank=%d attr_pal_en=%d\n",
++            svga->seqregs[0x01], svga->seqregs[0x07], svga->memaddr_latch,
++            svga->vram_display_mask, svga->vram_mask, svga->scrblank,
++            svga->attr_palette_enable);
++    /* OS-Adapter: the two ATTRIBUTE-controller terms the indexed renderer folds
++     * into every pixel, plus what svga_poll DERIVED from them this frame.  A
++     * geometry dump without these cannot answer "same bytes, different picture"
++     * when the difference is per-pixel rather than per-address: AR13 drives
++     * scrollcache/half_pixel (which mixes adjacent bytes' nibbles) and AR10
++     * bit 3 drives the blink substitution (which rewrites bits 3 and 7 of an
++     * 8-bit index).  Both are invisible in the CRTC/SEQ lines above. */
++    fprintf(f, "AR10=%02x AR13=%02x AR12=%02x scrollcache=%d half_pixel=%d "
++               "blink=%d disable_blink=%d dac_mask=%02x\n",
++            svga->attrregs[0x10], svga->attrregs[0x13], svga->attrregs[0x12],
++            svga->scrollcache, svga->half_pixel, svga->blink,
++            svga->disable_blink, svga->dac_mask);
++    fprintf(f, "render=%s gdcreg5=%02x gdcreg6=%02x seqregs4=%02x "
++               "packed_chain4=%d chain4=%d\n",
++            svga->render == svga_render_8bpp_highres ? "8bpp_highres"
++          : svga->render == svga_render_8bpp_lowres  ? "8bpp_lowres"
++          : svga->render == svga_render_text_80      ? "text_80"
++          : svga->render == svga_render_text_40      ? "text_40"
++          : svga->render == svga_render_blank        ? "blank" : "other",
++            svga->gdcreg[5], svga->gdcreg[6], svga->seqregs[4],
++            svga->packed_chain4, svga->chain4);
++    fclose(f);
++}
++
+ void
+ svga_set_poll(svga_t *svga)
+ {
+@@ -620,6 +701,7 @@ svga_in(uint16_t addr, void *priv)
+             }
+             break;
+         case 0x3da:
++            osa_3da_reads++;            /* OS-Adapter oracle counter */
+             svga->attrff = 0;
+ 
+             if (svga->cgastat & 0x01)
+@@ -682,6 +764,9 @@ svga_set_ramdac_type(svga_t *svga, int type)
+     }
+ }
+ 
++/* OSA probe — free-running count of vertical-retrace START latches. */
++unsigned long osa_vsync_count = 0;
++
+ void
+ svga_recalctimings(svga_t *svga)
+ {
+@@ -1599,6 +1684,25 @@ svga_poll(void *priv)
+             }
+             svga->cursoraddr     = (svga->cursoraddr << 2);
+ 
++            osa_vsync_count++;
++            {   /* OSA probe — the frame's scan-out start, after the hblank_sub add
++                 * and the <<2.  This is the number to compare against our own
++                 * renddbg `ma0`; the recalctimings print above cannot show it
++                 * because CR0C/CR0D do not trigger a recalc.  Gated on OSA_S3GEOM. */
++                static int en = -1;
++                if (en < 0) { const char *e = getenv("OSA_S3GEOM"); en = (e && *e && *e != '0') ? 1 : 0; }
++                if (en)
++                    fprintf(stderr, "[MA0] vs=%lu latch=%06x hblank_sub=%d rowoff=%d ma0=%06x dispmask=%06x "
++                            "scanline=%d msl=%d hdisp=%d dispend=%d split=%d "
++                            "ar13=%02x scroll=%d halfpx=%d xadd=%d lovr=%d cr0c=%02x cr0d=%02x cr08=%02x\n",
++                            osa_vsync_count, svga->memaddr_latch, svga->hblank_sub, svga->rowoffset,
++                            svga->memaddr, svga->vram_display_mask, svga->scanline,
++                            svga->rowcount, svga->hdisp, svga->dispend, svga->split,
++                            svga->attrregs[0x13], svga->scrollcache, svga->half_pixel,
++                            svga->x_add, svga->left_overscan,
++                            svga->crtc[0x0c], svga->crtc[0x0d], svga->crtc[0x08]);
++            }
++
+             if (svga->vsync_callback)
+                 svga->vsync_callback(svga);
+ 
+@@ -2215,6 +2319,14 @@ svga_doblit(int wx, int wy, svga_t *svga)
+         }
+     }
+ 
++    /* Publish where the image actually begins in target_buffer — the same
++       origin the border loops above used, after the line-doubling adjustment.
++       A consumer that reads the buffer directly (the unit tester) would
++       otherwise have to guess it from the overscan total, and that guess is
++       wrong whenever the top and bottom borders differ. */
++    svga->monitor->mon_img_xoffs = svga->left_overscan;
++    svga->monitor->mon_img_yoffs = svga->y_add;
++
+     video_blit_memtoscreen_monitor(x_start, y_start, svga->monitor->mon_xsize + x_add, svga->monitor->mon_ysize + y_add, svga->monitor_index);
+ 
+     if (svga->vertical_linedbl)
+diff --git a/src/video/vid_svga_render.c b/src/video/vid_svga_render.c
+index 05f915f..279bee7 100644
+--- a/src/video/vid_svga_render.c
++++ b/src/video/vid_svga_render.c
+@@ -875,6 +875,19 @@ svga_render_indexed_gfx(svga_t *svga, bool highres, bool combine8bits)
+             /* Load VRAM */
+             edat = *(uint32_t *) &svga->vram[addr];
+ 
++            {   /* OSA probe — first fetch of each of the first display lines: the
++                 * address AND the bytes, so "wrong address" and "wrong data" can
++                 * be told apart.  Gated on OSA_S3GEOM.
++                 * NOTE: the early return above (changedvram) skips settled
++                 * lines, so a quiet screen prints nothing — that is not a
++                 * broken probe. */
++                static int en = -1;
++                if (en < 0) { const char *e = getenv("OSA_S3GEOM"); en = (e && *e && *e != '0') ? 1 : 0; }
++                if (en && x == 0 && svga->displine < 10)
++                    fprintf(stderr, "[FETCH] dl=%d sl=%d msl=%d rowoff=%d memaddr=%06x addr=%06x edat=%08x\n",
++                            svga->displine, svga->scanline, svga->rowcount, svga->rowoffset, svga->memaddr, addr, edat);
++            }
++
+             /*
+                EGA and VGA actually use 4bpp planar as its native format.
+                But 4bpp chunky is generally easier to deal with on a modern CPU.

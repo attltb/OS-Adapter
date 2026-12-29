@@ -1,0 +1,51 @@
+# DOSBox-X 축 — Win98 SE 대조 벤치 (osab-run.sh 가 @MACHINE@ (ini 의 카드 · RAM) · @C@ · @S@ 를 채운다 · 12-14)
+# DOS 축 DOSBox 처럼 «성능 고점» 참조: dynamic_x86 · cycles=max.  나머지는 DOSBox-X 문서가 Win9x 에 권하는 값.
+[sdl]
+fullscreen = false
+output     = surface
+autolock   = false
+showmenu   = false
+[dosbox]
+@MACHINE@
+enable pci bus = true
+[render]
+scaler = none
+aspect = false
+[video]
+pci vga = true
+[voodoo]
+voodoo_card = false
+[cpu]
+# dynamic_x86 = DOSBox-X 가 Win9x 에 권하는 코어.  ★이 코어 (dynamic_nodhfpu · auto 도) 는 P6 x87 명령 FCOMI · FUCOMI · FCMOV 를
+#   잘못 돌린다 — i686 빌드 osab 의 OUT.TXT 숫자가 깨졌다 (':;<=>?@' · nan · 12-14).  normal 코어는 맞다.
+#   측정 앱 (7ZA · Quake 2) 에는 그 명령이 없고, osab 는 pentium-mmx 빌드 + 정수 서식 (osab.c F1) 으로 피한다.
+core                            = dynamic_x86
+use dynamic core with paging on = true
+cputype                         = pentium_ii
+cycles                          = max
+isapnpbios                      = true
+# ISA PnP I/O 포트 끔 — DOSBox-X 마스터를 이 값으로 설치했다 (바꾸면 PnP 장치를 다시 찾는다)
+isapnpport                      = false
+apmbios                         = true
+[sblaster]
+# 마스터의 SB16 자원 (우리 축 · QEMU 축과 같은 220 · IRQ 5 · DMA 1 · HDMA 5)
+sbtype = sb16
+sbbase = 220
+irq    = 5
+dma    = 1
+hdma   = 5
+[ide, primary]
+# int13fakeio · int13fakev86io 켬 — 끄면 Win98 의 ESDI_506 이 BIOS INT 13 의 IDE 포트 접근을 못 보고 («ESDI trap handler not
+#   called» · IOS.LOG) 모든 디스크가 MS-DOS 호환 모드 (실모드 INT 13 = DOSBox-X 콜백이 이미지 파일을 직접) 로 간다.
+#   우리 축 · QEMU 축은 보호 모드 IDE 드라이버이므로 맞춘다 (12-14).
+enable         = true
+int13fakeio    = true
+int13fakev86io = true
+[ide, secondary]
+enable = true
+[dos]
+ver = 7.1
+[autoexec]
+imgmount 2 @C@ -t hdd -fs none -size 512,63,255,522 -ide 1m
+imgmount 3 @S@ -t hdd -fs none -size 512,32,16,256 -ide 1s
+boot -l c

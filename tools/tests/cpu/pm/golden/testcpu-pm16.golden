@@ -1,0 +1,15 @@
+# TESTCPU golden checksums — class "pm16" (protected-mode descriptor queries).
+# LAR/LSL/VERR/VERW/ARPL/SLDT/STR/SMSW, run in PM16 against a GDT seeded with
+# all 256 access-byte values x 4 RPL + a random selector sweep.  The COM builds
+# a GDT/IDT, switches real->PM16, runs the suite, switches back, and emits the
+# per-form checksums in real mode.  Fold = AX + BX + ZF.
+# Captured under the native hypervisor.  (Stage 6: jit can't do the real->PM
+# transition yet, so this HV golden is the spec; jit leg deferred.)
+lar=317bdd7c
+lsl=ca14d214
+verr=dd7b9a32
+verw=a245b500
+arpl=a8edde69
+sldt=270aac03
+str=78f18b09
+smsw=686742bd

@@ -1,0 +1,383 @@
+; guard.jem — 명령 경계의 가드 레시피 (jit.c) — §flat-hop 평탄 가드 (세그 적재 뒤 모드 부류 확인) · §irq-window 창
+;   RCX 는 ECX 의 집이라 검사 동안 ESI 에 대피한다.  세그 검사는 실패하면 부르는 쪽 레이블 (`tgt`) 로 뛴다.
+use res.jem
+
+cconst SEGOFF  = offsetof(jit_cpu_t, seg)
+cconst SEGSZ   = sizeof(vm_seg_t)
+cconst SEGBASE = offsetof(vm_seg_t, base)
+cconst SEGLIM  = offsetof(vm_seg_t, limit)
+cconst SEGATTR = offsetof(vm_seg_t, attrib)
+cconst RIP     = offsetof(jit_cpu_t, rip)
+cconst MODED   = offsetof(jit_cpu_t, jit_mode_dirty)
+const VM_SS = 2
+
+;   세그먼트 s 가 평탄 (lim 이면 limit 도) · Z0 가 아니면 tgt 로 — base 0 · [limit FFFFFFFF] · 속성 표 · SS 면 D/B 표
+inline seg_flat_chk
+    bind axis: s{0,1,2,3,4,5}, lim{0,1}
+    bind arg:  tgt: label
+{
+    mov rcx, qword ptr [rbp + ${SEGOFF + s * SEGSZ + SEGBASE}]
+    jrcxz.8 A
+    jmp.32 tgt
+A:
+#if lim
+    mov ecx, dword ptr [rbp + ${SEGOFF + s * SEGSZ + SEGLIM}]
+    not ecx
+    jrcxz.8 B
+    jmp.32 tgt
+B:
+#endif
+    movzx ecx, byte ptr [rbp + ${SEGOFF + s * SEGSZ + SEGATTR}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_flat_attr_nz}]
+    jrcxz.8 C
+    jmp.32 tgt
+C:
+#if s == VM_SS
+    movzx ecx, byte ptr [rbp + ${SEGOFF + s * SEGSZ + SEGATTR + 1}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_flat_db_nz}]
+    jrcxz.8 D
+    jmp.32 tgt
+D:
+#endif
+}
+;   세그먼트 s 가 ZD 데이터 (base 0 · 아래로 확장 데이터 · B=1 · §zdw 판이면 한계 ≤ JIT_ZDW_LIMMAX (0xFFFF) — 위 16 비트 = 0) 가 아니면 tgt 로
+inline seg_zd_chk
+    bind axis: s{0,1,2,3,4,5}
+    bind arg:  tgt: label
+{
+    mov rcx, qword ptr [rbp + ${SEGOFF + s * SEGSZ + SEGBASE}]
+    jrcxz.8 A
+    jmp.32 tgt
+A:
+    movzx ecx, byte ptr [rbp + ${SEGOFF + s * SEGSZ + SEGATTR}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_zd_attr_nz}]
+    jrcxz.8 B
+    jmp.32 tgt
+B:
+    movzx ecx, byte ptr [rbp + ${SEGOFF + s * SEGSZ + SEGATTR + 1}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_flat_db_nz}]
+    jrcxz.8 C
+    jmp.32 tgt
+C:
+#if g_zdw_on
+    movzx ecx, word ptr [rbp + ${SEGOFF + s * SEGSZ + SEGLIM + 2}]
+    jrcxz.8 D
+    jmp.32 tgt
+D:
+#endif
+}
+;   §eu-axis — 세그먼트 s 가 expand-up 쓰기 데이터가 아니면 tgt 로 (base · 한계 무관) · SS 면 D/B 가 d (1 = 32 비트) 가 아니어도 tgt 로
+inline seg_eu_chk
+    bind axis: s{0,1,2,3,4,5}, d{0,1}
+    bind arg:  tgt: label
+{
+    movzx ecx, byte ptr [rbp + ${SEGOFF + s * SEGSZ + SEGATTR}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_flat_attr_nz}]
+    jrcxz.8 A
+    jmp.32 tgt
+A:
+#if s == VM_SS
+    movzx ecx, byte ptr [rbp + ${SEGOFF + s * SEGSZ + SEGATTR + 1}]
+#if d
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_flat_db_nz}]
+#else
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_db0_nz}]
+#endif
+    jrcxz.8 B
+    jmp.32 tgt
+B:
+#endif
+}
+;   §eu-axis — 세그먼트 s 가 expand-up 쓰기 데이터가 아니면 tgt 로 (D/B 무관 — 일반 블록의 «EU 가 됐나» 판정)
+inline seg_eu_any_chk
+    bind axis: s{0,1,2,3,4,5}
+    bind arg:  tgt: label
+{
+    movzx ecx, byte ptr [rbp + ${SEGOFF + s * SEGSZ + SEGATTR}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_flat_attr_nz}]
+    jrcxz.8 A
+    jmp.32 tgt
+A:
+}
+;   §eu-axis — 세그먼트 s (ES · DS) 가 아래로 확장 데이터면 tgt 로 (EU 에 못 든다)
+inline seg_euok_chk
+    bind axis: s{0,1,2,3,4,5}
+    bind arg:  tgt: label
+{
+    movzx ecx, byte ptr [rbp + ${SEGOFF + s * SEGSZ + SEGATTR}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_eu_ok_nz}]
+    jrcxz.8 A
+    jmp.32 tgt
+A:
+}
+;   나가는 길 — ECX 를 되돌리고 (플래그가 살면 파일로) 모드를 더럽히고 rip = 다음 명령 (16 비트면 상위 보존 · 두 폼 다 10 B) ·
+;   이 명령까지 커밋 (kv = 이탈값 · 집 생존은 폴스루 그대로)
+inline flat_exit
+    bind axis: is32{0,1}
+    bind arg:  fl: UINT8, kv: UINT32, nrip: UINT32
+{
+    {store} mov ecx, esi
+#if fl
+    @call flags_merge( | )
+#endif
+    mov byte ptr [rbp + ${MODED}], 1
+#if is32
+    mov dword ptr [rbp + ${RIP}], %imm32{nrip}
+#else
+    mov word ptr [rbp + ${RIP}], %imm16{nrip}
+    nop
+#endif
+    @call exit_epi( | kv: kv)
+}
+;   평탄 가드 (jit_emit_flat_guard) — cls: 블록이 가정한 분류 0 일반 · 1 Z0 · 2 FLAT · 3 ZD · 4 EU32 · 5 EU16.  적재 뒤 실제 분류가 그와 다를 때만 나간다
+;   EU: SS 가 expand-up 쓰기 데이터가 아니게 됐거나 SS.D 가 갈렸거나 ES · DS 가 아래로 확장 데이터가 됐거나 셋이 Z0 · FLAT · ZD 가
+;   됐으면.  일반: 셋이 Z0 · FLAT · ZD 가 됐거나 EU 가 됐으면 — 모드 바이트가 늘 다시 센 값과 같다 (JIT_STATS 대조).
+;   o0 · o1 = 나머지 두 데이터 세그 (ES · SS · DS 중)
+emit flat_guard
+    bind axis: seg{0,1,2,3,4,5}, cls{0,1,2,3,4,5}, is32{0,1}
+    bind arg:  fl: UINT8, kv: UINT32, nrip: UINT32
+{
+    {store} mov esi, ecx
+#if cls >= 4
+#if seg == 2
+    @call seg_eu_chk(s: seg, d: (1 if cls == 4 else 0) | tgt: NF)
+#elif seg == 0 || seg == 3
+    @call seg_euok_chk(s: seg | tgt: NF)
+#endif
+    @call seg_flat_chk(s: seg, lim: 0 | tgt: NZ)
+    @call seg_flat_chk(s: (2 if seg == 0 else 0), lim: 0 | tgt: NZ)
+    @call seg_flat_chk(s: (2 if seg == 3 else 3), lim: 0 | tgt: NZ)
+    jmp.32 NF
+NZ:
+    @call seg_zd_chk(s: seg | tgt: ND)
+    @call seg_zd_chk(s: (2 if seg == 0 else 0) | tgt: ND)
+    @call seg_zd_chk(s: (2 if seg == 3 else 3) | tgt: ND)
+NF:
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+ND:
+    {store} mov ecx, esi
+#elif cls == 3
+    @call seg_zd_chk(s: seg | tgt: NF)
+    {store} mov ecx, esi
+    jmp.32 CONT
+NF:
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+CONT:
+#elif cls == 1
+    @call seg_flat_chk(s: seg, lim: 0 | tgt: NZ)
+    @call seg_flat_chk(s: seg, lim: 1 | tgt: NF)
+    @call seg_flat_chk(s: (2 if seg == 0 else 0), lim: 1 | tgt: NF)
+    @call seg_flat_chk(s: (2 if seg == 3 else 3), lim: 1 | tgt: NF)
+NZ:
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+NF:
+    {store} mov ecx, esi
+#elif cls == 2
+    @call seg_flat_chk(s: seg, lim: 1 | tgt: NF)
+    {store} mov ecx, esi
+    jmp.32 CONT
+NF:
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+CONT:
+#else
+    @call seg_flat_chk(s: seg, lim: 0 | tgt: NF)
+    @call seg_flat_chk(s: (2 if seg == 0 else 0), lim: 0 | tgt: NF)
+    @call seg_flat_chk(s: (2 if seg == 3 else 3), lim: 0 | tgt: NF)
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+NF:
+    @call seg_zd_chk(s: seg | tgt: ND)
+    @call seg_zd_chk(s: (2 if seg == 0 else 0) | tgt: ND)
+    @call seg_zd_chk(s: (2 if seg == 3 else 3) | tgt: ND)
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+ND:
+    @call seg_eu_any_chk(s: 2 | tgt: NE)
+    @call seg_euok_chk(s: 0 | tgt: NE)
+    @call seg_euok_chk(s: 3 | tgt: NE)
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+NE:
+    {store} mov ecx, esi
+#endif
+}
+
+;   ★§guard-shared (2026-11-11) — 평탄 가드의 «판정 몸» 공용 판: 부팅에 (세그 × 가정 분류) 마다 한 벌 굽는다 (`jit_build_flat_guards`).
+;   들어올 때 RCX = 게스트 ECX · 나갈 때 RSI = 게스트 ECX · RCX = 0 (분류 그대로) | 1 (갈렸다).  플래그 무관 (jrcxz · movzx · mov 만).
+;   판정 규칙은 위 `flat_guard` 그대로 — 자리마다 펼치던 몸 (EU16 DS 적재 한 자리 ≈ 370 B) 을 `call [표]` 한 줄로.
+emit flat_guard_body
+    bind axis: seg{0,1,2,3,4,5}, cls{0,1,2,3,4,5}
+    bind arg:
+{
+    {store} mov esi, ecx
+#if cls >= 4
+#if seg == 2
+    @call seg_eu_chk(s: seg, d: (1 if cls == 4 else 0) | tgt: CHG)
+#elif seg == 0 || seg == 3
+    @call seg_euok_chk(s: seg | tgt: CHG)
+#endif
+    @call seg_flat_chk(s: seg, lim: 0 | tgt: NZ)
+    @call seg_flat_chk(s: (2 if seg == 0 else 0), lim: 0 | tgt: NZ)
+    @call seg_flat_chk(s: (2 if seg == 3 else 3), lim: 0 | tgt: NZ)
+    jmp.32 CHG
+NZ:
+    @call seg_zd_chk(s: seg | tgt: SAME)
+    @call seg_zd_chk(s: (2 if seg == 0 else 0) | tgt: SAME)
+    @call seg_zd_chk(s: (2 if seg == 3 else 3) | tgt: SAME)
+    jmp.32 CHG
+#elif cls == 3
+    @call seg_zd_chk(s: seg | tgt: CHG)
+    jmp.32 SAME
+#elif cls == 1
+    @call seg_flat_chk(s: seg, lim: 0 | tgt: CHG)
+    @call seg_flat_chk(s: seg, lim: 1 | tgt: SAME)
+    @call seg_flat_chk(s: (2 if seg == 0 else 0), lim: 1 | tgt: SAME)
+    @call seg_flat_chk(s: (2 if seg == 3 else 3), lim: 1 | tgt: SAME)
+    jmp.32 CHG
+#elif cls == 2
+    @call seg_flat_chk(s: seg, lim: 1 | tgt: CHG)
+    jmp.32 SAME
+#else
+    @call seg_flat_chk(s: seg, lim: 0 | tgt: NF)
+    @call seg_flat_chk(s: (2 if seg == 0 else 0), lim: 0 | tgt: NF)
+    @call seg_flat_chk(s: (2 if seg == 3 else 3), lim: 0 | tgt: NF)
+    jmp.32 CHG
+NF:
+    @call seg_zd_chk(s: seg | tgt: ND)
+    @call seg_zd_chk(s: (2 if seg == 0 else 0) | tgt: ND)
+    @call seg_zd_chk(s: (2 if seg == 3 else 3) | tgt: ND)
+    jmp.32 CHG
+ND:
+    @call seg_eu_any_chk(s: 2 | tgt: SAME)
+    @call seg_euok_chk(s: 0 | tgt: SAME)
+    @call seg_euok_chk(s: 3 | tgt: SAME)
+    jmp.32 CHG
+#endif
+SAME:
+    mov ecx, %imm32{0u}
+    ret
+CHG:
+    mov ecx, %imm32{1u}
+    ret
+}
+;   공용 판정을 부르는 자리 — `call [표]` · 갈렸으면 이 명령까지 커밋하고 나간다 (출구 한 벌) · 그대로면 ECX 를 되돌리고 잇는다
+emit flat_guard_site
+    bind axis: is32{0,1}
+    bind arg:  ent: UINT32, fl: UINT8, kv: UINT32, nrip: UINT32
+{
+    .byte 0xFF, 0x14, 0x25
+    .long %imm32{ent}
+    .byte 0xE3, 0x05
+    jmp.32 CHG
+    {store} mov ecx, esi
+    jmp.32 CONT
+CHG:
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+CONT:
+}
+
+;   초인종 울리기 (je_irq_window_ring) — g_jit_exit = 1 · g_jit_side_exit = 1 (임시 레지스터: 집이 살면 RSI · 아니면 RAX)
+inline irq_ring
+    bind axis:
+    bind arg:
+{
+#if $homes
+    movabs rsi, %imm64{(UINT64)(UINTN)&g_jit_exit}
+    mov dword ptr [rsi], 1
+    movabs rsi, %imm64{(UINT64)(UINTN)&g_jit_side_exit}
+    mov dword ptr [rsi], 1
+#else
+    movabs rax, %imm64{(UINT64)(UINTN)&g_jit_exit}
+    mov dword ptr [rax], 1
+    movabs rax, %imm64{(UINT64)(UINTN)&g_jit_side_exit}
+    mov dword ptr [rax], 1
+#endif
+}
+;   §irq-window 창 (jit_emit_irq_window) — 배달 못 한 IRQ (`__pic_irq_dirty`) 가 있으면 초인종을 울리고 이 명령까지 커밋 (kv = 이탈값).
+;   플래그가 죽어 있으면 cmp 판 (임시 레지스터는 집 생존대로) · 살아 있으면 플래그를 안 깨는 jrcxz 판 (ECX 를 ESI 에 대피 · 나가는 길만 플래그를 파일로)
+emit irq_window
+    bind axis:
+    bind arg:  flags_live: UINT8 *, kv: UINT32
+{
+#if !$fl
+#if $homes
+    movabs rsi, %imm64{(UINT64)(UINTN)&__pic_irq_dirty}
+    cmp dword ptr [rsi], 0
+#else
+    movabs rax, %imm64{(UINT64)(UINTN)&__pic_irq_dirty}
+    cmp dword ptr [rax], 0
+#endif
+    jne.32 X1
+    jmp.32 C1
+X1:
+    @call irq_ring( | )
+    @call exit_epi( | kv: kv)
+C1:
+#else
+#if g_jit_stats
+    !g_jit_win_jrcxz++
+#endif
+    {store} mov esi, ecx
+    movabs rcx, %imm64{(UINT64)(UINTN)&__pic_irq_dirty}
+    mov ecx, dword ptr [rcx]
+    jrcxz.8 C2
+    {store} mov ecx, esi
+    @call flags_merge( | )
+    @call irq_ring( | )
+    @call exit_epi( | kv: kv)
+C2:
+    {store} mov ecx, esi
+#endif
+}
+
+;   ★§ibridge — 명령 경계 브릿지 (DESIGN-JIT-EMIT-C §9): 고정 모양 — 출구값 (이 명령 «앞» 까지 커밋) · [케이스 칸 변위 (§fam-count —
+;   몸을 낸 뒤 고친다: 자리 = `g_ibridge_fd_at`)] · [EIP 표적 + 1 (0 = 이 명령은 표적이 아니다 — §trap-eip)] · `call [rbp + ibridge[조합]]`.
+;   스텁 (jit.c `jit_build_ibridge`) 은 조합마다 한 벌 — 예산 깎기 · EIP 무장 검사 · 케이스 계수.  조합이 칸 번호라 노브가 나중에
+;   켜져도 옛 블록은 자기 모양의 스텁을 부른다.  명령 경계에서 RSI · RDI · R8 · R9 는 죽어 있다 · 호스트 스택 괄호는 닫혀 있다 (번역 고리가 단언한다).
+cconst IBR = __builtin_offsetof(jit_vcpu_t, ibridge) - __builtin_offsetof(jit_vcpu_t, cpu)
+emit ibridge
+    bind axis: bud{0,1}, eip{0,1}, fam{0,1}
+    bind arg:  v: UINT32, x: UINT32
+{
+    mov esi, %imm32{v}
+#if fam
+    mov edi, %imm32{0u}
+    !g_ibridge_fd_at = . - 4u
+#endif
+#if eip
+    mov r8d, %imm32{x}
+#endif
+    {disp32} call qword ptr [rbp + %imm32{${IBR}u + 8u * ((UINT32)bud + 2u * (UINT32)eip + 4u * (UINT32)fam)}]
+}
+
+;   ★§popf-guard (jit_emit_popf_guard) — POPF 뒤: TF 가 섰거나 (ac ≠ 0 — CPL3 블록) #AC 무장 (CR0.AM ∧ EFLAGS.AC) 이 블록의 것과
+;   갈렸으면 이 명령까지 커밋하고 나간다 (flat_exit — 모드 더럽힘 · rip = 다음 · 드라이버가 TF · 모드 · IRQ 를 본다).  아니면 이어 간다.
+;   ac: 0 안 봄 · 1 블록 = 무장 안 됨 · 2 블록 = 무장됨.  플래그 불변 (movzx · lea · jrcxz) · RCX 는 ESI 에 · RDI 는 명령 경계에서 죽어 있다.
+emit popf_guard
+    bind axis: ac{0,1,2}, is32{0,1}
+    bind arg:  fl: UINT8, kv: UINT32, nrip: UINT32
+{
+    {store} mov esi, ecx
+    {disp32} movzx ecx, byte ptr [rbp + %imm32{${RFL}u + 1u}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_popf_tf_nz}]
+    jrcxz.8 A
+    jmp.32 X
+A:
+#if ac
+    {disp32} movzx ecx, byte ptr [rbp + %imm32{${RFL}u + 2u}]
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_bit2_01}]
+    {disp32} movzx edi, byte ptr [rbp + %imm32{${CR0}u + 2u}]
+    {disp32} movzx edi, byte ptr [rdi + %imm32{(UINT32)(UINTN)g_bit2_01}]
+    lea ecx, [rcx + rdi*1]
+#if ac == 2
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_popf_ac_mis[1]}]
+#else
+    {disp32} movzx ecx, byte ptr [rcx + %imm32{(UINT32)(UINTN)g_popf_ac_mis[0]}]
+#endif
+    jrcxz.8 B
+    jmp.32 X
+B:
+#endif
+    {store} mov ecx, esi
+    jmp.32 CONT
+X:
+    @call flat_exit(is32: is32 | fl: fl, kv: kv, nrip: nrip)
+CONT:
+}

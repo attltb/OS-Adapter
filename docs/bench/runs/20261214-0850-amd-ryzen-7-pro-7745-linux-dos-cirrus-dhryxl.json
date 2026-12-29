@@ -1,0 +1,50 @@
+{
+ "name": "dos-cirrus-dhryxl",
+ "date": "20261214-0850",
+ "kind": "dos",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-48-generic",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "isolated": "7,15",
+  "governor": "performance",
+  "thp": "madvise",
+  "id": "amd-ryzen-7-pro-7745-linux",
+  "filled_later": "cores ram_gb thp"
+ },
+ "cond": {
+  "commit": "ef62797af",
+  "ini": "experiments/ini/msdoskr/cirrus/bench.ini",
+  "qemu": "11.1.4"
+ },
+ "note": "Dhrystone 5억 회 — 5천만 회는 HV 축에서 너무 짧아 값이 안 나온다",
+ "raw": "bench-results/20261213-xcmp-newpc/dos-dhryxl (잰 PC 에만)",
+ "axes": {
+  "ours-HV_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [35420800.0, 35285816.0, 35285816.0]
+   }
+  },
+  "ours-HYBRID": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [35285816.0, 35146916.0, 35146916.0]
+   }
+  },
+  "ours-JIT_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [2949852.5, 2961366.0, 2940311.8]
+   }
+  },
+  "qkvm": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [35420800.0, 35283324.0, 35420800.0]
+   }
+  }
+ }
+}

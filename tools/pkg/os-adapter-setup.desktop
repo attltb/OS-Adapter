@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Installer (OS Adapter)
+Name[ko]=설치 관리 (OS Adapter)
+Comment=Install OS Adapter on this computer or make a boot USB
+Comment[ko]=이 컴퓨터에 OS Adapter를 설치하거나 부팅 USB를 만듭니다
+Exec=osa-setup
+Icon=os-adapter-setup
+StartupWMClass=org.os_adapter.Setup
+Terminal=false
+Categories=System;

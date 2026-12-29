@@ -1,0 +1,56 @@
+; alu.jem — 꼴 f1 레지스터 꼴: ALU r,r (00–3B · op&7 ≤ 3) · TEST r,r (84/85) · MOV r,r (88–8B)
+;   ALU 는 «reg ← r/m» 방향 (opcode ai·8+2/3 · reg = dst) · TEST/MOV 는 «r/m ← reg» (reg = src).
+;   폭 ≥ 2 는 REX 를 늘 낸다 (`{rex}` — 레지스터가 필드로 남는다) · 폭 1 은 REX 없음 (AH..BH).
+const ALU = ['add', 'or', 'adc', 'sbb', 'and', 'sub', 'xor', 'cmp']
+const W   = [1, 2, 4]
+
+emit alu_rr
+    bind axis: cls{0,1,2}, ai{0,1,2,3,4,5,6,7}, wi{0,1,2}
+    bind arg:  dst: greg, src: greg
+{
+#if wi == 0
+#if cls == 0
+    {load} ${ALU[ai]} %dst:1, %src:1
+#elif cls == 1
+    test %dst:1, %src:1
+#else
+    {store} mov %dst:1, %src:1
+#endif
+#else
+#if cls == 0
+    {load} {rex} ${ALU[ai]} %dst:${W[wi]}, %src:${W[wi]}
+#elif cls == 1
+    {rex} test %dst:${W[wi]}, %src:${W[wi]}
+#else
+    {store} {rex} mov %dst:${W[wi]}, %src:${W[wi]}
+#endif
+#endif
+}
+
+; 꼴 f18 레지스터-즉치: ALU r,imm (80/81/83 · 04/05…) · TEST r,imm (F6/F7 /0 /1 · A8/A9) · MOV r,imm (C6/C7 /0 · B0–BF)
+;   ALU·TEST 는 늘 ModRM 꼴 (`{load}` — as 의 누산기 짧은 꼴 05/A9 를 막는다) · 즉치는 늘 폭 w (83 의 부호 확장도 w 바이트로) ·
+;   MOV 는 B0+r / B8+r.  즉치 자리 기록 (§imm-patch) 은 부르는 쪽 (즉치는 늘 명령의 마지막 w 바이트).
+const IMM = ['imm8', 'imm16', 'imm32']
+
+emit alu_ri
+    bind axis: cls{0,1,2}, ai{0,1,2,3,4,5,6,7}, wi{0,1,2}
+    bind arg:  dst: greg, v: UINT32
+{
+#if wi == 0
+#if cls == 0
+    {load} ${ALU[ai]} %dst:1, %imm8{v}
+#elif cls == 1
+    {load} test %dst:1, %imm8{v}
+#else
+    mov %dst:1, %imm8{v}
+#endif
+#else
+#if cls == 0
+    {load} {rex} ${ALU[ai]} %dst:${W[wi]}, %${IMM[wi]}{v}
+#elif cls == 1
+    {load} {rex} test %dst:${W[wi]}, %${IMM[wi]}{v}
+#else
+    {rex} mov %dst:${W[wi]}, %${IMM[wi]}{v}
+#endif
+#endif
+}

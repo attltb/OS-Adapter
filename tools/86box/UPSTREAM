@@ -1,0 +1,33 @@
+# 86Box — vendored source
+
+`src/` 는 86Box 소스를 통째로 벤더링한 것이다.  `tools/bochs/` 와 같은 취급:
+우리 앱에 들어가는 코드는 아니지만 **비교 인프라로 우리가 직접 고치는 소스**라,
+영구적인 변경은 우리 repo 에 커밋한다.  ROM 셋(`roms/`)·AppImage·빌드 산출물
+(`build/`)은 저작권/용량 때문에 계속 gitignore 대상이다.
+
+  upstream : https://github.com/86Box/86Box
+  base     : 4fef696  (Merge pull request #7201 from 86Box-chan/weblate-86box-86box)
+  license  : GPL-2.0-or-later — 우리 프로젝트(GPL-2.0)와 호환
+
+## upstream 과 비교 / rebase
+
+클론의 `.git` 은 `tools/86box/upstream-git/`(gitignored) 로 옮겨두었다.
+벤더 트리를 upstream 기준으로 보려면:
+
+    git --git-dir=tools/86box/upstream-git --work-tree=tools/86box/src diff 4fef696
+
+없어졌으면 upstream 을 base 커밋으로 다시 클론해 `diff -r` 해도 같다.
+새 upstream 으로 올릴 때는 그 클론에서 rebase 한 뒤 트리를 여기에 덮어쓰고,
+우리 repo 에 한 커밋으로 남긴다.
+
+## 우리가 얹은 것
+
+- `src/unix/sdl_monitor.c`  모니터 콘솔 비-TTY 완화 + FIFO stdin 무버퍼 + `vramdump`
+- `src/video/vid_svga.c`    `svga_dump_vram` (primary SVGA VRAM raw 덤프)
+- `src/video/vid_cl54xx.c` / `vid_s3.c` / `vid_s3_virge.c` / `vid_svga_render.c` /
+  `video.c` / `include/86box/video.h`  — published image origin(`mon_img_[xy]offs`) 등
+- `src/device/unittester.c` 스냅샷 복사를 비트맵 할당에 클램프
+  (게스트 CRTC 가 2048 행을 넘기면 SIGSEGV 나던 것)
+- `src/cpu/386_dynarec.c` + `src/cpu/osa_blkring.[ch]`  실행 블록 링 (BLKRING 미러)
+
+빌드·워크플로는 `docs/ORACLE-86BOX.md`.

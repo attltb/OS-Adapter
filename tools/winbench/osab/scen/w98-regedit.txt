@@ -1,0 +1,48 @@
+# W98: regedit window x40 - warm variance check (12-17)
+log logon
+sleep 20000
+marker ff00ff 1500
+log loop
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+launch regedit 60000 - regedit.exe
+marker 00ffff 1500
+sleep 2000
+poweroff

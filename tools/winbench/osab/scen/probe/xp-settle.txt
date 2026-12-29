@@ -1,0 +1,7 @@
+# XP settle (12-13 · 소리 장치 추가 뒤): 로그온 뒤 PnP 가 새 사운드 장치 드라이버를 깔 시간을 주고 끈다 - 이 판의 C: 사본을 마스터로 되돌린다
+log logon
+sleep 120000
+marker ff00ff 1500
+sleep 2000
+marker 00ffff 1500
+poweroff

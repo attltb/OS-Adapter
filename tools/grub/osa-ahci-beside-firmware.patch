@@ -1,0 +1,201 @@
+GRUB 2.14's own AHCI driver beside the firmware's disks (EFI): it takes ONLY the controllers no firmware driver runs
+(asked of the firmware: OpenProtocolInformation, BY_DRIVER) — quick boot leaves the second disk's controller off, and
+connectefi cannot help when the firmware did not even load its SATA driver.
+The firmware's disks are no longer stopped · loading the module starts nothing, the command «ahci_start» does (so it can be
+built in) · PxSACT is not set for non-queued commands · the first IDENTIFY is checked and the port restarted until a real
+answer comes.  docs/platform/DESIGN-INSTALL-LAYOUT.md §own-grub.
+
+--- a/grub-core/disk/ahci.c
++++ b/grub-core/disk/ahci.c
+@@ -26,6 +26,11 @@
+ #include <grub/misc.h>
+ #include <grub/list.h>
+ #include <grub/loader.h>
++#ifdef GRUB_MACHINE_EFI
++#include <grub/efi/efi.h>
++#include <grub/efi/pci.h>
++#include <grub/command.h>
++#endif
+ 
+ GRUB_MOD_LICENSE ("GPLv3+");
+ 
+@@ -178,6 +183,99 @@
+ static struct grub_ahci_device *grub_ahci_devices;
+ static int numdevs;
+ 
++#ifdef GRUB_MACHINE_EFI
++/* 1 = a firmware driver has this PCI device open (EFI_OPEN_PROTOCOL_BY_DRIVER) */
++static int
++firmware_runs (grub_pci_device_t dev)
++{
++  static grub_guid_t pci_io = GRUB_EFI_PCI_IO_GUID;
++  grub_efi_boot_services_t *bs = grub_efi_system_table->boot_services;
++  grub_efi_uintn_t n, i, k, cnt;
++  grub_efi_handle_t *h = grub_efi_locate_handle (GRUB_EFI_BY_PROTOCOL, &pci_io, 0, &n);
++  int r = 0;
++
++  for (i = 0; h && i < n; i++)
++    {
++      grub_efi_uintn_t seg, bus, d, fn;
++      struct grub_efi_open_protocol_information_entry *e = 0;
++      /* pci.h's typedef lacks the EFI calling convention */
++      grub_efi_status_t (__grub_efi_api *where) (struct grub_efi_pci_io *, grub_efi_uintn_t *, grub_efi_uintn_t *,
++						 grub_efi_uintn_t *, grub_efi_uintn_t *);
++      struct grub_efi_pci_io *io = grub_efi_open_protocol (h[i], &pci_io, GRUB_EFI_OPEN_PROTOCOL_GET_PROTOCOL);
++      if (!io)
++	continue;
++      where = (void *) io->get_location;
++      if (where (io, &seg, &bus, &d, &fn) != GRUB_EFI_SUCCESS
++	  || seg != 0 || bus != dev.bus || d != dev.device || fn != dev.function)
++	continue;
++      if (bs->open_protocol_information (h[i], &pci_io, &e, &cnt) == GRUB_EFI_SUCCESS)
++	{
++	  for (k = 0; k < cnt; k++)
++	    if (e[k].attributes & GRUB_EFI_OPEN_PROTOCOL_BY_DRIVER)
++	      r = 1;
++	  bs->free_pool (e);
++	}
++      break;
++    }
++  grub_free (h);
++  return r;
++}
++#endif
++
++/* A disk's first command can "complete" with no data moved (seen: AMD 1022:43eb left off by quick boot — no PIO setup
++   FIS, the buffer untouched).  So the disk is asked who it is, and the port restarted until a real answer comes.  */
++static int
++port_wait (volatile grub_uint32_t *reg, grub_uint32_t mask, grub_uint32_t want)
++{
++  grub_uint64_t endtime = grub_get_time_ms () + 1000;
++  while ((*reg & mask) != want)
++    if (grub_get_time_ms () > endtime)
++      return 1;
++  return 0;
++}
++
++static void
++wake_disk (struct grub_ahci_device *dev)
++{
++  volatile struct grub_ahci_hba_port *p = &dev->hba->ports[dev->port];
++  grub_uint16_t *info = grub_malloc (GRUB_DISK_SECTOR_SIZE);
++  grub_uint64_t giveup = grub_get_time_ms () + 10000;
++  int try;
++
++  for (try = 0; info && try < 4 && grub_get_time_ms () < giveup; try++)
++    {
++      struct grub_disk_ata_pass_through_parms parms;
++      grub_err_t err;
++
++      if (try)
++	{
++	  p->command &= ~GRUB_AHCI_HBA_PORT_CMD_ST;
++	  port_wait (&p->command, GRUB_AHCI_HBA_PORT_CMD_CR, 0);
++	  p->command &= ~GRUB_AHCI_HBA_PORT_CMD_FRE;
++	  port_wait (&p->command, GRUB_AHCI_HBA_PORT_CMD_FR, 0);
++	  p->command_issue = 0;
++	  p->intstatus = ~0;
++	  p->sata_error = ~0;
++	  p->command |= GRUB_AHCI_HBA_PORT_CMD_FRE;
++	  port_wait (&p->command, GRUB_AHCI_HBA_PORT_CMD_FR, GRUB_AHCI_HBA_PORT_CMD_FR);
++	  port_wait (&p->task_file_data, GRUB_ATA_STATUS_BUSY | GRUB_ATA_STATUS_DRQ, 0);
++	  p->command |= GRUB_AHCI_HBA_PORT_CMD_ST;
++	  port_wait (&p->command, GRUB_AHCI_HBA_PORT_CMD_CR, GRUB_AHCI_HBA_PORT_CMD_CR);
++	}
++      grub_memset (&parms, 0, sizeof (parms));
++      parms.buffer = info;
++      parms.size = GRUB_DISK_SECTOR_SIZE;
++      parms.taskfile.disk = 0xE0;
++      parms.taskfile.cmd = GRUB_ATA_CMD_IDENTIFY_DEVICE;
++      err = grub_ahci_readwrite_real (dev, &parms, 1);
++      grub_errno = GRUB_ERR_NONE;
++      /* the PIO setup FIS came, and the disk says LBA */
++      if (!err && (p->intstatus & 2) && (info[49] & grub_cpu_to_le16_compile_time (1 << 9)))
++	break;
++    }
++  grub_free (info);
++}
++
+ static int
+ grub_ahci_pciinit (grub_pci_device_t dev,
+ 		   grub_pci_id_t pciid __attribute__ ((unused)),
+@@ -206,6 +304,12 @@
+       != (GRUB_PCI_ADDR_SPACE_MEMORY | GRUB_PCI_ADDR_MEM_TYPE_32))
+     return 0;
+ 
++#ifdef GRUB_MACHINE_EFI
++  /* Quick boot leaves a controller without a driver; one that has a driver is the firmware's (its disks are hdN).
++     The command register does not tell: OVMF enables every device.  */
++  if (firmware_runs (dev))
++    return 0;
++#endif
+   addr = grub_pci_make_address (dev, GRUB_PCI_REG_COMMAND);
+   grub_pci_write_word (addr, grub_pci_read_word (addr)
+ 		    | GRUB_PCI_COMMAND_MEM_ENABLED | GRUB_PCI_COMMAND_BUS_MASTER);
+@@ -649,6 +753,10 @@
+ 		    | GRUB_PCI_COMMAND_BUS_MASTER);
+ 
+   for (i = 0; i < nports; i++)
++    if (adevs[i] && !adevs[i]->atapi)
++      wake_disk (adevs[i]);
++
++  for (i = 0; i < nports; i++)
+     if (adevs[i])
+       {
+ 	grub_list_push (GRUB_AS_LIST_P (&grub_ahci_devices),
+@@ -1030,7 +1138,7 @@
+ 		dev->hba->ports[dev->port].inten);
+   grub_dprintf ("ahci", "AHCI tfd = %x\n",
+ 		dev->hba->ports[dev->port].task_file_data);
+-  dev->hba->ports[dev->port].sata_active = 1;
++  /* PxSACT stays alone: it is for queued commands only (AHCI 1.3.1, 3.3.13).  */
+   dev->hba->ports[dev->port].command_issue = 1;
+   grub_dprintf ("ahci", "AHCI sig = %x\n", dev->hba->ports[dev->port].sig);
+   grub_dprintf ("ahci", "AHCI tfd = %x\n",
+@@ -1137,12 +1245,36 @@
+ 
+ static struct grub_preboot *fini_hnd;
+ 
++#ifdef GRUB_MACHINE_EFI
++/* On EFI loading the module starts nothing (it can be built in — Secure Boot — and cost no start anything): the
++   command does, when a disk is missing.  The firmware's disks stay: only a controller no firmware driver runs is
++   taken (grub_ahci_pciinit).  */
++static grub_command_t cmd_start;
++
++static grub_err_t
++grub_cmd_ahci_start (grub_command_t cmd __attribute__ ((unused)),
++		     int argc __attribute__ ((unused)), char **args __attribute__ ((unused)))
++{
++  static int started;
++
++  if (started)
++    return GRUB_ERR_NONE;
++  started = 1;
++  return grub_ahci_initialize ();
++}
++#endif
++
+ GRUB_MOD_INIT(ahci)
+ {
++#ifdef GRUB_MACHINE_EFI
++  cmd_start = grub_register_command ("ahci_start", grub_cmd_ahci_start, 0,
++				     N_("Start the SATA controllers the firmware left off."));
++#else
+   grub_stop_disk_firmware ();
+ 
+   /* AHCI initialization.  */
+   grub_ahci_initialize ();
++#endif
+ 
+   /* AHCI devices are handled by scsi.mod.  */
+   grub_ata_dev_register (&grub_ahci_dev);
+@@ -1154,6 +1286,9 @@
+ 
+ GRUB_MOD_FINI(ahci)
+ {
++#ifdef GRUB_MACHINE_EFI
++  grub_unregister_command (cmd_start);
++#endif
+   grub_ahci_fini_hw (0);
+   grub_loader_unregister_preboot_hook (fini_hnd);
+ 

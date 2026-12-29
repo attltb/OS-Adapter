@@ -1,0 +1,128 @@
+diff --git a/src/video/vid_cl54xx.c b/src/video/vid_cl54xx.c
+index 94cbc6f..49dc9f7 100644
+--- a/src/video/vid_cl54xx.c
++++ b/src/video/vid_cl54xx.c
+@@ -314,6 +314,43 @@ gd54xx_reset_blit(gd54xx_t *gd54xx);
+ static void
+ gd54xx_start_blit(uint32_t cpu_dat, uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
+ 
++/* ================================================================== */
++/* OSA probe — Cirrus BitBLT command / source-stream trace.           */
++/* ================================================================== */
++/*
++ * Gated on OSA_CLBLT: unset (every ordinary run, and every golden freeze)
++ * costs one predicate and prints nothing, so this cannot move the oracle's
++ * answers.  It exists to be aligned LINE BY LINE against the same trace out
++ * of our own blitter — both are deterministic from the same disk image, so
++ * the first divergence is the defect.
++ */
++static int
++osa_clblt(void)
++{
++    static int en = -1;
++    if (en < 0) {
++        const char *e = getenv("OSA_CLBLT");
++        en = (e && *e && *e != '0') ? 1 : 0;
++    }
++    return en;
++}
++
++static void
++osa_clblt_dump(const gd54xx_t *gd54xx, const char *tag, uint32_t count)
++{
++    fprintf(stderr,
++        "[CLBLT] %s count=%x st=%02x mode=%02x ext=%02x w=%u h=%u dst=%06x src=%06x "
++        "dp=%u sp=%u mask=%02x rop=%02x fg=%08x bg=%08x cmo=%d msd=%d "
++        "x=%d xx=%d y=%d dstb=%06x srcb=%06x\n",
++        tag, count, gd54xx->blt.status, gd54xx->blt.mode, gd54xx->blt.modeext,
++        gd54xx->blt.width + 1, gd54xx->blt.height + 1, gd54xx->blt.dst_addr,
++        gd54xx->blt.src_addr, gd54xx->blt.dst_pitch, gd54xx->blt.src_pitch,
++        gd54xx->blt.mask, gd54xx->blt.rop, gd54xx->blt.fg_col, gd54xx->blt.bg_col,
++        gd54xx->countminusone, gd54xx->blt.ms_is_dest, gd54xx->blt.x_count,
++        gd54xx->blt.xx_count, gd54xx->blt.y_count, gd54xx->blt.dst_addr_backup,
++        gd54xx->blt.src_addr_backup);
++}
++
+ #define CLAMP(x)                      \
+     do {                              \
+         if ((x) & ~0xff)              \
+@@ -2285,6 +2366,10 @@ gd54xx_mem_sys_src_write(gd54xx_t *gd54xx, uint8_t val, uint8_t ap)
+ {
+     uint32_t adj_pos = gd54xx_mem_sys_pos_adj(gd54xx, ap, gd54xx->blt.sys_cnt);
+ 
++    if (osa_clblt())
++        fprintf(stderr, "[CLBLT] src ap=%d val=%02x cnt=%d adj=%d\n",
++                ap, val, gd54xx->blt.sys_cnt, adj_pos);
++
+     gd54xx->blt.sys_src32 &= ~(0xff << (adj_pos << 3));
+     gd54xx->blt.sys_src32 |= (val << (adj_pos << 3));
+     gd54xx->blt.sys_cnt = (gd54xx->blt.sys_cnt + 1) & 3;
+@@ -2307,6 +2392,7 @@ gd54xx_write(uint32_t addr, uint8_t val, void *priv)
+ 
+     if (gd54xx->countminusone && !gd54xx->blt.ms_is_dest &&
+         !(gd54xx->blt.status & CIRRUS_BLT_PAUSED)) {
++        if (osa_clblt()) fprintf(stderr, "[CLBLT] srcvia legacy gpa=%08x ap=%d\n", addr, (int)(0));
+         gd54xx_mem_sys_src_write(gd54xx, val, 0);
+         return;
+     }
+@@ -2689,13 +2775,14 @@ gd5436_aperture2_readl(uint32_t addr, void *priv)
+ }
+ 
+ static void
+-gd5436_aperture2_writeb(UNUSED(uint32_t addr), uint8_t val, void *priv)
++gd5436_aperture2_writeb(uint32_t addr, uint8_t val, void *priv)
+ {
+     gd54xx_t *gd54xx = (gd54xx_t *) priv;
+     uint8_t  ap = gd54xx_get_aperture(gd54xx, addr);
+ 
+     if (gd54xx->countminusone && !gd54xx->blt.ms_is_dest &&
+         gd54xx_aperture2_enabled(gd54xx) && !(gd54xx->blt.status & CIRRUS_BLT_PAUSED))
++        if (osa_clblt()) fprintf(stderr, "[CLBLT] srcvia ap2win gpa=%08x ap=%d\n", addr, (int)(ap));
+         gd54xx_mem_sys_src_write(gd54xx, val, ap);
+ }
+ 
+@@ -2754,6 +2841,7 @@ gd54xx_writeb_linear(uint32_t addr, uint8_t val, void *priv)
+      */
+     if (gd54xx->countminusone && !gd54xx->blt.ms_is_dest &&
+         !gd54xx_aperture2_enabled(gd54xx) && !(gd54xx->blt.status & CIRRUS_BLT_PAUSED)) {
++        if (osa_clblt()) fprintf(stderr, "[CLBLT] srcvia linear gpa=%08x ap=%d\n", addr, (int)(ap));
+         gd54xx_mem_sys_src_write(gd54xx, val, ap);
+         return;
+     }
+@@ -3021,6 +3109,10 @@ gd543x_mmio_write(uint32_t addr, uint8_t val, void *priv)
+ {
+     gd54xx_t *gd54xx = (gd54xx_t *) priv;
+     svga_t   *svga   = &gd54xx->svga;
++
++    if (osa_clblt())
++        fprintf(stderr, "[CLBLT] reg %02x <- %02x (addr=%05x mmio=%d)\n",
++                addr & 0xff, val, addr, gd543x_do_mmio(svga, addr));
+     uint8_t   old;
+ 
+     if (gd543x_do_mmio(svga, addr)) {
+@@ -3195,6 +3287,7 @@ gd543x_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
+ 
+     if (!gd543x_do_mmio(svga, addr) && !gd54xx->blt.ms_is_dest && gd54xx->countminusone &&
+         !(gd54xx->blt.status & CIRRUS_BLT_PAUSED)) {
++        if (osa_clblt()) fprintf(stderr, "[CLBLT] srcvia mmiowin gpa=%08x ap=%d\n", addr, (int)(0));
+         gd54xx_mem_sys_src_write(gd54xx, val, 0);
+         return;
+     }
+@@ -3698,6 +3791,7 @@ gd54xx_pattern_copy(gd54xx_t *gd54xx)
+ static void
+ gd54xx_reset_blit(gd54xx_t *gd54xx)
+ {
++    if (osa_clblt()) osa_clblt_dump(gd54xx, "rst ", 0);
+     gd54xx->countminusone = 0;
+     gd54xx->blt.status &= ~(CIRRUS_BLT_START | CIRRUS_BLT_BUSY | CIRRUS_BLT_FIFOUSED);
+ }
+@@ -3954,6 +4048,9 @@ gd54xx_mem_sys_dest(uint32_t count, gd54xx_t *gd54xx, svga_t *svga)
+ static void
+ gd54xx_start_blit(uint32_t cpu_dat, uint32_t count, gd54xx_t *gd54xx, svga_t *svga)
+ {
++    if (osa_clblt())
++        osa_clblt_dump(gd54xx, (count == 0xffffffff) ? "ARM " : "fed ", cpu_dat);
++
+     if ((gd54xx->blt.mode & CIRRUS_BLTMODE_BACKWARDS) &&
+         !(gd54xx->blt.mode & (CIRRUS_BLTMODE_PATTERNCOPY | CIRRUS_BLTMODE_COLOREXPAND)) &&
+         !(gd54xx->blt.mode & CIRRUS_BLTMODE_TRANSPARENTCOMP))

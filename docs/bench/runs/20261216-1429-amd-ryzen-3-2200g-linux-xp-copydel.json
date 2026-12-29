@@ -1,0 +1,74 @@
+{
+ "name": "xp-copydel",
+ "date": "20261216-1429",
+ "kind": "win",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-44-generic",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "isolated": "3",
+  "governor": "performance",
+  "thp": "madvise",
+  "id": "amd-ryzen-3-2200g-linux"
+ },
+ "cond": {
+  "os": "xp",
+  "commit": "f70e0be7c",
+  "vmm_sha": "16d2d2075bce6ba8",
+  "qemu": "11.1.4",
+  "master": "23db238c8f13e502",
+  "scenario": "d843f419701d"
+ },
+ "note": "XP 한 부팅에서 복사 · 지우기 다섯 번 (xp-copydel.txt)",
+ "raw": "bench-results/20261216-copydel (잰 PC 에만)",
+ "axes": {
+  "ours-HV_ONLY": {
+   "runs": ["r1", "r2"],
+   "values": {
+    "copy1a ms": [652.9, 993.4],
+    "copy1b ms": [346.5, 440.5],
+    "delete1 ms": [98.5, 75.1],
+    "copy2a ms": [303.5, 441.8],
+    "copy2b ms": [249.2, 920.2],
+    "delete2 ms": [99.3, 113.4],
+    "copy3a ms": [261.0, 255.2],
+    "copy3b ms": [317.8, 289.4],
+    "delete3 ms": [92.8, 72.4],
+    "copy4a ms": [386.4, 403.8],
+    "copy4b ms": [586.5, 359.5],
+    "delete4 ms": [185.3, 84.3],
+    "copy5a ms": [344.6, 293.1],
+    "copy5b ms": [305.8, 344.9],
+    "delete5 ms": [94.3, 59.7],
+    "시나리오 길이 s": [28.66, 29.49],
+    "부팅→첫 표식 s": [27.63, 26.77],
+    "시계 호스트/게스트": [0.9935, 0.9981]
+   }
+  },
+  "qkvm": {
+   "runs": ["r1", "r2"],
+   "values": {
+    "copy1a ms": [545.0, 762.8],
+    "copy1b ms": [302.5, 715.2],
+    "delete1 ms": [97.3, 81.6],
+    "copy2a ms": [277.6, 355.2],
+    "copy2b ms": [272.2, 255.1],
+    "delete2 ms": [78.8, 85.5],
+    "copy3a ms": [266.7, 284.5],
+    "copy3b ms": [483.0, 280.8],
+    "delete3 ms": [78.4, 76.0],
+    "copy4a ms": [258.1, 279.1],
+    "copy4b ms": [294.9, 312.0],
+    "delete4 ms": [70.2, 77.7],
+    "copy5a ms": [235.8, 322.6],
+    "copy5b ms": [257.1, 271.5],
+    "delete5 ms": [75.1, 82.2],
+    "시나리오 길이 s": [28.06, 28.63],
+    "부팅→첫 표식 s": [27.59, 27.82],
+    "시계 호스트/게스트": [1.0261, 0.9838]
+   }
+  }
+ }
+}

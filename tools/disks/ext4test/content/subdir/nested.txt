@@ -1,0 +1,3 @@
+Nested directory test file.  Verifies that fs_volume's recursive
+directory traversal is not yet implemented (stage 1 lists root only)
+but the FS reader handles non-root directories when called.

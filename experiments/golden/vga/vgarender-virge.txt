@@ -1,0 +1,45 @@
+[VGARENDV] begin  streams=43
+[VGARENDV] 00  writes=84  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=CEB7CA27 scrc=41C9A05E
+[VGARENDV] 01  writes=62  cr67=00 bpp=8 cr13=40 cr51=00  0280x0190 vcrc=CEB7CA27 scrc=86BCD9A6
+[VGARENDV] 02  writes=116  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5F288CC9
+[VGARENDV] 03  writes=125  cr67=00 bpp=8 cr13=28 cr51=00  02D0x0190 vcrc=154803CC scrc=46CD28FF
+[VGARENDV] 04  writes=116  cr67=00 bpp=8 cr13=28 cr51=00  0280x015E vcrc=154803CC scrc=5F288CC9
+[VGARENDV] 05  writes=107  cr67=00 bpp=8 cr13=28 cr51=00  02D0x0190 vcrc=154803CC scrc=46CD28FF
+[VGARENDV] 06  writes=102  cr67=00 bpp=8 cr13=28 cr51=00  02D0x0190 vcrc=CEB7CA27 scrc=46CD28FF
+[VGARENDV] 07  writes=101  cr67=00 bpp=8 cr13=28 cr51=00  0280x01E0 vcrc=CEB7CA27 scrc=F9CC8B68
+[VGARENDV] 08  writes=201  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5DCA8346
+[VGARENDV] 09  writes=107  cr67=00 bpp=8 cr13=28 cr51=00  02D0x015E vcrc=154803CC scrc=46CD28FF
+[VGARENDV] 0A  writes=110  cr67=00 bpp=8 cr13=28 cr51=00  0280x01E0 vcrc=CEB7CA27 scrc=F9CC8B68
+[VGARENDV] 0B  writes=97  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5DCA8346
+[VGARENDV] 0C  writes=215  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5DCA8346
+[VGARENDV] 0D  writes=203  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5DCA8346
+[VGARENDV] 0E  writes=129  cr67=00 bpp=8 cr13=28 cr51=00  02D0x0190 vcrc=154803CC scrc=46CD28FF
+[VGARENDV] 0F  writes=102  cr67=00 bpp=8 cr13=28 cr51=00  02D0x015E vcrc=CEB7CA27 scrc=46CD28FF
+[VGARENDV] 10  writes=61  cr67=00 bpp=8 cr13=40 cr51=00  0280x0190 vcrc=CEB7CA27 scrc=86BCD9A6
+[VGARENDV] 11  writes=213  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5DCA8346
+[VGARENDV] 12  writes=209  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5DCA8346
+[VGARENDV] 13  writes=204  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5DCA8346
+[VGARENDV] 14  writes=196  cr67=10 bpp=8 cr13=C8 cr51=00  0640x04B0 vcrc=- (A0000 is the old MMIO window, cr53=18) scrc=-
+[VGARENDV] 15  writes=190  cr67=50 bpp=16 cr13=40 cr51=10  0500x0400 vcrc=49941F10 scrc=- (5-bit expansion differs by axis, not by device)
+[VGARENDV] 16  writes=167  cr67=10 bpp=8 cr13=A0 cr51=00  0500x0400 vcrc=154803CC scrc=52C8A565
+[VGARENDV] 17  writes=165  cr67=50 bpp=16 cr13=A0 cr51=00  0280x01E0 vcrc=154803CC scrc=- (5-bit expansion differs by axis, not by device)
+[VGARENDV] 18  writes=152  cr67=50 bpp=16 cr13=00 cr51=10  0400x0300 vcrc=49941F10 scrc=- (5-bit expansion differs by axis, not by device)
+[VGARENDV] 19  writes=152  cr67=00 bpp=8 cr13=80 cr51=00  0400x0300 vcrc=E4317BD0 scrc=D56C45B1
+[VGARENDV] 1A  writes=152  cr67=30 bpp=15 cr13=40 cr51=10  0500x0400 vcrc=49941F10 scrc=- (5-bit expansion differs by axis, not by device)
+[VGARENDV] 1B  writes=152  cr67=30 bpp=15 cr13=A0 cr51=00  0280x01E0 vcrc=49941F10 scrc=- (5-bit expansion differs by axis, not by device)
+[VGARENDV] 1C  writes=152  cr67=D0 bpp=24 cr13=40 cr51=10  0280x01E0 vcrc=64890168 scrc=49CAF7DB
+[VGARENDV] 1D  writes=152  cr67=00 bpp=8 cr13=50 cr51=00  0280x01E0 vcrc=E4317BD0 scrc=5ACFC76D
+[VGARENDV] 1E  writes=152  cr67=50 bpp=16 cr13=C8 cr51=00  0320x0258 vcrc=49941F10 scrc=- (5-bit expansion differs by axis, not by device)
+[VGARENDV] 1F  writes=152  cr67=00 bpp=8 cr13=64 cr51=00  0320x0258 vcrc=E4317BD0 scrc=779010F1
+[VGARENDV] 20  writes=147  cr67=00 bpp=8 cr13=90 cr51=00  0480x0360 vcrc=E4317BD0 scrc=70375136
+[VGARENDV] 21  writes=141  cr67=00 bpp=8 cr13=28 cr51=00  02D0x0190 vcrc=154803CC scrc=46CD28FF
+[VGARENDV] 22  writes=108  cr67=00 bpp=8 cr13=28 cr51=00  02D0x0190 vcrc=154803CC scrc=46CD28FF
+[VGARENDV] 23  writes=97  cr67=00 bpp=8 cr13=28 cr51=00  0280x01E0 vcrc=CEB7CA27 scrc=E7934A86
+[VGARENDV] 24  writes=86  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=CEB7CA27 scrc=D9A934BB
+[VGARENDV] 25  writes=85  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=CEB7CA27 scrc=D9A934BB
+[VGARENDV] 26  writes=78  cr67=00 bpp=8 cr13=28 cr51=00  0280x0190 vcrc=154803CC scrc=5DCA8346
+[VGARENDV] 27  writes=68  cr67=00 bpp=8 cr13=28 cr51=00  02D0x0190 vcrc=154803CC scrc=46CD28FF
+[VGARENDV] 28  writes=61  cr67=00 bpp=8 cr13=28 cr51=00  02D0x0190 vcrc=154803CC scrc=46CD28FF
+[VGARENDV] 29  writes=61  cr67=00 bpp=8 cr13=40 cr51=00  0280x0190 vcrc=CEB7CA27 scrc=86BCD9A6
+[VGARENDV] 2A  writes=54  cr67=00 bpp=8 cr13=80 cr51=00  0320x0258 vcrc=154803CC scrc=223FEA5E
+[VGARENDV] end

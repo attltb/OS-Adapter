@@ -1,0 +1,73 @@
+; bochsvbe.inf — OS Adapter Bochs VBE display driver (NT 4 / 2000 / XP / 2003 · XDDM) for the «std» card (PCI 1234:1111).
+; bochsvid.sys = our miniport (tools/guestdrv/nt-bochs/miniport.c) · bochsdsp.dll = ReactOS framebuf (GPL · Filip Navara).
+; bochsreg.exe = runs at every logon: if the registry mode is empty, sets and saves DefaultSettings below (bochsreg.c — XP's hardware-profile key).
+
+[Version]
+Signature="$Windows NT$"
+Class=Display
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Provider=%OSA%
+DriverVer=12/15/2026,1.0.0.5
+
+[DestinationDirs]
+DefaultDestDir = 11
+bochs.Miniport = 12
+bochs.Display  = 11
+bochs.Tool     = 11
+
+[Manufacturer]
+%OSA% = OSA
+
+[OSA]
+%BochsVBE% = bochs, PCI\VEN_1234&DEV_1111
+
+[bochs]
+CopyFiles = bochs.Miniport, bochs.Display, bochs.Tool
+AddReg    = bochs_Run
+
+[bochs.Miniport]
+bochsvid.sys
+
+[bochs.Display]
+bochsdsp.dll
+
+[bochs.Tool]
+bochsreg.exe
+
+[bochs_Run]
+HKLM, Software\Microsoft\Windows\CurrentVersion\Run, OSABochsReg, , "%11%\bochsreg.exe"
+
+[bochs.SoftwareSettings]
+AddReg = bochs_SoftwareDeviceSettings
+
+[bochs_SoftwareDeviceSettings]
+HKR,, InstalledDisplayDrivers, %REG_MULTI_SZ%, bochsdsp
+HKR,, VgaCompatible,           %REG_DWORD%,    0
+HKR,, DefaultSettings.BitsPerPel, %REG_DWORD%, 32
+HKR,, DefaultSettings.XResolution, %REG_DWORD%, 1024
+HKR,, DefaultSettings.YResolution, %REG_DWORD%, 768
+
+[bochs.Services]
+AddService = bochsvid, 0x00000002, bochs_Service_Inst
+
+[bochs_Service_Inst]
+ServiceType    = 1
+StartType      = 1
+ErrorControl   = 0
+LoadOrderGroup = Video
+ServiceBinary  = %12%\bochsvid.sys
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+bochsvid.sys = 1
+bochsdsp.dll = 1
+bochsreg.exe = 1
+
+[Strings]
+OSA          = "OS Adapter"
+BochsVBE     = "OS Adapter Bochs VBE Display"
+DiskName     = "OS Adapter Display Driver Disk"
+REG_MULTI_SZ = 0x00010000
+REG_DWORD    = 0x00010001

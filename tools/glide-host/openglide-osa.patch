@@ -1,0 +1,539 @@
+diff --git a/openglide/GLutil.cpp b/openglide/GLutil.cpp
+index 8cef475..4e41773 100644
+--- a/openglide/GLutil.cpp
++++ b/openglide/GLutil.cpp
+@@ -297,6 +297,8 @@ void GetOptions( void )
+     if ( access( Path, 0 ) == -1 )
+     {
+         IniFile = fopen( Path, "w" );
++        if ( !IniFile )     // OSA: no writable folder — the defaults above stand
++            return;
+         fprintf( IniFile, "Configuration File for OpenGLide\n\n" );
+         fprintf( IniFile, "Info:\n" );
+         fprintf( IniFile, "Priority goes from 0(HIGH) to 5(IDLE)\n" );
+diff --git a/openglide/GlOgl.h b/openglide/GlOgl.h
+index 1185a91..3675cc7 100644
+--- a/openglide/GlOgl.h
++++ b/openglide/GlOgl.h
+@@ -53,9 +53,17 @@
+ #define RDTSC(v)    asm volatile ("rdtsc;" : "=A" (v) )
+ #endif
+ 
++#ifdef C_USE_OSA
++/* OS Adapter: the VMM's working folder is not ours — files go to $OPENGLIDE_DIR (platform/osa/files.cpp) */
++const char *OGLPath( const char *name );
++#define ERRORFILE               OGLPath( "OpenGLid.err" )
++#define GLIDEFILE               OGLPath( "OpenGLid.log" )
++#define INIFILE                 OGLPath( "OpenGLid.ini" )
++#else
+ #define ERRORFILE               "OpenGLid.err"
+ #define GLIDEFILE               "OpenGLid.log"
+ #define INIFILE                 "OpenGLid.ini"
++#endif
+ 
+ #define OGL_LOG_SEPARATE        "--------------------------------------------------------\n"
+ 
+@@ -79,6 +87,13 @@
+ #define ZBUFFERNEAR              0.0f
+ #define ZBUFFERFAR              -1.0f
+ 
++/* OS Adapter §glide-yedge — Voodoo's rasteriser starts a triangle on row (y·16 + 7) >> 4: an edge exactly on a pixel
++ * centre (UT clips its screen to 0.5 … H + 0.5) includes the row below a min-y edge and leaves the row of a max-y edge
++ * out, in Glide's own y.  GL's edge rule (top-left in its y-up window) does the opposite across the Y flip, so the
++ * first row was never drawn and kept stale pixels.  Every glOrtho moves the Y range by this much, i.e. each vertex is
++ * drawn 1/128 pixel towards lower Glide y — below the 1/16 Glide snaps to, above the GPU's 1/256 sub-pixel grid. */
++#define OSA_GLIDE_YBIAS          ( 1.0 / 128.0 )
++
+ // Class declarations
+ 
+ typedef void (*GLIDEERRORFUNCTION)( const char *string, FxBool fatal );
+diff --git a/openglide/Glide.cpp b/openglide/Glide.cpp
+index fd8af0f..a6e04de 100644
+--- a/openglide/Glide.cpp
++++ b/openglide/Glide.cpp
+@@ -122,7 +122,7 @@ void InitOpenGL( void )
+ 
+     glMatrixMode( GL_PROJECTION );
+     glLoadIdentity( );
+-    glOrtho( 0, Glide.WindowWidth, 0, Glide.WindowHeight, OpenGL.ZNear, OpenGL.ZFar );
++    glOrtho( 0, Glide.WindowWidth, 0 + OSA_GLIDE_YBIAS, Glide.WindowHeight + OSA_GLIDE_YBIAS, OpenGL.ZNear, OpenGL.ZFar );
+     glViewport( OpenGL.WindowOffset, 0, OpenGL.WindowWidth, OpenGL.WindowHeight );
+ 
+     glMatrixMode( GL_MODELVIEW );
+diff --git a/openglide/grguDepth.cpp b/openglide/grguDepth.cpp
+index 3689f69..81d6181 100644
+--- a/openglide/grguDepth.cpp
++++ b/openglide/grguDepth.cpp
+@@ -63,7 +63,7 @@ grDepthBufferMode( GrDepthBufferMode_t mode )
+     if ( Glide.State.OriginInformation == GR_ORIGIN_LOWER_LEFT )
+     {
+         glOrtho( Glide.State.ClipMinX, Glide.State.ClipMaxX, 
+-                 Glide.State.ClipMinY, Glide.State.ClipMaxY, 
++                 Glide.State.ClipMinY + OSA_GLIDE_YBIAS, Glide.State.ClipMaxY + OSA_GLIDE_YBIAS, 
+                  OpenGL.ZNear, OpenGL.ZFar );
+         glViewport( OpenGL.ClipMinX, OpenGL.ClipMinY,
+                     OpenGL.ClipMaxX - OpenGL.ClipMinX,
+@@ -72,7 +72,7 @@ grDepthBufferMode( GrDepthBufferMode_t mode )
+     else
+     {
+         glOrtho( Glide.State.ClipMinX, Glide.State.ClipMaxX, 
+-                 Glide.State.ClipMaxY, Glide.State.ClipMinY, 
++                 Glide.State.ClipMaxY + OSA_GLIDE_YBIAS, Glide.State.ClipMinY + OSA_GLIDE_YBIAS, 
+                  OpenGL.ZNear, OpenGL.ZFar );
+         glViewport( OpenGL.ClipMinX, OpenGL.WindowHeight - OpenGL.ClipMaxY,
+                     OpenGL.ClipMaxX - OpenGL.ClipMinX,
+diff --git a/openglide/grguLfb.cpp b/openglide/grguLfb.cpp
+index eb359c6..de9ba2a 100644
+--- a/openglide/grguLfb.cpp
++++ b/openglide/grguLfb.cpp
+@@ -260,8 +260,14 @@ grLfbUnlock( GrLock_t dwType, GrBuffer_t dwBuffer )
+                         ( Glide.DstBuffer.Address[ ii ] & 0x0380 ) << 1  |
+                         ( Glide.DstBuffer.Address[ ii ] & 0x7C00 ) >> 7  |  // R
+                         ( Glide.DstBuffer.Address[ ii ] & 0x7000 ) >> 12;
+-                        OpenGL.tmpBuf[ jj ] |= ( Glide.DstBuffer.Address[ ii ] & 0x8000 )?
+-                            0:0xFF000000;                                   // A
++                        /* OSA — the A bit is 1555's only: 555 has no alpha (bit 15 is ignored · Glide 2.4 «555: RGB, 5 bits
++                         * each») and every written pixel lands.  Treating it as 1555's A dropped every 555 write whose bit 15
++                         * is 0 — GTA's (DOS 3dfx) HUD, written 555 through a write lock, never showed.  Alpha 0 = drawn
++                         * (the quad below keeps GL_EQUAL 0). */
++                        if ( ( Glide.DstBuffer.WriteMode == GR_LFBWRITEMODE_1555 ) ||
++                             ( Glide.DstBuffer.WriteMode == GR_LFBWRITEMODE_1555_DEPTH ) )
++                            OpenGL.tmpBuf[ jj ] |= ( Glide.DstBuffer.Address[ ii ] & 0x8000 )?
++                                0:0xFF000000;                               // A
+                         break;
+                     case GR_LFBWRITEMODE_565_DEPTH:
+                     case GR_LFBWRITEMODE_565:
+diff --git a/openglide/grguMisc.cpp b/openglide/grguMisc.cpp
+index 0f6596c..6977f49 100644
+--- a/openglide/grguMisc.cpp
++++ b/openglide/grguMisc.cpp
+@@ -126,7 +126,7 @@ grClipWindow( FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy )
+     if ( Glide.State.OriginInformation == GR_ORIGIN_LOWER_LEFT )
+     {
+         glOrtho( Glide.State.ClipMinX, Glide.State.ClipMaxX, 
+-                 Glide.State.ClipMinY, Glide.State.ClipMaxY, 
++                 Glide.State.ClipMinY + OSA_GLIDE_YBIAS, Glide.State.ClipMaxY + OSA_GLIDE_YBIAS, 
+                  OpenGL.ZNear, OpenGL.ZFar );
+         glViewport( OpenGL.ClipMinX, OpenGL.ClipMinY,
+                     OpenGL.ClipMaxX - OpenGL.ClipMinX,
+@@ -139,7 +139,7 @@ grClipWindow( FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy )
+     else
+     {
+         glOrtho( Glide.State.ClipMinX, Glide.State.ClipMaxX, 
+-                 Glide.State.ClipMaxY, Glide.State.ClipMinY, 
++                 Glide.State.ClipMaxY + OSA_GLIDE_YBIAS, Glide.State.ClipMinY + OSA_GLIDE_YBIAS, 
+                  OpenGL.ZNear, OpenGL.ZFar );
+         glViewport( OpenGL.ClipMinX, OpenGL.WindowHeight - OpenGL.ClipMaxY,
+                     OpenGL.ClipMaxX - OpenGL.ClipMinX,
+diff --git a/openglide/grguSstGlide.cpp b/openglide/grguSstGlide.cpp
+index f1fb23c..667ef53 100644
+--- a/openglide/grguSstGlide.cpp
++++ b/openglide/grguSstGlide.cpp
+@@ -583,7 +583,7 @@ grSstOrigin( GrOriginLocation_t  origin )
+     case GR_ORIGIN_LOWER_LEFT:
+         glMatrixMode( GL_PROJECTION );
+         glLoadIdentity( );
+-        glOrtho( 0, Glide.WindowWidth, 0, Glide.WindowHeight, OpenGL.ZNear, OpenGL.ZFar );
++        glOrtho( 0, Glide.WindowWidth, 0 + OSA_GLIDE_YBIAS, Glide.WindowHeight + OSA_GLIDE_YBIAS, OpenGL.ZNear, OpenGL.ZFar );
+         glViewport( OpenGL.WindowOffset, 0, OpenGL.WindowWidth, OpenGL.WindowHeight );
+         glMatrixMode( GL_MODELVIEW );
+         break;
+@@ -591,7 +591,7 @@ grSstOrigin( GrOriginLocation_t  origin )
+     case GR_ORIGIN_UPPER_LEFT:
+         glMatrixMode( GL_PROJECTION );
+         glLoadIdentity( );
+-        glOrtho( 0, Glide.WindowWidth, Glide.WindowHeight, 0, OpenGL.ZNear, OpenGL.ZFar );
++        glOrtho( 0, Glide.WindowWidth, Glide.WindowHeight + OSA_GLIDE_YBIAS, 0 + OSA_GLIDE_YBIAS, OpenGL.ZNear, OpenGL.ZFar );
+         glViewport( OpenGL.WindowOffset, 0, OpenGL.WindowWidth, OpenGL.WindowHeight );
+         glMatrixMode( GL_MODELVIEW );
+         break;
+diff --git a/openglide/platform/linux/library.cpp b/openglide/platform/linux/library.cpp
+index ea02e63..71b639c 100644
+--- a/openglide/platform/linux/library.cpp
++++ b/openglide/platform/linux/library.cpp
+@@ -21,7 +21,9 @@ public:
+     {
+         if ( !ClearAndGenerateLogFile( ) )
+         {
++#ifndef C_USE_OSA
+             exit( 0 );
++#endif
+         }
+         InitMainVariables( );            
+     }
+diff --git a/openglide/platform/osa/files.cpp b/openglide/platform/osa/files.cpp
+new file mode 100644
+index 0000000..ac53edc
+--- /dev/null
++++ b/openglide/platform/osa/files.cpp
+@@ -0,0 +1,22 @@
++//**************************************************************
++//*  OS Adapter platform: where OpenGLide keeps its files.
++//*  $OPENGLIDE_DIR (the VMM sets it) · else /tmp.
++//*         OpenGLide is OpenSource under LGPL license
++//**************************************************************
++#ifdef C_USE_OSA
++#include <stdio.h>
++#include <stdlib.h>
++
++const char *OGLPath( const char *name )
++{
++    static char buf[ 4 ][ 512 ];
++    static int  k;
++    const char *dir = getenv( "OPENGLIDE_DIR" );
++    char *b = buf[ k++ & 3 ];
++#ifdef _WIN32
++    if ( !dir || !*dir ) dir = getenv( "TEMP" );
++#endif
++    snprintf( b, sizeof( buf[ 0 ] ), "%s/%s", ( dir && *dir ) ? dir : "/tmp", name );
++    return b;
++}
++#endif
+diff --git a/openglide/platform/osa/platform.h b/openglide/platform/osa/platform.h
+new file mode 100644
+index 0000000..df9dadf
+--- /dev/null
++++ b/openglide/platform/osa/platform.h
+@@ -0,0 +1,44 @@
++//**************************************************************
++//*            OpenGLide - Glide to OpenGL Wrapper
++//*             http://openglide.sourceforge.net
++//*
++//*             Linux Specific includes and macros
++//*
++//*         OpenGLide is OpenSource under LGPL license
++//*              Originaly made by Fabio Barros
++//*      Modified by Paul for Glidos (http://www.glidos.net)
++//*               Linux version by Simon White
++//**************************************************************
++#if !defined(WIN32) || defined(C_USE_OSA)   /* OSA: a Windows header can define WIN32 again (Windows build) */
++
++#ifndef __PLATFORM_H__
++#define __PLATFORM_H__
++
++#include <string.h>
++#define __STDC_LIMIT_MACROS
++#include <stdint.h> // Ansi C99 header
++#include <stdlib.h>
++#include <unistd.h>
++#define _strtime(s) {time_t t = time(0); strftime(s, 99, "%H:%M:%S", localtime (&t));}
++#define _strdate(s) {time_t t = time(0); strftime(s, 99, "%d %b %Y", localtime (&t));}
++#define ZeroMemory(d,l) memset(d,0,l)
++#define CopyMemory(d,s,l) memcpy(d,s,l)
++#define max(x,y) ((x) < (y) ? (y) : (x))
++
++#if SIZEOF_INT_P == 4
++#define FASTCALL __attribute__((__fastcall__))
++#else
++#define FASTCALL
++#endif
++
++#define VARARGDECL(t) extern "C" t
++typedef void (*ExtFn)();
++
++#ifdef _WIN32
++/* Windows (tools/glide-host/build-win.sh) */
++static inline int getpagesize(void) { return 4096; }
++#endif
++
++#endif
++
++#endif // WIN32
+diff --git a/openglide/platform/osa/window.cpp b/openglide/platform/osa/window.cpp
+new file mode 100644
+index 0000000..5bd1d38
+--- /dev/null
++++ b/openglide/platform/osa/window.cpp
+@@ -0,0 +1,273 @@
++//**************************************************************
++//*            OpenGLide - Glide to OpenGL Wrapper
++//*
++//*  OS Adapter platform (X2 G3 · docs/device/SPEC-GLIDE-PT.md):
++//*  no window system.  A desktop-GL (compatibility) context on a
++//*  surfaceless EGL display, drawing into two framebuffer objects
++//*  that play Glide's front and back buffers.  grBufferSwap
++//*  exchanges them (a real Voodoo's swap: the old front becomes
++//*  the back).  The host (the VMM) reads the front out with
++//*  osaGlideReadFront() on the same thread, after a swap.
++//*
++//*         OpenGLide is OpenSource under LGPL license
++//**************************************************************
++#ifdef C_USE_OSA
++
++#define GL_GLEXT_PROTOTYPES
++#include <stdio.h>
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++
++#include "GlOgl.h"
++#include "platform/openglext.h"
++#include "platform/window.h"
++
++#undef glDrawBuffer
++#undef glReadBuffer
++
++#ifndef _WIN32
++#include "egl_card.h"          /* §pt-gpu — src/host */
++#endif
++
++#ifdef _WIN32
++/* Windows (tools/glide-host/build-win.sh): the same EGL calls on WGL — the VMM's src/host/win/egl_wgl.c, built in.
++ * opengl32.dll exports GL 1.1 only: the framebuffer-object calls below come through eglGetProcAddress once the
++ * context is current. */
++#include <GL/glext.h>
++#include "egl_wgl.h"
++#define OSA_FBO_FNS(X) \
++    X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer) \
++    X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers) X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers) \
++    X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer) X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) \
++    X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers) X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) \
++    X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)
++#define OSA_FBO_PTR(t, n) static t osa_##n;
++OSA_FBO_FNS(OSA_FBO_PTR)
++static bool osa_fbo_load(void)
++{
++    bool ok = true;
++#define OSA_FBO_GET(t, n) if (!(osa_##n = (t)eglGetProcAddress(#n))) { fprintf(stderr, "[openglide-osa] no %s\n", #n); ok = false; }
++    OSA_FBO_FNS(OSA_FBO_GET)
++    return ok;
++}
++#define glBindFramebuffer         osa_glBindFramebuffer
++#define glBindRenderbuffer        osa_glBindRenderbuffer
++#define glDeleteFramebuffers      osa_glDeleteFramebuffers
++#define glDeleteRenderbuffers     osa_glDeleteRenderbuffers
++#define glFramebufferRenderbuffer osa_glFramebufferRenderbuffer
++#define glGenFramebuffers         osa_glGenFramebuffers
++#define glGenRenderbuffers        osa_glGenRenderbuffers
++#define glRenderbufferStorage     osa_glRenderbufferStorage
++#define glCheckFramebufferStatus  osa_glCheckFramebufferStatus
++#endif
++
++static EGLDisplay dpy = EGL_NO_DISPLAY;
++static EGLContext ctx = EGL_NO_CONTEXT;
++static GLuint     fbo[2], color[2], depth;     /* [front, back] by role index below */
++static int        front;                       /* fbo[front] is Glide's front buffer · fbo[front ^ 1] its back */
++static int        fb_w, fb_h;
++static GLenum     cur_draw = GL_BACK, cur_read = GL_BACK;
++static unsigned short gamma_lut[3][256];       /* 16-bit ramps, applied by the host on read-out */
++static int        gamma_on;
++
++static GLuint fbo_of(GLenum buf)
++{
++    return (buf == GL_FRONT || buf == GL_FRONT_LEFT) ? fbo[front] : fbo[front ^ 1];
++}
++
++extern "C" void osaDrawBuffer(GLenum buf)
++{
++    cur_draw = buf;
++    if (ctx == EGL_NO_CONTEXT)
++        return;
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_of(buf));
++    glDrawBuffer(GL_COLOR_ATTACHMENT0);
++}
++
++extern "C" void osaReadBuffer(GLenum buf)
++{
++    cur_read = buf;
++    if (ctx == EGL_NO_CONTEXT)
++        return;
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_of(buf));
++    glReadBuffer(GL_COLOR_ATTACHMENT0);
++}
++
++static EGLDisplay open_display(void)
++{
++    PFNEGLGETPLATFORMDISPLAYEXTPROC gpd =
++        (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
++    EGLDisplay d = EGL_NO_DISPLAY;
++#ifndef _WIN32
++    char node[64];
++    if ((d = egl_card_display(node, sizeof node)) != EGL_NO_DISPLAY) {       /* OSA §pt-gpu (src/host/egl_card.h) */
++        fprintf(stderr, "[openglide-osa] the card with the monitor: %s\n", node);
++        return d;
++    }
++#endif
++    if (gpd)
++        d = gpd(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
++    if (d == EGL_NO_DISPLAY)
++        d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    return d;
++}
++
++bool InitialiseOpenGLWindow(FxU wnd, int x, int y, int width, int height)
++{
++    (void)wnd; (void)x; (void)y;
++    EGLint major, minor;
++
++    dpy = open_display();
++    if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, &major, &minor)) {
++        fprintf(stderr, "[openglide-osa] no EGL display\n");
++        return false;
++    }
++    if (!eglBindAPI(EGL_OPENGL_API)) {
++        fprintf(stderr, "[openglide-osa] EGL has no desktop OpenGL\n");
++        return false;
++    }
++    static const EGLint cattr[] = { EGL_NONE };
++    ctx = eglCreateContext(dpy, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, cattr);
++    if (ctx == EGL_NO_CONTEXT || !eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx)) {
++        fprintf(stderr, "[openglide-osa] cannot create a GL context (0x%x)\n", eglGetError());
++        if (ctx != EGL_NO_CONTEXT) eglDestroyContext(dpy, ctx);
++        ctx = EGL_NO_CONTEXT;
++        return false;
++    }
++#ifdef _WIN32
++    if (!osa_fbo_load()) {
++        eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++        eglDestroyContext(dpy, ctx);
++        ctx = EGL_NO_CONTEXT;
++        return false;
++    }
++#endif
++    fb_w = width; fb_h = height;
++    glGenRenderbuffers(2, color);
++    glGenRenderbuffers(1, &depth);
++    glGenFramebuffers(2, fbo);
++    glBindRenderbuffer(GL_RENDERBUFFER, depth);
++    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
++    for (int i = 0; i < 2; i++) {
++        glBindRenderbuffer(GL_RENDERBUFFER, color[i]);
++        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
++        glBindFramebuffer(GL_FRAMEBUFFER, fbo[i]);
++        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color[i]);
++        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth);
++        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
++            fprintf(stderr, "[openglide-osa] framebuffer %d incomplete\n", i);
++            return false;
++        }
++        glClearColor(0, 0, 0, 1);
++        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
++    }
++    front = 0;
++    osaDrawBuffer(GL_BACK);
++    osaReadBuffer(GL_BACK);
++    fprintf(stderr, "[openglide-osa] EGL %d.%d · %s · %s · %dx%d\n", major, minor,
++            (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION), width, height);
++    UserConfig.PrecisionFix = false;
++    return true;
++}
++
++void FinaliseOpenGLWindow(void)
++{
++    if (ctx != EGL_NO_CONTEXT) {
++        glDeleteFramebuffers(2, fbo);
++        glDeleteRenderbuffers(2, color);
++        glDeleteRenderbuffers(1, &depth);
++        eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++        eglDestroyContext(dpy, ctx);
++    }
++    ctx = EGL_NO_CONTEXT;
++    /* the display stays initialised: eglTerminate would pull it from under another user of EGL_DEFAULT_DISPLAY */
++    gamma_on = 0;
++}
++
++void SwapBuffers()
++{
++    front ^= 1;
++    osaDrawBuffer(cur_draw);
++    osaReadBuffer(cur_read);
++}
++
++void SetSwapInterval(const int i) { (void)i; }
++
++bool SetScreenMode(int &xsize, int &ysize) { (void)xsize; (void)ysize; return true; }
++void ResetScreenMode() { }
++
++void SetGamma(float value)
++{
++    if (value <= 0.f) value = 1.f;
++    for (int i = 0; i < 256; i++) {
++        double v = 65535.0 * pow(i / 255.0, 1.0 / value) + 0.5;
++        gamma_lut[0][i] = gamma_lut[1][i] = gamma_lut[2][i] = (unsigned short)(v > 65535 ? 65535 : v);
++    }
++    gamma_on = (value != 1.f);
++}
++
++void RestoreGamma() { gamma_on = 0; }
++
++/* g3wrap.cpp: struct { unsigned short r[256], g[256], b[256]; } */
++void SetGammaTable(void *ptbl)
++{
++    memcpy(gamma_lut, ptbl, sizeof gamma_lut);
++    gamma_on = 1;
++}
++
++void GetGammaTable(void *ptbl)
++{
++    if (!gamma_on)
++        for (int i = 0; i < 256; i++)
++            gamma_lut[0][i] = gamma_lut[1][i] = gamma_lut[2][i] = (unsigned short)(i * 257);
++    memcpy(ptbl, gamma_lut, sizeof gamma_lut);
++}
++
++ExtFn OGLGetProcAddress(const char *x)
++{
++    return (ExtFn)eglGetProcAddress(x);
++}
++
++/* ---- host side (the VMM, on this thread) ---------------------------------------------------------------------- */
++
++/* The front buffer as 32-bit XRGB (0x00RRGGBB in memory order B,G,R,X), top row first, gamma applied.
++ * Returns 0 when no window is open.  *w · *h = the buffer's size; dst must hold pitch * h bytes. */
++extern "C" __attribute__((visibility("default"))) int osaGlideReadFront(void *dst, int pitch, int *w, int *h)
++{
++    if (ctx == EGL_NO_CONTEXT)
++        return 0;
++    if (w) *w = fb_w;
++    if (h) *h = fb_h;
++    if (!dst)
++        return 1;
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo[front]);
++    glReadBuffer(GL_COLOR_ATTACHMENT0);
++    glPixelStorei(GL_PACK_ALIGNMENT, 4);
++    glPixelStorei(GL_PACK_ROW_LENGTH, pitch / 4);
++    glReadPixels(0, 0, fb_w, fb_h, GL_BGRA, GL_UNSIGNED_BYTE, dst);
++    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
++    /* GL row 0 is the bottom — flip */
++    unsigned char *p = (unsigned char *)dst, *tmp = (unsigned char *)malloc(fb_w * 4);
++    for (int y = 0; y < fb_h / 2; y++) {
++        unsigned char *a = p + y * pitch, *b = p + (fb_h - 1 - y) * pitch;
++        memcpy(tmp, a, fb_w * 4); memcpy(a, b, fb_w * 4); memcpy(b, tmp, fb_w * 4);
++    }
++    free(tmp);
++    if (gamma_on) {
++        for (int y = 0; y < fb_h; y++) {
++            unsigned char *q = p + y * pitch;
++            for (int x = 0; x < fb_w; x++, q += 4) {
++                q[0] = gamma_lut[2][q[0]] >> 8;
++                q[1] = gamma_lut[1][q[1]] >> 8;
++                q[2] = gamma_lut[0][q[2]] >> 8;
++            }
++        }
++    }
++    osaReadBuffer(cur_read);
++    return 1;
++}
++
++#endif // C_USE_OSA
+diff --git a/openglide/platform/window.h b/openglide/platform/window.h
+index 8d7ce6a..251e47f 100644
+--- a/openglide/platform/window.h
++++ b/openglide/platform/window.h
+@@ -35,6 +35,14 @@
+ #include <GL/glu.h>
+ #endif
+ 
++#ifdef C_USE_OSA
++/* OS Adapter: Glide's front / back buffers are two framebuffer objects (platform/osa/window.cpp) */
++extern "C" void osaDrawBuffer(GLenum buf);
++extern "C" void osaReadBuffer(GLenum buf);
++#define glDrawBuffer osaDrawBuffer
++#define glReadBuffer osaReadBuffer
++#endif
++
+ bool InitialiseOpenGLWindow(FxU wnd, int x, int y, int width, int height);
+ void FinaliseOpenGLWindow( void);
+ 

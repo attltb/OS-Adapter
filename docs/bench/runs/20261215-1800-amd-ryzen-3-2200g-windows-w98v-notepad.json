@@ -1,0 +1,58 @@
+{
+ "name": "w98v-notepad",
+ "date": "20261215-1800",
+ "kind": "manual",
+ "host": {
+  "os": "Windows",
+  "kernel": "10.0.19045",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.9,
+  "id": "amd-ryzen-3-2200g-windows"
+ },
+ "cond": {
+  "commit": "?",
+  "dirty": false,
+  "master": "eebb89bd303f1f61",
+  "present_period_us": 1000000
+ },
+ "axes": {
+  "ours-HV_ONLY": {
+   "values": {
+    "창 notepad 데운 ms": [
+     12.6,
+     12.9,
+     12.9
+    ]
+   },
+   "runs": [
+    "r1",
+    "r2",
+    "r3"
+   ]
+  },
+  "ours-HYBRID": {
+   "values": {
+    "창 notepad 데운 ms": [
+     11.2,
+     11.1
+    ]
+   },
+   "runs": [
+    "r1",
+    "r2"
+   ]
+  },
+  "ours-JIT_ONLY": {
+   "values": {
+    "창 notepad 데운 ms": [
+     92.2
+    ]
+   },
+   "runs": [
+    "r1"
+   ]
+  }
+ },
+ "note": "Win98 메모장 ×40 (scen/w98-notepad · xb-w98v · 새 디스크 사본) · 판마다 게스트가 잰 40 번의 중앙값 · 12-15 build/win/osab-win/note-c-* · 빌드 커밋은 안 남음 · ★PRESENT_PERIOD=1000000 (화면 1 초에 한 번 — 사용자 조건 아님)"
+}

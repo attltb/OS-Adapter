@@ -1,0 +1,8 @@
+# w98 master 12-19 - IDE DMA on (DMACurrentlyUsed = 1 for the disk instances · as the Linux 12-13 master)
+log logon
+sleep 15000
+run reg 60000 regedit /s %D%\OSAB\DMA.REG
+run exp 60000 regedit /e %D%\OSAB\ESDI.REG HKEY_LOCAL_MACHINE\Enum\ESDI
+marker ff00ff 1500
+marker 00ffff 1500
+poweroff

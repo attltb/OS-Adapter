@@ -1,0 +1,885 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the os-adapter package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: os-adapter\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-26 13:14+0900\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: src/install/osa_setup_gtk.c:171
+msgid "FAT32: disk images can be at most 4 GB."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:172
+msgid "Cannot be used: not mounted."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:173
+msgid "Cannot be used: read-only."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:174
+msgid ""
+"Cannot be used: it is encrypted and cannot be read when the computer starts."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:175
+msgid "Cannot be used: this file system is not supported."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:176
+msgid ""
+"Cannot be used: a removable drive. Choose «Install on a removable drive» "
+"instead."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:221
+msgid ""
+"OS Adapter runs operating systems that do not support UEFI, such as DOS, "
+"Windows 95, 98 and XP, on this computer. When you choose OS Adapter in the "
+"boot menu as the computer starts, it emulates the PC those systems expect."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:224
+msgid ""
+"OS Adapter includes free software under the GNU GPL (the Linux kernel, GRUB, "
+"SeaBIOS and FreeDOS). Its source code is available from the OS Adapter "
+"project."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:226
+msgid "It does not include any manufacturer's system BIOS or video BIOS."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:233
+msgid "Choose how to install OS Adapter."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:234
+msgid "Install on this computer"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:234
+msgid ""
+"You can choose OS Adapter in the boot menu when the computer starts.\n"
+"The operating systems on this computer start as they do now."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:236
+msgid "Install on a removable drive"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:236
+msgid ""
+"Starts OS Adapter on any computer from a USB stick, an external SSD or "
+"another removable drive.\n"
+"This computer is not changed. Everything on the drive is erased."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:238
+msgid "Install the management programs only"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:238
+msgid ""
+"Manage, from this Linux, an OS Adapter installed from another operating "
+"system or on a removable drive."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:290
+#, c-format
+msgid "%s (system disk)"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:328
+msgid "OS Adapter is installed on this computer. Choose what to do."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:329
+#, c-format
+msgid ""
+"Volume:  %s\n"
+"Folder:  %s"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:332 src/install/osa_setup_gtk.c:860
+msgid "Change"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:332
+msgid ""
+"Updates it to this version. You can also choose again how it starts.\n"
+"Its machines, disks and settings are kept."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:334
+msgid "Move to another disk"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:334
+msgid ""
+"Moves everything to another disk, machines and disks included.\n"
+"The old folder is kept until you delete it."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:341
+msgid "Install again in another place"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:341
+msgid ""
+"Leaves this installation as it is.\n"
+"Not possible while this installation is in the computer's boot menu."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:372
+msgid "The volumes could not be opened: udisks is not installed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:382
+msgid "Searching..."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:401
+msgid ""
+"Choose the OS Adapter to manage from this Linux. Nothing in its folder and "
+"nothing in the boot menu is changed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:414
+msgid "Cannot be managed: its volume is read-only."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:415
+msgid "Cannot be managed: the folder belongs to another user."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:424
+msgid "No OS Adapter was found on the volumes that are open now."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:425 src/install/osa_disks_gtk.c:261
+msgid "No OS Adapter install folder was found on this computer."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:426
+msgid "If it is installed"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:429
+msgid ""
+"On a removable drive: connect the drive and press Search Again.\n"
+"On another drive: open the volumes below and search them too."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:431
+msgid ""
+"On a removable drive: connect the drive and press Search Again.\n"
+"On another drive: make sure this Linux can open that drive."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:435
+msgid "Not open yet, so not searched:"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:442
+msgid "  — could not be opened"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:449
+msgid ""
+"Windows may have left its drive in use. Start Windows, open Terminal (Admin) "
+"and run «powercfg /h off», then shut down as usual (this also turns off "
+"Hibernate). If the drive still does not open, run «chkdsk C: /f» there, "
+"answer Y and restart Windows once."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:458 src/install/osa_setup_gtk.c:785
+msgid "Search Again"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:460
+msgid "Open and Search Them"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:476
+#, c-format
+msgid ""
+"Choose the volume to move OS Adapter to. Its machines and disks need %s."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:479
+msgid ""
+"Choose the volume to install OS Adapter on. Machines and their disk images "
+"are stored there, so choose one with plenty of free space."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:495
+msgid "OS Adapter is here now."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:496 src/install/osa_setup_gtk.c:497
+msgid "Cannot be used: not enough free space."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:498
+#, c-format
+msgid "%s, %s free (%s)"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:503
+#, c-format
+msgid ""
+"\n"
+"Installed here already:  %s"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:503
+#, c-format
+msgid ""
+"\n"
+"Install folder:  %s"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:510
+msgid ""
+"To manage OS Adapter from Windows as well, choose an NTFS or exFAT volume. "
+"Windows cannot open Linux file systems."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:531
+msgid "The folder to move OS Adapter to:"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:531
+msgid "The folder to install OS Adapter in:"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:535
+msgid ""
+"OS Adapter, its machines and their disk images are stored in this folder. "
+"Other operating systems on this computer that can read this volume can open "
+"the folder and copy disk images out."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:547
+msgid ""
+"This computer starts without UEFI, so OS Adapter is added to this Linux's "
+"GRUB menu. The other entries in that menu do not change."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:548
+msgid ""
+"This computer starts without UEFI, and this Linux has no GRUB menu to add OS "
+"Adapter to. Install on a removable drive instead."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:554
+msgid ""
+"OS Adapter is added at the end of the computer's boot menu. That is the menu "
+"the firmware shows when you press a key such as F8, F11 or F12 as the "
+"computer starts. What the computer starts by default does not change."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:557
+msgid "Also add OS Adapter and its machines to this Linux's GRUB menu"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:558
+msgid ""
+"The other entries in that menu stay as they are. If the menu is hidden now, "
+"it will be shown for a few seconds when the computer starts."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:560
+msgid ""
+"Not available: this Linux has no GRUB, or the computer starts with the GRUB "
+"of another operating system, which only that system may change."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:578
+msgid ""
+"This computer has Secure Boot on. To start OS Adapter, the computer has to "
+"enroll the OS Adapter certificate once."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:580
+msgid ""
+"The next time the computer starts, a blue «MOK management» screen appears. "
+"Choose Enroll MOK, Continue and Yes in turn, then type the password you set "
+"here."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:584
+msgid "Password to type on that screen (used once):"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:586
+msgid "Confirm password:"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:599
+msgid "this Linux's GRUB menu"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:600
+msgid "the computer's boot menu and this Linux's GRUB menu"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:600
+msgid "the computer's boot menu"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:604
+msgid ""
+"Setup is ready to install on the removable drive. Check the details below, "
+"then press Erase and Install."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:605
+#, c-format
+msgid "Drive to erase:  %s (%s, %s)"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:608
+msgid "The management programs are ready to be installed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:609
+#, c-format
+msgid "OS Adapter to manage (not changed):  %s"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:611
+msgid ""
+"Setup is ready to move OS Adapter. Check the details below, then press Move."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:612
+#, c-format
+msgid ""
+"From:  %s\n"
+"To:  %s\n"
+"Volume:  %s"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:614
+msgid ""
+"Setup is ready to change OS Adapter. Check the details below, then press "
+"Change."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:615
+#, c-format
+msgid ""
+"Installation:  %s\n"
+"Volume:  %s\n"
+"Boot menu:  %s"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:617
+msgid ""
+"Setup is ready to install OS Adapter. Check the details below, then press "
+"Install."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:618
+#, c-format
+msgid ""
+"Install folder:  %s\n"
+"Volume:  %s\n"
+"Boot menu:  %s"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:623
+msgid ""
+"Machines, disks, snapshots, and the CD and floppy images the machines use "
+"are all copied and checked first. Only then does the boot menu change to the "
+"new place; until then the installation stays where it is."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:627
+msgid ""
+"Secure Boot:  the next time the computer starts, enroll the OS Adapter "
+"certificate once on the blue «MOK management» screen."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:630
+msgid ""
+"The removable drive's boot loader is not signed yet. A computer with Secure "
+"Boot on does not start from it: turn Secure Boot off in that computer's "
+"firmware settings."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:632
+msgid "You will be asked for an administrator password once."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:653
+msgid "Details"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:663
+msgid "Moving OS Adapter. Do not start OS Adapter until this is finished."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:664
+msgid "Installing on the removable drive. This may take a few minutes."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:665
+msgid "Installing the management programs."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:666
+msgid "Changing OS Adapter. This takes about a minute."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:667
+msgid "Installing OS Adapter. This takes about a minute."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:685
+msgid "The old folder is deleted."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:685
+msgid "The old folder could not be deleted."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:689 src/install/osa_setup_gtk.c:724
+msgid "Delete the old folder"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:695
+msgid "Press again to delete everything in the old folder"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:704
+msgid "Deleting the old folder..."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:713
+msgid "OS Adapter was not moved. The installation is still where it was."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:714
+msgid "The move was cancelled."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:718
+msgid "OS Adapter is moved. It starts the same way as before."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:719
+#, c-format
+msgid ""
+"The old folder is no longer used:\n"
+"%s\n"
+"You can delete it now, or keep it until you have seen OS Adapter start from "
+"the new place."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:729
+msgid ""
+"OS Adapter was not installed on the removable drive. What was on the drive "
+"may already be erased."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:730
+msgid "The management programs were not set up. Nothing was changed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:730
+msgid ""
+"Setup did not finish. Unless the details below say otherwise, the boot menu "
+"was not changed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:735
+msgid ""
+"OS Adapter is installed on the removable drive. To start a computer from it, "
+"open that computer's boot menu as it starts (often with F12, F11 or F8) and "
+"choose the drive."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:738
+msgid "The management programs are installed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:739
+msgid ""
+"To manage the machines and disks, open «Machine Manager (OS Adapter)» in the "
+"applications menu."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:741
+msgid "OS Adapter is changed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:741
+msgid "OS Adapter is installed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:742
+msgid "Restart the computer and choose «OS Adapter Manager» in the GRUB menu."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:743
+msgid ""
+"Restart the computer, then choose «OS Adapter Manager» in the GRUB menu, or "
+"«OS Adapter» in the computer's boot menu (often opened with F8, F11 or F12)."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:745
+msgid ""
+"Restart the computer, open its boot menu (often with F8, F11 or F12) and "
+"choose «OS Adapter»."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:748
+msgid ""
+"Note: an encrypted disk on this computer is unlocked by the TPM, and this "
+"installation changes what the TPM checks. The next time the computer starts, "
+"the disk's passphrase (or recovery key) is asked once. After that, enroll "
+"the TPM key again with the command below:"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:763
+msgid ""
+"Choose the removable drive to install on: a USB stick, an external SSD or "
+"the like. Everything on it is erased."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:775
+msgid "Too small: at least 1 GB is needed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:782
+msgid "No removable drive is connected. Connect one and press Search Again."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:797
+#, c-format
+msgid ""
+"Everything on %s (%s, %s) will be erased. The drive is then divided into a "
+"small boot partition and an exFAT volume that holds OS Adapter."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:801
+msgid "I understand that everything on this drive will be erased"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:810 src/install/osa_setup_gtk.c:854
+msgid "OS Adapter Setup"
+msgstr ""
+
+msgid "Installer (OS Adapter)"
+msgstr ""
+
+msgid "Machine Manager (OS Adapter)"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:811
+msgid "Setup type"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:812
+msgid "Already installed"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:813
+msgid "Where to move"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:813
+msgid "Where to install"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:814
+msgid "Install folder"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:815
+msgid "Boot menu"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:816
+msgid "Secure Boot"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:817
+msgid "Ready"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:818
+msgid "Moving"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:818
+msgid "Changing"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:818
+msgid "Installing"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:819
+msgid "Moved"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:819
+msgid "Changed"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:819
+msgid "Installed"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:820
+msgid "Not moved"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:820
+msgid "Not finished"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:821
+msgid "Removable drive"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:822
+msgid "Erase the drive"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:823
+msgid "OS Adapter to manage"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:858
+msgid "Cancel"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:858
+msgid "Back"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:860
+msgid "Erase and Install"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:860
+msgid "Move"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:860
+msgid "Install"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:861
+msgid "Close"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:861
+msgid "Next"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:888
+#, c-format
+msgid "Checking %.200s (%s / %s)"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:888
+#, c-format
+msgid "Copying %.200s (%s / %s)"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:995
+msgid "OS Adapter is installed from this Linux, which can manage it already."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1008
+#, c-format
+msgid "%s is using OS Adapter. Close it, then try again."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1033
+msgid "Choose a volume."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1038
+msgid "The folder must be a full path (starting with /)."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1048
+msgid "The password must be at least 4 characters."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1049
+msgid ""
+"Use only English letters, digits and symbols: that screen takes only an "
+"English keyboard."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1050
+msgid "The two passwords do not match."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1057
+msgid "Choose a drive."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1063
+msgid "Tick the box to go on."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c:1077
+msgid "Stopping and removing what was copied..."
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:67 src/install/osa_disks_gtk.c:119
+msgid "Mounted - it is in your file manager."
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:67 src/install/osa_disks_gtk.c:119
+msgid "Unmounted."
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:76 src/install/osa_disks_gtk.c:139
+msgid "Mounting..."
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:76 src/install/osa_disks_gtk.c:139
+msgid "Unmounting..."
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:188
+#, c-format
+msgid "Hard Disk %d"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:203
+msgid "Mounted at"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:205
+msgid "Open"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:210
+msgid "Attached, nothing mounted"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:210
+msgid "Not mounted"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:212
+msgid "Unmount"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:212
+msgid "Mount"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:222
+msgid "This machine has no hard disk."
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:223
+msgid "Unmount All"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:223 src/install/osa_disks_gtk.c:369
+msgid "Mount All"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:260
+msgid "No machines in this install folder yet."
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:319
+msgid "Disk Mounter (OS Adapter)"
+msgstr ""
+
+#: src/install/osa_disks_gtk.c:326
+msgid ""
+"Mount a machine's hard disks into this computer - they appear in your file "
+"manager."
+msgstr ""
+
+msgid "Takes OS Adapter out of the boot menu.\nThe install folder with the machines and disks is kept."
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
+msgid "OS Adapter is in this computer's boot menu already. Choose its install folder."
+msgstr ""
+
+msgid "OS Adapter is in this computer's boot menu already, but its install folder is not on a volume that is open now. Open the volumes below to find it. To install OS Adapter anew instead, press Next."
+msgstr ""
+
+msgid "Setup is ready to remove OS Adapter from the boot menu. Check the details below, then press Remove."
+msgstr ""
+
+msgid "Installation:  %s\nVolume:  %s"
+msgstr ""
+
+msgid "The install folder is kept, with the machines and disks in it."
+msgstr ""
+
+msgid "This OS Adapter was not installed from this Linux. After this, it is no longer in this computer's boot menu."
+msgstr ""
+
+msgid "Removing OS Adapter from the boot menu."
+msgstr ""
+
+msgid "OS Adapter was not removed from the boot menu."
+msgstr ""
+
+msgid "OS Adapter was removed from the boot menu."
+msgstr ""
+
+msgid "The install folder is still there:\n%s\nIf you no longer need its machines and disks, you can delete it."
+msgstr ""
+
+msgid "The management programs stay on this Linux. To remove them too, remove the os-adapter package."
+msgstr ""
+
+msgid "Removing"
+msgstr ""
+
+msgid "Removed"
+msgstr ""
+
+msgid "Not removed"
+msgstr ""
+
+#: src/install/osa_setup_gtk.c
+msgid ""
+"OS Adapter was not installed on the removable drive. Nothing on the drive was "
+"changed."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c
+msgid ""
+"A file manager window is showing this drive. Close that window, then try "
+"again."
+msgstr ""
+
+#: src/install/osa_setup_gtk.c
+#, c-format
+msgid "%s is using this drive. Close it, then try again."
+msgstr ""

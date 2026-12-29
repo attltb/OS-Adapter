@@ -1,0 +1,144 @@
+# tools/vgatrace-recipes.tsv — HOW each verifier recording was made.
+#
+# WHY THIS FILE EXISTS.  `tools/vgatrace-record.sh <name> <ini> <boot> [step...]`
+# takes the drive sequence as command-line ARGUMENTS, so the recipe lived in
+# whoever's shell ran it.  Twenty-four traces under traces/ and not one of them
+# recorded how it was produced — not in a commit message, not in the .vgtr
+# header, not in the design doc.  The generated headers do carry provenance
+# (`from traces/<x>.vgtr`, SCEN_CARD), which is how the first four columns below
+# were recovered; the last two had to be re-derived.
+#
+# What that cost: re-recording is the ONLY way to move the mode-set streams to a
+# new card (39 of the 50 distinct streams carry card-extension writes, and they
+# come from the VBIOS, not the app — so even Doom's stream is Cirrus-flavoured).
+# With the recipes gone, "re-record on the target card" started with rediscovering
+# per app how long it boots and which keys drive it. That is the actual cost of a
+# new card, not the 39.
+#
+# This is the same defect as an .ini with no ORIGIN line, and the same fix:
+# assets die, recipes do not (see the repro-asset policy in the memory index).
+#
+# COLUMNS  (tab-separated; '#' comments and blank lines ignored)
+#   name    scenario name — generated header is tools/tests/device/scen_a_<name>.h
+#           and SCEN_NAME is "a_<name>"
+#   trace   traces/<trace>.vgtr — NOT always the same word as `name`
+#           (win31cirrus256 -> a_w31256), which is why it is its own column
+#   card    the card the committed table was recorded on (matches SCEN_CARD)
+#   ini     config passed to vgatrace-record.sh
+#   boot    seconds to wait before the first step
+#   steps   '|'-separated vgatrace-record.sh steps; '-' for none
+#           (wait: key: cmd: note: shot: settle: — see that script's header)
+#
+# STATUS.  A recipe is PROVEN when re-running it regenerates the committed
+# header byte for byte (the trace-path comment aside).  Proven names live in
+# tools/vgatrace-recipes.proven; everything else is a hypothesis.
+#
+#   tools/vgatrace-rerecord.sh --verify doom      # re-record + regenerate + diff
+#   tools/vgatrace-rerecord.sh --freeze <name>    # ...and adopt the result
+#
+# ★Current state: no row has been shown to reproduce its committed table, so
+# tools/vgatrace-recipes.proven is empty and stays empty until one passes.
+#   · Incomplete recipes: the w31* rows have NO steps and end at a DOS prompt
+#     (Windows never starts); hocus needs SETUP run once; dk800 needs Duke's
+#     resolution set to 800x600 and today differs from dk640 only in the name.
+#   · The committed DOS-game tables (cosmo, keen1, pop) contain the SVGA mode
+#     block (planar16/IL, packedSVGA 640x480, packed8 640x480, text 640x480,
+#     text 720x400) that a 320x200 game cannot program, so they are not clean
+#     single-app captures.  The mechanism is not established.
+#   · vgatrace-record.sh takes the stage from the run handle, fails hard on a
+#     missing dump and hashes the trace before and after — "a new recording
+#     exists" is checked, not assumed.
+#
+# name	trace	card	ini	boot	steps
+
+# ★HOW THE `ini` COLUMN WAS PINNED — the boot-mode fingerprint.
+#
+# Do not guess the ini from the app name — the trace says which environment it came from.
+#
+# The trace itself says which environment it came from, offline and for free.
+# traces/bootnoise.vgtr is a recording of a BOOT AND NOTHING ELSE, and its mode
+# list is a five-entry prefix:
+#
+#     planar16/IL -> packedSVGA -> packed8 -> text -> text
+#
+# Every trace taken on an NVMe master carries that prefix verbatim — including
+# installed-hdos62-tb-cirrus, whose ini is KNOWN because the trace is named
+# after it.  The FreeDOS rung fixture does not: booting r7doom.ini produces
+# `720x400 text` and no SVGA phase at all.  So doom/wolf3d/keen1, which all
+# carry the prefix, were recorded on an NVMe master — the MS-DOS 6.22 GAMES
+# master — and NOT on the auto-launch rung fixtures their names suggest.
+# (Consistent with the Cirrus-rewrite note that the rung configs were not
+# prun-drivable at the time.)
+#
+# Use the same test before adding or doubting a row:
+#   tools/vgatrace-gen.py traces/<t>.vgtr --name a_x --card cirrus --allow-wrapped \
+#     | sed -n '/SCEN_MODE\[\] = {/,/};/p'
+# A matching prefix means an NVMe master; the app's own modes are what follows it.
+
+# ── DOS apps, driven from the GAMES tree of the MS-DOS 6.22 master.
+#    ★2026-11-16, new layout: the master is experiments/ini/msdos/cirrus/installed.ini
+#    (C: = MSDOS-cirrus.osad) and the apps are no longer on C: — they are on D:, the
+#    doskit library disk (experiments/lib/doskit/GAMES · PROGRAM).  Its boot-menu
+#    default (EMM386 32 MB EMS) stops at "Press any key when ready", hence the
+#    key:enter before the first command.  These are the CHEAP ones
+#    to move to another card: nothing on the guest changes, only the ini's
+#    `video` slot, because their card coupling comes from the VBIOS rather than
+#    from anything the app does.
+#    The step lists below are the part still unproven — the ini is evidenced by
+#    the fingerprint above, the keystrokes are not evidenced by anything yet.
+cosmo	cosmo	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\COSMO|cmd:COSMO1|settle:90
+doom	doom	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\DOOM|cmd:DOOM|settle:120
+hocus	hocus	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\HOCUS|cmd:SETUP|wait:8|key:down|key:down|key:down|key:enter|wait:5|cmd:HOCUS|settle:150:60
+npaint	neopaint	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \PROGRAM\NEOPAINT|cmd:NEOPAINT|settle:90
+pop	pop	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\PERSIA14|cmd:PRINCE|settle:120
+tyrian	tyrian	cirrus	experiments/ini/msdos/cirrus/installed.ini	60	settle:200:90|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\TYRIAN|cmd:TYRIAN|settle:240:120
+wolf3d	wolf3d	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\WOLF3D|cmd:WOLF3D|settle:90
+keen1	keen1	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\KEEN1|cmd:KEEN1|settle:90
+dk640	duke640	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\DUKE3D|cmd:SETUP|wait:10|key:down|key:enter|wait:3|key:down|key:enter|wait:3|key:down|key:down|key:enter|wait:3|key:down|key:down|key:down|key:down|key:down|key:down|key:down|key:enter|settle:180:60
+dk800	duke800	cirrus	experiments/ini/msdos/cirrus/installed.ini	45	settle:150:60|key:enter|wait:3|cmd:D:|cmd:CD \GAMES\DUKE3D|cmd:SETUP|wait:10|key:down|key:enter|wait:3|key:down|key:enter|wait:3|key:down|key:down|key:down|key:enter|wait:3|key:down|key:down|key:down|key:down|key:down|key:down|key:down|key:enter|settle:180:60
+
+# ── Korean DOS + TaeBaek.  tbcir/tbems are named after their ini, which is how
+#    those two were identified at all, and both carry the NVMe boot fingerprint.
+#    ★2026-11-16, new layout: the HDOS62-tb* masters are gone; TB35 now lives on the
+#    msdoskr full master as boot-menu entry 1 «Korean DOS» (HIMEM + EMM386 32 MB EMS +
+#    BILING + TB35).  The menu shows ~4 s after start with a 5 s countdown, so these
+#    rows boot 4 s and pick 1.  ★tbcir and tbems are therefore the SAME environment
+#    now (EMS on) — the old non-EMS TB35 master has no counterpart.  tb35 keeps its
+#    old ini's card (ViRGE).
+#
+# ★tb35 IS AN OUTLIER — treat its row as a guess and its TABLE as suspect.  Every
+#  other recording's classes are namespaced `cirrus.*`; tb35's are `vga.text` and
+#  `vga.gfx`, and it has no boot fingerprint at all (2 modes, no SVGA phase).  So
+#  it was not taken in the same environment as the rest, and probably predates
+#  the Cirrus card layer — while its header still declares SCEN_CARD "cirrus".
+#  A table that claims a card it was not recorded on is worse than a missing one;
+#  settle this before using tb35 to judge anything.
+tb35	tb35	cirrus	experiments/ini/msdoskr/virge/full.ini	4	key:1|key:enter|settle:90:20|key:enter|settle:30
+tbcir	installed-hdos62-tb-cirrus	cirrus	experiments/ini/msdoskr/cirrus/full.ini	4	key:1|key:enter|settle:90:20|key:enter|settle:30
+tbems	installed-hdos62-tb-ems-cirrus	cirrus	experiments/ini/msdoskr/cirrus/full.ini	4	key:1|key:enter|settle:90:20|key:enter|settle:30
+
+# ── Windows 3.1 — ★DISABLED 2026-11-16: no master in the new layout carries these
+#    drivers.  The old masters (MSDOS622-win31en-{,cirrus,cirrus256,cirrus64k,cirrus16m,
+#    cirrus16m-640,cirrus16m-800}-installed) were Win3.1 EN with VGA.DRV / the Cirrus
+#    CL-GD5436/46 v1.14 driver at each depth; today's experiments/ini/win31/cirrus/
+#    installed.ini runs SVGA256.DRV (800x600 256).  Reviving a row = install that
+#    driver (experiments/lib/osmedia/win31kr/SVGA/cirrus-gd5436-46-v114.iso) on the
+#    WIN31 cirrus master, promote one master per depth, point the row at it — and drop
+#    `cmd:WIN`: the new master's boot-menu default already starts Windows.
+#
+# (original note)  One master per display driver / colour depth, and the trace
+#    name matches the ini name 1:1 — that correspondence is the evidence these
+#    rows rest on.  These are the EXPENSIVE ones for a new card: the recording
+#    needs that card's Win3.1 driver installed on a master first, which is work
+#    you do anyway to have the driver stack.
+#w31std	win31std	cirrus	experiments/ini/win31/installed.ini	60	settle:150:60|cmd:WIN|settle:180:60
+#w31cir	win31cirrus	cirrus	experiments/ini/win31/cirrus.ini	60	settle:150:60|cmd:WIN|settle:180:60
+#w31256	win31cirrus256	cirrus	experiments/ini/win31/cirrus256.ini	60	settle:150:60|cmd:WIN|settle:180:60
+#w3164k	win31cirrus64k	cirrus	experiments/ini/win31/cirrus64k.ini	60	settle:150:60|cmd:WIN|settle:180:60
+#w3116m	win31cirrus16m	cirrus	experiments/ini/win31/cirrus16m.ini	60	settle:150:60|cmd:WIN|settle:180:60
+#w3116m640	w3116m640	cirrus	experiments/ini/win31/cirrus16m-640.ini	60	settle:150:60|cmd:WIN|settle:180:60
+#w3116m800	w3116m800	cirrus	experiments/ini/win31/cirrus16m-800.ini	60	settle:150:60|cmd:WIN|settle:180:60
+
+# ── Traces with no generated header (kept for analysis, not part of the suite):
+#    bootnoise, cirrus16m800, koumei256, vgacaseinj.  No recipe recovered; if one
+#    is ever needed, add a row here and prove it the same way.

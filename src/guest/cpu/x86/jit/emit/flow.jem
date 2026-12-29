@@ -1,0 +1,72 @@
+; flow.jem — 블록 안 되돌기 (jit_emit_inblock_jump)
+use res.jem
+cconst LEFT = offsetof(jit_cpu_t, cyc_left)
+
+;   블록 안 되돌기 (jit_emit_inblock_jump) — 플래그를 올리고 · [조건이면 반대 갈래 → SKIP] · 초인종 (ECX 를 ESI 에 대피 · ecx = [g_jit_exit] ·
+;   jrcxz CONT) · EXIT: 목적지 rip · 이탈값 → 공유 나가는 팔 · [§pacer 2: COLD — 청구를 되돌리고 EXIT 로] · CONT: [§pacer 청구 · 2 면 소진 검사]
+;   ecx ← esi · jmp → 목적지 몸 (host_off) · SKIP:
+;   축 hascc · pace (0 끔 · 1 청구 · 2 청구 + 검사)
+emit inblock_jump
+    bind axis: hascc{0,1}, pace{0,1,2}
+    bind arg:  flags_live: UINT8 *, cc: UINT8, rip: UINT32, ev: UINT32, body: UINT32, to: UINT32
+{
+#if !$fl
+    @call flags_load( | )
+    !$fl = 1u
+#endif
+#if hascc
+    .byte %imm8{(UINT8)(0x70u | ((cc ^ 1u) & 0xFu))}
+    .rel8 SKIP
+#endif
+    {store} mov esi, ecx
+    .byte 0x8B, 0x0C, 0x25
+    .long %imm32{(UINT32)(UINTN)&g_jit_exit}
+    jrcxz.8 CONT
+    {store} mov ecx, esi
+EXIT:
+    mov edi, %imm32{rip}
+    .byte 0xBE
+    !$k_at = .
+    .long %imm32{ev}
+    .byte 0xE9
+    .long 0
+    !g_ibx[*e->ibx_n].site = . - 4u
+    !(*e->ibx_n)++
+#if pace == 2
+COLD:
+    mov rcx, qword ptr [rbp + ${LEFT}]
+    {disp32} lea rcx, [rcx + %imm32{body}]
+    mov qword ptr [rbp + ${LEFT}], rcx
+    {store} mov ecx, esi
+    jmp.8 EXIT
+#endif
+CONT:
+#if pace == 2
+    mov rcx, qword ptr [rbp + ${LEFT}]
+    {disp32} lea rcx, [rcx + %imm32{(UINT32)-(INT32)body}]
+    mov qword ptr [rbp + ${LEFT}], rcx
+    mov ecx, dword ptr [rbp + ${LEFT + 4}]
+    {disp8} lea ecx, [rcx + 1]
+    jrcxz.8 COLD
+    {store} mov ecx, esi
+#else
+    {store} mov ecx, esi
+#if pace == 1
+    mov rsi, qword ptr [rbp + ${LEFT}]
+    {disp32} lea rsi, [rsi + %imm32{(UINT32)-(INT32)body}]
+    mov qword ptr [rbp + ${LEFT}], rsi
+#endif
+#endif
+    .byte 0xE9
+    .long %imm32{(UINT32)((INT32)to - (INT32)(. + 4u))}
+SKIP:
+    !g_jit_inblock_emit++
+}
+
+;   ecx ← esi (초인종 복원)
+helper ecx_esi
+    bind axis:
+    bind arg:
+{
+    {store} mov ecx, esi
+}

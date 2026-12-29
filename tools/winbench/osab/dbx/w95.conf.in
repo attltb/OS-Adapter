@@ -1,0 +1,29 @@
+# DOSBox-X 축 — Win95 OSR2 한글 WinBench 96 (osab-run.sh 가 @MACHINE@ (ini 의 카드 · RAM) · @C@ · @S@ 를 채운다 · 12-14)
+# 마스터 = DOSBox-X 안에서 처음부터 설치한 판 (10-13 · experiments/dosbox/w95kor-trio64-bench95.conf) — 그 설정을 그대로 따른다
+#   (32 MB · S3 Trio64 · dynamic_x86 · pentium_ii · cycles=max · 소리 기본값).  더한 것 = 시나리오 디스크 (프라이머리 슬레이브).
+[sdl]
+fullscreen = false
+output     = surface
+autolock   = false
+showmenu   = false
+[dosbox]
+@MACHINE@
+[cpu]
+# ★dynamic 코어는 FCOMI · FUCOMI · FCMOV 를 잘못 돌린다 (dbx/README) — osab 는 피했다 · WB96 (1995) 의 PT16 · PT32 에는 없다 (objdump: PT16 0 · PT32 는 데이터를 cmovno 로 읽은 15 곳뿐).
+core                            = dynamic_x86
+use dynamic core with paging on = true
+cputype                         = pentium_ii
+cycles                          = max
+[dos]
+ver = 7.1
+[video]
+pci vga = true
+[voodoo]
+voodoo_card = false
+[render]
+scaler = none
+aspect = false
+[autoexec]
+imgmount 2 @C@ -t hdd -fs none -size 512,63,64,521 -ide 1m
+imgmount 3 @S@ -t hdd -fs none -size 512,32,16,256 -ide 1s
+boot -l c

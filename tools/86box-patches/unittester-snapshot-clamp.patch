@@ -1,0 +1,64 @@
+--- a/src/device/unittester.c
++++ b/src/device/unittester.c
+@@ -113,6 +113,11 @@
+ };
+ 
+ /* Kept separate, as we will be reusing this object */
++/* Both the snapshot buffer here and every monitor's target_buffer are
++   allocated at this fixed size (video.c create_bitmap(2048, 2048)).  Named so
++   the snapshot loop can bound itself against the allocation instead of against
++   a guest-programmed geometry. */
++#define UT_SNAP_MAX 2048
+ static bitmap_t *unittester_screen_buffer = NULL;
+ 
+ static bool unittester_exit_enabled = true;
+@@ -336,10 +341,36 @@
+                                                         ? m->mon_img_xoffs : (m->mon_overscan_x >> 1);
+                         unittester.snap_img_yoffs       = (m->mon_img_yoffs >= 0)
+                                                         ? m->mon_img_yoffs : (m->mon_overscan_y >> 1);
+-                        /* Take snapshot */
+-                        for (size_t y = 0; y < unittester.snap_overscan_height; y++) {
+-                            for (size_t x = 0; x < unittester.snap_overscan_width; x++) {
+-                                unittester_screen_buffer->line[y][x] = m->target_buffer->line[y][x];
++                        /* Take snapshot.
++                           ★CLAMPED TO THE BITMAPS.  Both this buffer and
++                           m->target_buffer are create_bitmap(UT_SNAP_MAX,
++                           UT_SNAP_MAX) — a fixed allocation — while the loop
++                           bounds come from the monitor geometry, which the GUEST
++                           programs through the CRTC.  A guest that lands on a
++                           geometry past the allocation walks both bitmaps off
++                           their ends, and this is a plain SIGSEGV in the OUT
++                           that issues the snapshot command, not a video-path
++                           failure.
++                           Reproduced: an S3 Trio64 (s3_trio64_pci) under a
++                           register fuzz, case 07B — text mode with CR09 double
++                           scan, SR01 half dot clock and CR13 pitch 0xCB — takes
++                           the monitor past 2048 rows; the same fuzz on a Cirrus
++                           GD5446 runs 900s clean because that card computes a
++                           different geometry from the same registers.  The copy
++                           is large enough to starve host audio for about a
++                           second before the fault.
++                           Clamping truncates a snapshot that could not have been
++                           represented anyway — the destination is 2048 wide
++                           whatever the guest asks for. */
++                        {
++                            size_t cap_w = unittester.snap_overscan_width;
++                            size_t cap_h = unittester.snap_overscan_height;
++                            if (cap_w > UT_SNAP_MAX) cap_w = UT_SNAP_MAX;
++                            if (cap_h > UT_SNAP_MAX) cap_h = UT_SNAP_MAX;
++                            for (size_t y = 0; y < cap_h; y++) {
++                                for (size_t x = 0; x < cap_w; x++) {
++                                    unittester_screen_buffer->line[y][x] = m->target_buffer->line[y][x];
++                                }
+                             }
+                         }
+                     }
+@@ -594,7 +625,7 @@
+     unittester_exit_enabled = !!device_get_config_int("exit_enabled");
+ 
+     if (unittester_screen_buffer == NULL)
+-        unittester_screen_buffer = create_bitmap(2048, 2048);
++        unittester_screen_buffer = create_bitmap(UT_SNAP_MAX, UT_SNAP_MAX);
+ 
+     io_sethandler(unittester.trigger_port, 1, NULL, NULL, NULL, unittester_trigger_write, NULL, NULL, NULL);
+ 

@@ -1,0 +1,73 @@
+{
+ "name": "dos-cirrus",
+ "date": "20261217-1615",
+ "kind": "dos",
+ "host": {
+  "os": "bare-metal (OS Adapter)",
+  "kernel": "6.12.121 (번들)",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "governor": "performance",
+  "id": "amd-ryzen-7-pro-7745-baremetal"
+ },
+ "cond": {
+  "commit": "c33eb1b8d",
+  "disk": "HDD",
+  "ini": "experiments/ini/msdoskr/cirrus/bench.ini"
+ },
+ "note": "ours-HYBRID = 새 전환 규칙 (§rt-either · §fx-openj · §fx-eager — 12-17 부터 번들 커널의 기본값) · ours-HYBRID-old = 그 전 기본값 · 화면 점수 앱 (한 판씩 · 새/예전): Chris 1598/1600 fps · TopBench 1421–1845/1416–1436 (점수가 도는 동안 두 무리로 오감) · 앱마다 판 수가 다름",
+ "raw": "bench-results/20261217-bmpolicy (Ryzen 3 2200G PC 에 있음)",
+ "axes": {
+  "ours-HYBRID": {
+   "runs": ["r1", "r2", "r3", "r4", "r5"],
+   "values": {
+    "quake fps ↑": [392.3, 393.8, 382.3, 384.8, 384.0],
+    "dhryXL Dhrystones/s ↑": [null, null, null, 35146916.0, null],
+    "doom1 fps ↑": [null, null, null, 333.44, null],
+    "doom2 fps ↑": [null, null, null, 340.18, null],
+    "doom2d1 fps ↑": [null, null, null, 277.47, null],
+    "heretic fps ↑": [null, null, null, 1454.62, 1432.91],
+    "pcpb fps ↑": [null, null, null, 1815.0, 1797.9],
+    "quaked2 fps ↑": [null, null, null, 385.9, 385.3],
+    "3dbench fps ↑": [6724, null, null, null, null]
+   }
+  },
+  "ours-HYBRID-old": {
+   "runs": ["r1", "r2", "r3", "r4", "r5", "r6"],
+   "values": {
+    "doom1 fps ↑": [334.93, 330.49, null, null, null, 327.59],
+    "doom2 fps ↑": [340.18, 343.17, null, null, null, 335.8],
+    "heretic fps ↑": [1454.62, 1454.62, 1454.62, 1454.62, 1454.62, 1454.62],
+    "pcpb fps ↑": [1821.7, 1810.3, 1820.4, 1816.2, 1817.0, 1815.0],
+    "quake fps ↑": [265.6, 220.1, 213.1, 225.3, 257.8, 222.7],
+    "quaked2 fps ↑": [271.4, 271.5, null, null, null, 271.1],
+    "dhryXL Dhrystones/s ↑": [null, null, null, null, null, 35149384.0],
+    "doom2d1 fps ↑": [null, null, null, null, null, 279.3],
+    "3dbench fps ↑": [6494, null, null, null, null, null]
+   }
+  },
+  "ours-JIT_ONLY": {
+   "runs": ["r1"],
+   "values": {
+    "doom1 fps ↑": [350.66],
+    "doom2 fps ↑": [361.4],
+    "heretic fps ↑": [1371.5],
+    "pcpb fps ↑": [1707.3],
+    "quake fps ↑": [392.1],
+    "quaked2 fps ↑": [408.9]
+   }
+  },
+  "ours-HV_ONLY": {
+   "runs": ["r1"],
+   "values": {
+    "doom1 fps ↑": [11.05],
+    "doom2 fps ↑": [10.4],
+    "heretic fps ↑": [202.97],
+    "pcpb fps ↑": [141.3],
+    "quake fps ↑": [93.8],
+    "quaked2 fps ↑": [93.7]
+   }
+  }
+ }
+}

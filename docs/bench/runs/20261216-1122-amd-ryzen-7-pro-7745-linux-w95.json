@@ -1,0 +1,41 @@
+{
+ "name": "w95",
+ "date": "20261216-1122",
+ "kind": "win",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-48-generic",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "isolated": "7,15",
+  "governor": "performance·performance",
+  "thp": "madvise",
+  "id": "amd-ryzen-7-pro-7745-linux",
+  "filled_later": "cores ram_gb thp"
+ },
+ "cond": {
+  "os": "w95",
+  "commit": "d4760677f",
+  "vmm_sha": "3a8e7ff64620d7ef",
+  "qemu": "11.1.4",
+  "master": "c799e16fbde46c1c",
+  "scenario": "e029dc8844a9"
+ },
+ "note": "JIT 만 다시 잼 (병합본 cd037a6ab 빌드)",
+ "raw": "bench-results/20261216-wb96-jit/c3 (잰 PC 에만)",
+ "axes": {
+  "ours-JIT_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "wb96 ms": [716959.9, 717433.3, 718545.2],
+    "export ms": [58.7, 63.2, 60.4],
+    "시나리오 길이 s": [718.68, 719.15, 720.26],
+    "WinBench 96 CPUmark16 ↑": [1790, 1780, 1790],
+    "WinBench 96 CPUmark32 ↑": [3870, 3850, 3930],
+    "부팅→첫 표식 s": [28.74, 28.76, 28.64],
+    "시계 호스트/게스트": [0.9995, 1.0001, 0.9999]
+   }
+  }
+ }
+}

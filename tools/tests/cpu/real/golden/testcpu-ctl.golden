@@ -1,0 +1,39 @@
+# TESTCPU golden checksums — class "ctl" (real-mode control-flow snippets).
+# AX marker captured (Jcc taken/not-taken, JMP/CALL transfer); 64 flag combos
+# exhaustive + random.  Captured under the native hypervisor from tcpuctl.com.
+jo=138e3995
+jno=6a06bdf6
+jb=a8756ed5
+jnb=2c84b9f5
+jz=3c4f7206
+jnz=ec8734c5
+jbe=dd9adc26
+jnbe=642a3875
+js=7954a3c6
+jns=da6513f5
+jp=f0afacf6
+jnp=38c21cc6
+jl=22e8b0b6
+jnl=efce47d5
+jle=257e1715
+jnle=166d3565
+jmp_rel8=ff744145
+jmp_rel16=ff744145
+call_ret=64b70445
+loop=c4af14c5
+loope=c4af14c5
+loopne=c4af14c5
+jcxz_t=64b70445
+jcxz_nt=a55fc2c5
+jecxz_t=64b70445
+jz16=79e808b5
+jb16=09830a45
+jle16=a3ce8c46
+jecxz_nt=a55fc2c5
+ret_imm=ff744145
+jmp_ind_reg=ff744145
+jmp_ind_mem=ff744145
+call_ind_reg=ff744145
+call_ind_mem=ff744145
+jmpf_ind=ff744145
+callf_retf=ff744145

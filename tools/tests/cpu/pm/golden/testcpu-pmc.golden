@@ -1,0 +1,16 @@
+# TESTCPU golden checksums — class "pmc" (protected-mode far control transfer).
+# CALL FAR / JMP FAR [si] reload CS through a descriptor walk.  Swept over a GDT
+# seeded with code/data descriptors (S=1 forced — system types would task-switch
+# / gate-call into garbage, a separate mechanism) x RPL + random sweep, base =
+# our segment so a valid 16-bit code target executes a trampoline (marker=1) and
+# recovers (RETF for CALL, JMP FAR back for JMP); a bad target #GP/#NPs.
+# fold = transfer-marker + CS-after + fault vector + error code.  Virtual time
+# frozen (DBG_TSC_PAUSE) across the excursion.  Captured under the native
+# hypervisor; the jit leg and the sweep must reproduce it byte-identically.
+call_far=611559b2
+jmp_far=742736da
+call_far32=debe0556
+retf_16=85ac5def
+retfd_32=b61344d6
+retfd_ss32=ae86b98a
+clts=44d8a60d

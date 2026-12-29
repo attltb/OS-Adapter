@@ -1,0 +1,34 @@
+search --quiet (GRUB 2.14): a volume that is not there is an answer, without a message on the screen — the GRUB of an OS
+Adapter install asks first, then starts the SATA disks the firmware left off.  docs/platform/DESIGN-INSTALL-LAYOUT.md §own-grub.
+
+--- a/grub-core/commands/search_wrap.c
++++ b/grub-core/commands/search_wrap.c
+@@ -65,6 +65,7 @@
+      N_("First try the device HINT if currently running on ARC."
+ 	" If HINT ends in comma, also try subpartitions"),
+      N_("HINT"), ARG_TYPE_STRING},
++    {"quiet",		'q', 0, N_("Not found is an answer, not an error message."), 0, 0},
+     {0, 0, 0, 0, 0, 0}
+   };
+ 
+@@ -83,6 +84,7 @@
+     SEARCH_HINT_BAREMETAL,
+     SEARCH_HINT_EFI,
+     SEARCH_HINT_ARC,
++    SEARCH_QUIET,
+  };
+ 
+ static grub_err_t
+@@ -203,6 +205,12 @@
+   else
+     grub_error (GRUB_ERR_INVALID_COMMAND, "unspecified search type");
+ 
++  if (state[SEARCH_QUIET].set && grub_errno == GRUB_ERR_FILE_NOT_FOUND)
++    {
++      grub_errno = GRUB_ERR_NONE;
++      grub_error (GRUB_ERR_TEST_FAILURE, N_("false"));
++    }
++
+ out:
+   grub_free (hints);
+   return grub_errno;

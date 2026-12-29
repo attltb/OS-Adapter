@@ -1,0 +1,51 @@
+{
+ "name": "box-dos-cirrus",
+ "date": "20261218-1630",
+ "kind": "manual",
+ "host": {
+  "os": "Windows",
+  "kernel": "10.0.19045",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.9,
+  "id": "amd-ryzen-3-2200g-windows"
+ },
+ "cond": {
+  "commit": "01ae4c37",
+  "dirty": false
+ },
+ "axes": {
+  "ours-JIT_ONLY": {
+   "values": {
+    "doom1 fps ↑": [294.1],
+    "doom2 fps ↑": [290.3],
+    "heretic fps ↑": [738.5],
+    "pcpb fps ↑": [744.5],
+    "quake fps ↑": [187.7],
+    "quaked2 fps ↑": [192.9]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HV_ONLY": {
+   "values": {
+    "heretic fps ↑": [10.7],
+    "pcpb fps ↑": [31.2],
+    "quake fps ↑": [6.7],
+    "quaked2 fps ↑": [6.8]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HYBRID": {
+   "values": {
+    "doom1 fps ↑": [277.7],
+    "doom2 fps ↑": [274.5],
+    "heretic fps ↑": [662.1],
+    "pcpb fps ↑": [719.0],
+    "quake fps ↑": [171.2],
+    "quaked2 fps ↑": [176.3]
+   },
+   "runs": ["r1"]
+  }
+ },
+ "note": "박스 러너 (wbox · Manager → Start · 사용자 길) · 한가함 · 표시 노브 없음 · 각 1 판 · box-check.sh 와 같은 장면 (윈도우 하니스는 scratch) · BOX-RUNNER-CHECK §6 윈도우 절"
+}

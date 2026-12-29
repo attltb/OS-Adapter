@@ -1,0 +1,8 @@
+[Unit]
+Description=OS Adapter: the machine names in this Linux's GRUB menu
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/osa-install boot-names
+TimeoutStartSec=60

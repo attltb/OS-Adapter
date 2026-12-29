@@ -1,0 +1,11 @@
+# Y6 probe: Win98 Quake 2 soft timedemo only, run 3 times (12-13 HYBRID-on-HV loss)
+log logon
+sleep 20000
+marker ff00ff 1500
+log game
+rununtil q2 1800000 C:\BENCH\Q2 C:\BENCH\Q2\baseq2\qconsole.log fps C:\BENCH\Q2\quake2.exe +set s_initsound 0 +set vid_ref soft +set sw_mode 3 +set vid_fullscreen 0 +set logfile 2 +timedemo 1 +demomap q2demo1.dm2
+rununtil q2 1800000 C:\BENCH\Q2 C:\BENCH\Q2\baseq2\qconsole.log fps C:\BENCH\Q2\quake2.exe +set s_initsound 0 +set vid_ref soft +set sw_mode 3 +set vid_fullscreen 0 +set logfile 2 +timedemo 1 +demomap q2demo1.dm2
+rununtil q2 1800000 C:\BENCH\Q2 C:\BENCH\Q2\baseq2\qconsole.log fps C:\BENCH\Q2\quake2.exe +set s_initsound 0 +set vid_ref soft +set sw_mode 3 +set vid_fullscreen 0 +set logfile 2 +timedemo 1 +demomap q2demo1.dm2
+sleep 3000
+marker 00ffff 1500
+poweroff

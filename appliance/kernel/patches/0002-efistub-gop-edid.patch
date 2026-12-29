@@ -1,0 +1,91 @@
+--- a/drivers/firmware/efi/libstub/gop.c
++++ b/drivers/firmware/efi/libstub/gop.c
+@@ -461,6 +461,9 @@
+ 	}
+ }
+ 
++/* OS Adapter: the handle find_gop() took - osa_gop_edid() reads the EDID on it */
++static efi_handle_t osa_gop_handle;
++
+ static efi_graphics_output_protocol_t *find_gop(unsigned long num,
+ 						const efi_handle_t handles[])
+ {
+@@ -501,16 +504,52 @@
+ 		 */
+ 		status = efi_bs_call(handle_protocol, h,
+ 				     &EFI_CONSOLE_OUT_DEVICE_GUID, &dummy);
+-		if (status == EFI_SUCCESS)
++		if (status == EFI_SUCCESS) {
++			osa_gop_handle = h;
+ 			return gop;
++		}
+ 
+-		if (!first_gop)
++		if (!first_gop) {
+ 			first_gop = gop;
++			osa_gop_handle = h;
++		}
+ 	}
+ 
+ 	return first_gop;
+ }
+ 
++/*
++ * OS Adapter: the EDID of the monitor the firmware lit (the EDID protocols on the
++ * GOP's handle) into boot_params.edid_info.  Nothing after ExitBootServices() can
++ * tell which monitor that was; user space reads it in /sys/kernel/boot_params/data
++ * to find the same monitor on the GPU driver's connectors.
++ */
++void osa_gop_edid(u8 *out, unsigned long cap)
++{
++	static const efi_guid_t guids[] = {
++		/* EFI_EDID_ACTIVE_PROTOCOL, EFI_EDID_DISCOVERED_PROTOCOL */
++		EFI_GUID(0xbd8c1056, 0x9f36, 0x44ec, 0x92, 0xa8, 0xa6, 0x33, 0x7f, 0x81, 0x79, 0x86),
++		EFI_GUID(0x1c0c34f6, 0xd380, 0x41fa, 0xa0, 0x49, 0x8a, 0xd0, 0x6c, 0x1a, 0x66, 0xaa),
++	};
++	struct { u32 size; u8 *edid; } *p;
++	int i;
++
++	if (!osa_gop_handle || !efi_is_native())
++		return;
++	for (i = 0; i < ARRAY_SIZE(guids); i++) {
++		efi_guid_t guid = guids[i];
++
++		p = NULL;
++		if (efi_bs_call(handle_protocol, osa_gop_handle, &guid,
++				(void **)&p) != EFI_SUCCESS)
++			continue;
++		if (!p || !p->edid || p->size < cap)
++			continue;
++		memcpy(out, p->edid, cap);
++		return;
++	}
++}
++
+ efi_status_t efi_setup_gop(struct screen_info *si)
+ {
+ 	efi_handle_t *handles __free(efi_pool) = NULL;
+--- a/drivers/firmware/efi/libstub/efistub.h
++++ b/drivers/firmware/efi/libstub/efistub.h
+@@ -1086,6 +1086,7 @@
+ void efi_parse_option_graphics(char *option);
+ 
+ efi_status_t efi_setup_gop(struct screen_info *si);
++void osa_gop_edid(u8 *out, unsigned long cap);
+ 
+ efi_status_t handle_cmdline_files(efi_loaded_image_t *image,
+ 				  const efi_char16_t *optstr,
+--- a/drivers/firmware/efi/libstub/x86-stub.c
++++ b/drivers/firmware/efi/libstub/x86-stub.c
+@@ -391,7 +391,10 @@
+ {
+ 	struct screen_info *si = memset(&boot_params->screen_info, 0, sizeof(*si));
+ 
+-	efi_setup_gop(si);
++	memset(&boot_params->edid_info, 0, sizeof(boot_params->edid_info));
++	if (efi_setup_gop(si) == EFI_SUCCESS)
++		osa_gop_edid((u8 *)&boot_params->edid_info,
++			     sizeof(boot_params->edid_info));
+ }
+ 
+ static void __noreturn efi_exit(efi_handle_t handle, efi_status_t status)

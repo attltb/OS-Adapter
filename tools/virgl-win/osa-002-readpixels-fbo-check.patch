@@ -1,0 +1,14 @@
+OS Adapter: read back through a just-attached FBO only after a completeness check.  The AMD Windows GL driver validates a
+framebuffer lazily: glReadnPixels on a fresh FBO with a texture attached raises GL_INVALID_OPERATION unless
+glCheckFramebufferStatus ran first (measured 2026-12-06 · Radeon Vega 8 · 21.30.14 · the same read by hand passes with the
+check and fails without it).  The check is cheap and harmless elsewhere.
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -9683,6 +9683,7 @@
+    glBindFramebuffer(GL_FRAMEBUFFER, fb_id);
+
+    vrend_fb_bind_texture(res, idx, level, layer);
++   (void)glCheckFramebufferStatus(GL_FRAMEBUFFER);
+
+    /* Warn if the driver doesn't agree about the read format and type.
+       On desktop GL we can use basically any format and type to glReadPixels,

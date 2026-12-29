@@ -1,0 +1,53 @@
+{
+ "name": "box-dos-cirrus",
+ "date": "20261219-1842",
+ "kind": "dos",
+ "host": {
+  "os": "Windows",
+  "kernel": "10.0.19045",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.9,
+  "id": "amd-ryzen-3-2200g-windows"
+ },
+ "cond": {
+  "commit": "b2a70b0a",
+  "vmm_sha": "a8eab149e799e70a",
+  "ini": "experiments/ini/msdoskr/cirrus/bench.ini"
+ },
+ "axes": {
+  "ours-JIT_ONLY": {
+   "values": {
+    "doom1 fps ↑": [291.8],
+    "doom2 fps ↑": [288.2],
+    "heretic fps ↑": [727.3],
+    "pcpb fps ↑": [752.9],
+    "quake fps ↑": [191.9],
+    "quaked2 fps ↑": [193.3]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HV_ONLY": {
+   "values": {
+    "heretic fps ↑": [2823.7],
+    "pcpb fps ↑": [2716.5],
+    "quake fps ↑": [1074.7],
+    "quaked2 fps ↑": [1118.0]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HYBRID": {
+   "values": {
+    "doom1 fps ↑": [275.6],
+    "doom2 fps ↑": [275.0],
+    "heretic fps ↑": [2594.7],
+    "pcpb fps ↑": [2719.0],
+    "quake fps ↑": [1089.9],
+    "quaked2 fps ↑": [1079.9]
+   },
+   "runs": ["r1"]
+  }
+ },
+ "note": "박스 러너 (wbox · Manager → Start · 사용자 길) · 한가함 · 표시 노브 없음 · 각 1 판 · box-check.sh 와 같은 장면 · tools/win-box-check.sh · 빌드 b2a70b0a (§wheel-core · §cl-shadow · §fuse 포함) · BOX-RUNNER-CHECK §6 윈도우 절",
+ "raw": "build/win/boxcheck/20261219-v3/idle-cir-{jit,hv,hybrid} (Ryzen 3 2200G 윈도우 PC 에만)"
+}

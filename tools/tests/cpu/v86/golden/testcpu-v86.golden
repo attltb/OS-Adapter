@@ -1,0 +1,23 @@
+# TESTCPU golden checksums — class "v86" (Virtual-8086 IOPL-sensitive insns +
+# INT/IRET).  Each runs in V86 (CPL 3) at IOPL 0..3 (exhaustive over the IOPL
+# axis); the monitor enters V86 via o32-iret with VM=1 + chosen IOPL (TSS gives
+# the ring-0 stack on a fault).  fold = outcome vector + captured flags per IOPL.
+#   CLI/STI/PUSHF/POPF: IOPL<3 -> #GP(13), IOPL=3 -> executes.
+#   INT n / IRET: IOPL<3 -> #GP(13) (IOPL-sensitive), IOPL=3 -> INT n vectors to
+#     IDT[n] / IRET returns (so int_03 != int_05; int_03 == iret as both end at
+#     vec 3).
+# The IDT gates are DPL 3: a software INT n from V86 is CPL 3 and the CPU needs
+# gate.DPL >= CPL, so DPL-0 gates would #GP every V86 INT regardless of IOPL
+# (the "#GP-reflection" path real V86 monitors use) — that is gate-DPL, NOT a
+# hypervisor deviation (an earlier note wrongly blamed the HV; there is no
+# software-INT intercept, the CPU's gate check raises the #GP, which the HV
+# faithfully re-injects).  Virtual time frozen (DBG_TSC_PAUSE).  Captured under
+# the native hypervisor; the jit leg and the sweep must reproduce it
+# byte-identically.
+cli=d18684f9
+sti=d67b56f9
+pushf=d18684f9
+popf=d18684f9
+int_03=947f29cb
+int_05=34d7a7ed
+iret=947f29cb

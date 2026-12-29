@@ -1,0 +1,51 @@
+{
+ "name": "box-dos-trio64-busy",
+ "date": "20261218-1700",
+ "kind": "manual",
+ "host": {
+  "os": "Windows",
+  "kernel": "10.0.19045",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.9,
+  "id": "amd-ryzen-3-2200g-windows"
+ },
+ "cond": {
+  "commit": "01ae4c37",
+  "dirty": false
+ },
+ "axes": {
+  "ours-JIT_ONLY": {
+   "values": {
+    "doom1 fps ↑": [279.7],
+    "doom2 fps ↑": [279.9],
+    "heretic fps ↑": [897.2],
+    "pcpb fps ↑": [1121.7],
+    "quake fps ↑": [207.1],
+    "quaked2 fps ↑": [209.8]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HV_ONLY": {
+   "values": {
+    "heretic fps ↑": [2743.0],
+    "pcpb fps ↑": [2653.4],
+    "quake fps ↑": [513.3],
+    "quaked2 fps ↑": [435.6]
+   },
+   "runs": ["r1"]
+  },
+  "ours-HYBRID": {
+   "values": {
+    "doom1 fps ↑": [276.6],
+    "doom2 fps ↑": [277.5],
+    "heretic fps ↑": [2743.0],
+    "pcpb fps ↑": [2654.2],
+    "quake fps ↑": [517.1],
+    "quaked2 fps ↑": [523.1]
+   },
+   "runs": ["r1"]
+  }
+ },
+ "note": "박스 러너 (wbox · Manager → Start) · 바쁨 (논리 CPU 마다 고정 부하 · busy.ps1) · 표시 노브 없음 · 각 1 판 · box-check.sh 와 같은 장면 · Cirrus HV 는 뺌 (13h 창 · 판이 20 분 넘음)"
+}

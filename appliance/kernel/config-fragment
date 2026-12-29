@@ -1,0 +1,278 @@
+# config-fragment — thin-appliance kernel deltas on top of x86_64 defconfig
+# (DESIGN §2.5 / 5b.2).  Merged via scripts/kconfig/merge_config.sh.
+#
+# Key idea: make everything the VMM needs BUILTIN (=y) so /init needs no insmod
+# and the initramfs carries no kernel modules (vs 5b.1 which loaded kvm as .ko).
+# Size-trimming (stripping defconfig's extras) is a later refinement; this just
+# guarantees a bootable appliance kernel that supports our backends.
+
+# --- nested KVM (the VMM runs the guest on /dev/kvm) — defconfig has these =m ---
+CONFIG_KVM=y
+CONFIG_KVM_AMD=y
+CONFIG_KVM_INTEL=y
+
+# --- DRM core + the drivers on the path to the FIRST PIXEL — builtin ---
+#
+# These three stay =y on purpose.  The display is acquired in two phases (§2.1,
+# host/drm.c): phase 1 takes whatever DRM device exists at the first present tick
+# — under QEMU that is bochs/virtio-gpu, on real HW the firmware's simpledrm —
+# and phase 2 promotes to the real GPU once its driver has probed.  Phase 1 is
+# what makes time-to-first-pixel ~1 s instead of waiting on a GPU driver, so
+# NOTHING on that path may need a module load: modules live on META, and META is
+# not mounted until PID 1 has found the boot disk.
+CONFIG_DRM=y
+CONFIG_DRM_BOCHS=y
+CONFIG_DRM_VIRTIO_GPU=y
+
+# --- input: real keyboard/mouse via evdev (host_evdev) — builtin ---
+CONFIG_INPUT_EVDEV=y
+CONFIG_SERIO_I8042=y
+CONFIG_KEYBOARD_ATKBD=y
+
+# --- guest disk + partitions: virtio (QEMU) + AHCI/SCSI (real HW) + filesystems ---
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_BLK_DEV_SR=y
+# §sata-bg (2026-12-17): SATA is a module, loaded by /init in the background.  Built in, the kernel
+# starts /init only after EVERY port was probed (kernel_init: async_synchronize_full) — 1.31 s on an
+# ASUS A620 board (three empty ports one after the other, the disk on the last).
+CONFIG_ATA=m
+CONFIG_SATA_AHCI=m
+# §ide-chips (2026-12-28 user): IDE ports on their own chip or a non-Intel chipset — where an older PC has its CD drive.
+# (defconfig brings Intel's ata_piix/oldpiix/sch and pata_amd.)  /init loads them only when a controller has no driver yet.
+CONFIG_PATA_ATIIXP=m
+CONFIG_PATA_JMICRON=m
+CONFIG_PATA_VIA=m
+CONFIG_PATA_MARVELL=m
+CONFIG_PATA_IT821X=m
+CONFIG_PATA_IT8213=m
+CONFIG_PATA_SIS=m
+CONFIG_PATA_ALI=m
+CONFIG_PATA_SIL680=m
+CONFIG_PATA_CMD64X=m
+CONFIG_PATA_PDC2027X=m
+CONFIG_PATA_PDC_OLD=m
+CONFIG_PATA_HPT366=m
+CONFIG_PATA_HPT37X=m
+CONFIG_PATA_HPT3X2N=m
+CONFIG_PATA_ARTOP=m
+CONFIG_PATA_ATP867X=m
+CONFIG_PATA_NETCELL=m
+CONFIG_PATA_SERVERWORKS=m
+CONFIG_ATA_GENERIC=m
+CONFIG_EXT4_FS=y
+CONFIG_VFAT_FS=y
+# host filesystems the Setup UI picker reads (to load a guest disk image off a
+# host drive) — delegated to the kernel per §2.2, not reimplemented: NTFS3 for
+# Windows drives, exFAT for large USB/SD.
+CONFIG_NTFS3_FS=y
+CONFIG_EXFAT_FS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+
+# --- boot essentials: auto /dev, initramfs, serial console ---
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+
+# --- §no-linux-screen (2026-11-24): Linux is never seen (CLAUDE.md).  Real hardware boots with
+#     console=ttynull — the kernel's and /init's console output goes nowhere — and fbcon
+#     takes the screen over only when text is actually written to a VT, which then never
+#     happens: the firmware's / GRUB's picture stays until the VMM draws.  Without these,
+#     /init's «[init] …» lines landed on tty0 and fbcon lit every connected output with
+#     them (seen 11-24: HDMI showing the log while the Manager ran on DVI). ---
+CONFIG_NULL_TTY=y
+CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER=y
+
+# --- btrfs (2026-11-24): the install folder may be on a btrfs volume — Fedora's and openSUSE's root.
+#     appliance-init mounts its top-level subvolume (subvolid=5) rw, as GRUB reads it. ---
+CONFIG_BTRFS_FS=y
+
+# --- efivarfs built in: appliance-init reads / writes EFI variables (§mok MokTimeout back · the boot order). ---
+CONFIG_EFIVAR_FS=y
+
+# --- /dev/fb0 for the boot-splash cover (5b splash A+D): the DRM drivers expose
+#     a framebuffer device via fbdev emulation, which /init's fbsplash writes the
+#     static cover to before the VMM takes over with the full splash. ---
+CONFIG_FB=y
+CONFIG_DRM_FBDEV_EMULATION=y
+
+# --- early firmware framebuffer (5b efifb-first, §2.1): SimpleDRM exposes the
+#     UEFI GOP framebuffer the firmware/GRUB left as a DRM device (+ /dev/fb0 via
+#     the fbdev emulation above) IMMEDIATELY at boot — before the real GPU driver
+#     (amdgpu, ~1-2s) comes up.  The VMM renders the POST screen there first and
+#     hands off to amdgpu/bochs DRM for the guest; SimpleDRM auto-releases when
+#     the real driver claims the PCI aperture.  Without this /dev/fb0 only exists
+#     after the GPU driver, so on real HW the screen would be blank until then. ---
+CONFIG_SYSFB_SIMPLEFB=y
+CONFIG_DRM_SIMPLEDRM=y
+
+# --- real-HW host-backend drivers (5b.2b ADD): the backends must work on actual
+#     machines, not just QEMU.  Non-GPU ones stay builtin — they are small and
+#     some (storage) are needed before META can be mounted at all. ---
+CONFIG_BLK_DEV_NVME=y
+CONFIG_SND_HDA_CODEC_REALTEK=y
+CONFIG_SND_HDA_CODEC_HDMI=y
+
+# --- §usb-audio (2026-12-25 user): USB audio interfaces, DACs and headsets.  defconfig leaves
+#     this off, so a machine whose only used output is USB (seen: M-Audio Fast Track) listed no
+#     such device in Host Audio.
+#     index=-8 (a slot bitmask: every slot but 0-2, for the first four USB cards) keeps the
+#     onboard/HDMI cards at the low numbers whichever bus probes first, so the "(auto)" output
+#     (host/alsa.c tries plughw:0-3 in order) stays the onboard one, and USB is taken only when
+#     nothing before it opens. ---
+CONFIG_SND_USB_AUDIO=y
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE="snd_usb_audio.index=-8,-8,-8,-8"
+
+# --- §com-pass (2026-12-26 user): serial ports of this computer the guest's COM port can be
+#     connected to (docs/device/DESIGN-SERIAL-LPT.md §9).  The board's own are SERIAL_8250 above;
+#     a present-day PC mostly has none, so the USB adapters' drivers are built in too: the common
+#     chips, CDC-ACM devices and the class-less «generic» table is left out (it needs an id). ---
+CONFIG_USB_SERIAL=y
+CONFIG_USB_SERIAL_FTDI_SIO=y
+CONFIG_USB_SERIAL_PL2303=y
+CONFIG_USB_SERIAL_CP210X=y
+CONFIG_USB_SERIAL_CH341=y
+CONFIG_USB_SERIAL_ARK3116=y
+CONFIG_USB_SERIAL_MCT_U232=y
+CONFIG_USB_SERIAL_KEYSPAN=y
+CONFIG_USB_SERIAL_TI=y
+CONFIG_USB_ACM=y
+
+# --- real-HW GPU drivers — MODULES, loaded off META by PID 1 -----------------
+#
+# These four are =m rather than =y for one reason: firmware.  amdgpu will not
+# initialise at all without its blobs, nouveau needs per-chipset ones (GSP on
+# Turing+), and together the set is ~145 MB — far too much to carry in an
+# initramfs that is RAM-resident for the whole session.  So the blobs are staged
+# outside it (tools/stage-gpu.sh) and only the modules ride in the initramfs
+# (appliance/osa-gpu.sh loads them).
+#
+# This is also what unpins GPU support from the build machine.  amdgpu was =y with
+# only the developer's own Raven/Picasso blobs in the initramfs, so AMD worked on
+# exactly one GPU family; the firmware now comes from a pinned linux-firmware
+# release (appliance/firmware) covering every part these drivers claim.
+#
+# Deferring them costs nothing on the path to the first pixel — that path is the
+# builtin phase-1 device above, and the promote to the real GPU is asynchronous by
+# design (host_drm's g_want_drm handoff).
+CONFIG_DRM_AMDGPU=m
+CONFIG_DRM_I915=m
+CONFIG_DRM_NOUVEAU=m
+CONFIG_DRM_RADEON=m
+# amdgpu's older-ASIC support is off by default upstream (radeon claims those
+# parts).  Enable both so a GCN1/GCN2 card is driven rather than falling back to
+# the firmware framebuffer — the whole point of this being portable.
+CONFIG_DRM_AMDGPU_SI=y
+CONFIG_DRM_AMDGPU_CIK=y
+
+# --- the firmware blobs ride META as ONE squashfs image, loop-mounted ---------
+#
+# ~2000 small files, and they do NOT go on the FAT directly.  META is vfat, and
+# firmware lookups are case-sensitive: a name that fits 8.3 (gc_9_4_3.bin) can
+# land as an uppercase short entry with no long-name record, and then the kernel's
+# request for the lowercase name misses.  vfat's lowercase flag usually saves it —
+# but "usually" here fails as "no firmware on real hardware", which is the most
+# expensive way for us to find a bug.  A squashfs image sidesteps the question:
+# POSIX names, exact case, one file on the FAT instead of thousands, and zstd over
+# the whole tree compresses better than per-file (145 MB -> ~40 MB).
+#
+# Decompression is on-demand via the page cache, so this costs disk, not the RAM
+# an initramfs copy would have.  LOOP is what attaches the image; 8 minors is
+# ample (we mount exactly one).
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_ZSTD=y
+CONFIG_SQUASHFS_XATTR=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_BLK_DEV_LOOP_MIN_COUNT=8
+
+# --- build robustness / thinness: no BTF (avoids the pahole/dwarves build dep),
+#     no debug info (smaller + faster build), no module signing (no cert/openssl
+#     key step) ---
+# CONFIG_DEBUG_INFO_BTF is not set
+CONFIG_DEBUG_INFO_NONE=y
+# CONFIG_MODULE_SIG is not set
+
+# --- STRIP (5b.2b): remove subsystems the appliance never uses.  KEEP every
+#     host-backend class (GPU/USB/storage/audio/input/KVM) + deps — only drop
+#     clearly-unrelated trees (verified vs the device->backend->driver audit). ---
+# wireless + bluetooth (huge, unused)
+# CONFIG_WLAN is not set
+# CONFIG_CFG80211 is not set
+# CONFIG_MAC80211 is not set
+# CONFIG_BT is not set
+# media (V4L/DVB) + infiniband (huge, unused)
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_INFINIBAND is not set
+# software RAID / device-mapper (appliance disk is plain GPT+FAT/ext4)
+# CONFIG_MD is not set
+# CONFIG_BLK_DEV_DM is not set
+# filesystems we don't use (ext4 · vfat · exfat · ntfs3 · btrfs stay)
+# CONFIG_XFS_FS is not set
+# CONFIG_F2FS_FS is not set
+# CONFIG_REISERFS_FS is not set
+# CONFIG_JFS_FS is not set
+# CONFIG_GFS2_FS is not set
+# CONFIG_OCFS2_FS is not set
+# CONFIG_NFS_FS is not set
+# CONFIG_NFSD is not set
+# CONFIG_CIFS is not set
+# CONFIG_ISO9660_FS is not set
+# CONFIG_UDF_FS is not set
+# --- host networking: WIRED ON, wireless deferred (§7) ------------------------
+#
+# ★게스트가 보는 NIC 과 호스트가 가진 NIC 은 **독립**이다.  게스트에게는 무엇이
+# 백엔드든 항상 NE2000(RTL8029AS)을 보여준다 — USB 마우스를 PS/2 로 보여주는 것과
+# 같은 구조다.  그러니 여기서 고르는 것은 「어떤 시대의 카드냐」가 아니라
+# **「우리 어플라이언스가 어떤 기계 위에서 인터넷에 붙을 수 있느냐」** 하나다.
+#
+# x86_64_defconfig 가 이미 E1000/E1000E/R8169/8139TOO 를 =y 로 갖고 있었고, 예전
+# 이 자리의 `# CONFIG_ETHERNET is not set` 한 줄이 그것을 통째로 껐다.  그래서 유선
+# 지원은 드라이버를 «고르는» 일이 아니라 그 줄을 «되살리는» 일이다.  Intel 3종과
+# Realtek 은 MODULE_FIRMWARE 가 0건이라(r8169 의 8168 계열만 선택적, 없어도 동작)
+# 펌웨어 번들도 라이선스 검토도 필요 없다 — 실측으로 확인했다.
+#
+# ★**빌트인(=y)으로 둔다.**  GPU 드라이버처럼 =m + META 에서 modprobe 하지 않는
+# 이유: NIC 모듈은 META 가 마운트된 뒤에야 로드되는데, 그러면 인터페이스가 늦게
+# 생겨 부팅 흐름에 또 하나의 순서 의존이 붙는다.  네 드라이버 합쳐 수백 KB 라
+# 커널 크기로도 살 값어치가 있다.  ★단 **DHCP 는 절대 빌트인 경로(`ip=dhcp`)로
+# 하지 마라** — IP_PNP 는 부팅을 붙잡고 링크를 기다린다.  랜선이 안 꽂힌 기계에서
+# 그대로 time-to-first-pixel 비용이 된다(§불변: 전원 켜면 즉시 POST).  주소 획득은
+# appliance-init 이 **백그라운드 udhcpc** 로 한다 — GPU 프로브와 같은 패턴.
+#
+# 무선은 성격이 다른 작업이라 미룬다(§7): 펌웨어 번들이 **필수**이고(iwlwifi/ath/
+# mt76/rtw 는 펌웨어 없이는 칩이 아예 안 뜬다) 재배포 라이선스 검토가 붙으며,
+# 무엇보다 SSID·암호를 받을 **설정 UI** 가 필요하다.  그건 Setup UI 확장 라운드에서
+# 「NE2000 백엔드 = 유선/무선」 선택 항목으로 비디오 3종·MIDI·사운드카드와 함께
+# 열린다.  ★유선 먼저가 무선을 막지 않는다: 백엔드가 NAT(libslirp)이라 상향 링크
+# 종류에 무관하고 게스트 쪽 변경이 0 이다(브리지였다면 802.11 이 4-addr/WDS 없이
+# MAC 브리지가 투명하지 않아 곤란했을 것 — NAT 선택이 오히려 무선을 쉽게 만든다).
+# defconfig 가 이미 =y 로 갖고 있던 넷: E1000(82540EM 계열) · E1000E(82574L 및 최근
+# 인텔 PCH 내장 i217/i218/i219) · R8169 · 8139TOO.  IGB(I210/I211/I350)만 defconfig 에
+# 없어서 여기서 켠다 — 최근 데스크톱 보드에 흔한 별도 칩이고 역시 펌웨어가 필요 없다.
+CONFIG_IGB=y
+# CONFIG_WWAN is not set
+# tracing (debug bloat)
+# CONFIG_FTRACE is not set
+
+# --- §vcpu-isol: vCPU 코어 격리 ---
+# (명령줄: grub.cfg 의 nohz_full=N rcu_nocbs=N — isolcpus 는 N 을 못 받는다)
+# vCPU 는 코어 하나를 계속 쓴다 (JIT 축은 링 0 VM 안 — 그 코어에 오는 호스트 인터럽트는 VM exit + 커널 처리기 + 재진입).
+# 마지막 코어를 격리하고 VMM(cpu_pin.c)이 vCPU 를 거기 · 장치 IRQ 를 나머지 코어로 둔다.  NO_HZ_FULL 은 그 코어에 실행 가능한
+# 태스크가 하나뿐이면 틱을 세운다 · RCU 콜백은 하우스키핑 코어가 돈다.  defconfig 는 NO_HZ_IDLE 이라 명령줄만으론 안 먹는다.
+# CONFIG_NO_HZ_IDLE is not set
+CONFIG_NO_HZ_FULL=y
+CONFIG_RCU_NOCB_CPU=y
+
+# --- §ram-huge (2026-12-16): 2 MB pages for memory that asks for them (madvise), as distributions ship it.
+#     The VMM asks for the guest RAM (vmm_main.c) and for its own code + .bss (host/hugepage.c); the nested
+#     page tables follow the host page size.  x86_64_defconfig has it off, so both stayed at 4 KB here.
+#     «madvise», not «always»: nothing else in the appliance asks. ---
+CONFIG_TRANSPARENT_HUGEPAGE=y
+CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y

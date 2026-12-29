@@ -1,0 +1,11 @@
+Nuked SC-55 (GPL-2.0-or-later), https://github.com/nukeykt/Nuked-SC55 at cc801b2 (2026-09-12).
+
+Local changes, only these:
+  mcu.cpp   SDL, audio, MIDI back ends and main() removed.  The body of work_thread is
+            SC55_Step(); SC55_Load / SC55_Rate / SC55_UartPending / SC55_Cycles are new
+            (osa_sc55.h).  MCU_PostSample hands the sample to a callback.
+  mcu.h, submcu.cpp   SDL includes removed.
+  lcd.cpp   replaced by lcd_stub.cpp: no panel.
+Not copied: midi_*.cpp, utils/, 3rdparty/, data/, CMake.
+
+Used by src/guest/sound/midi_sc55.c.  ROMs are not part of this.

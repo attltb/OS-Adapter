@@ -1,0 +1,14 @@
+# TESTCPU golden checksums — class "pmf" (protected-mode segment-load FAULTS).
+# MOV ES/FS/GS,bx and LES/LFS/LGS bx,[si], swept over every descriptor x RPL +
+# a random selector sweep, in PM16.  Bad selectors raise #GP/#NP/#SS captured
+# by the PM IDT fault handler; fold = ES + FS + GS + BX + fault vector + error.
+# The COM freezes virtual time (DBG_TSC_PAUSE) across the excursion so the
+# unserviced PIT IRQ backlog doesn't stall the hypervisor's tick catch-up.
+# Captured under the native hypervisor; the jit leg and the sweep must
+# reproduce it byte-identically.
+mov_es=d637b17e
+mov_fs=efacd4e8
+mov_gs=fe0ba810
+les=78c6d590
+lfs=1a6441cf
+lgs=16bf34dc

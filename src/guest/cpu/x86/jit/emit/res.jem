@@ -1,0 +1,1201 @@
+; res.jem — 잔류 접근 레시피의 잎 방출기 (블록 번역 경로) — docs/cpu/DESIGN-JIT-EMIT-C.md §2.8
+;   B 머리 · TLB 꼬리 · 착지는 블록 번역과 proc 굽기가 같이 쓴다 (아직 C 인 레시피는 jit.c).
+
+cconst SEGFB   = offsetof(jit_cpu_t, segfb)
+cconst SEGFBSZ = JIT_SEGFB_SZ
+cconst SEGOFF  = offsetof(jit_cpu_t, seg)
+cconst SEGSZ   = sizeof(vm_seg_t)
+cconst SEGBASE = offsetof(vm_seg_t, base)
+
+;   RSI(오프셋) += 세그 base (32 비트 감김) — RDI 를 깬다
+inline seg_base_add
+    bind axis:
+    bind arg:  seg: UINT8
+{
+#if ${SEGOFF}u + (UINT32)seg * ${SEGSZ}u + ${SEGBASE}u < 128u
+    {disp8} mov edi, dword ptr [rbp + %imm8{(UINT8)(${SEGOFF}u + (UINT32)seg * ${SEGSZ}u + ${SEGBASE}u)}]
+#else
+    {disp32} mov edi, dword ptr [rbp + %imm32{${SEGOFF}u + (UINT32)seg * ${SEGSZ}u + ${SEGBASE}u}]
+#endif
+    lea esi, [rsi + rdi*1]
+}
+
+; 세그 게이트를 RSI 상위로 합친다 (jit_emit_seg_gate_merge) — 들어올 때 RSI = 오프셋 · 나갈 때 RSI = lin | (실패면 상위 ≠ 0).
+;   shape: 0 일반 (하한 · 상한 · base) · 1 Z0 (상한 하나 · base 0) · 2 ZD (하한 하나 · base 0).  두 차이 (64 비트 lea) 의 상위를
+;   «제자리에서» 뗀다 (ja_hi_part: mov · not · lea — 플래그 · BMI2 무관).  RCX · RDI · R11 을 깬다.
+helper seg_gate_merge
+    bind axis: seg{0,1,2,3,4,5}, wr{0,1}, shape{0,1,2}
+    bind arg:  wm1: UINT8
+{
+#if shape != 0
+    @call seg_gate_zx(shape: shape | seg: seg, wr: wr, wm1: wm1)
+#else
+    mov rcx, qword ptr [rbp + ${SEGFB + seg * SEGFBSZ + (16 if wr else 0)}]
+    not rcx
+    lea rcx, [rsi + rcx*1 + 1]
+    {store} mov edi, ecx
+    not rdi
+    lea rcx, [rcx + rdi*1 + 1]
+    mov r11, qword ptr [rbp + ${SEGFB + seg * SEGFBSZ + (16 if wr else 0) + 8}]
+    {disp8} lea rdi, [rsi + %imm8{wm1}]
+    not rdi
+    lea r11, [r11 + rdi*1 + 1]
+    {store} mov edi, r11d
+    not rdi
+    lea r11, [r11 + rdi*1 + 1]
+    lea rcx, [rcx + r11*1]
+    mov r11d, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGBASE}]
+    lea esi, [rsi + r11*1]
+    lea rsi, [rsi + rcx*1]
+#endif
+}
+
+;   일반 게이트 (shape 0 · 하한 · 상한 · base) — 세그 · 쓰기는 값 (게이트 칸은 disp32 · base 칸은 세그에 따라 disp8 | disp32)
+inline seg_gate_gen
+    bind axis:
+    bind arg:  seg: UINT8, wr: UINT8, wm1: UINT8
+{
+    {disp32} mov rcx, qword ptr [rbp + %imm32{${SEGFB}u + (UINT32)seg * ${SEGFBSZ}u + (wr ? 16u : 0u)}]
+    not rcx
+    lea rcx, [rsi + rcx*1 + 1]
+    {store} mov edi, ecx
+    not rdi
+    lea rcx, [rcx + rdi*1 + 1]
+    {disp32} mov r11, qword ptr [rbp + %imm32{${SEGFB}u + (UINT32)seg * ${SEGFBSZ}u + (wr ? 16u : 0u) + 8u}]
+    {disp8} lea rdi, [rsi + %imm8{wm1}]
+    not rdi
+    lea r11, [r11 + rdi*1 + 1]
+    {store} mov edi, r11d
+    not rdi
+    lea r11, [r11 + rdi*1 + 1]
+    lea rcx, [rcx + r11*1]
+#if ${SEGOFF}u + (UINT32)seg * ${SEGSZ}u + ${SEGBASE}u < 128u
+    {disp8} mov r11d, dword ptr [rbp + %imm8{(UINT8)(${SEGOFF}u + (UINT32)seg * ${SEGSZ}u + ${SEGBASE}u)}]
+#else
+    {disp32} mov r11d, dword ptr [rbp + %imm32{${SEGOFF}u + (UINT32)seg * ${SEGSZ}u + ${SEGBASE}u}]
+#endif
+    lea esi, [rsi + r11*1]
+    lea rsi, [rsi + rcx*1]
+}
+;   Z0 (shape 1 · 상한 하나 · base 0) · ZD (shape 2 · 하한 하나 · base 0) · V86 (shape 3 · 상한 하나 · base — V86 세그는 늘 AR F3
+;   expand-up 이라 하한이 0 이다, `load_seg_realmode`) — 게이트 칸은 언제나 disp32 라 세그 · 쓰기는 값이다
+inline seg_gate_zx
+    bind axis: shape{1,2,3}
+    bind arg:  seg: UINT8, wr: UINT8, wm1: UINT8
+{
+#if shape == 3
+    {disp32} mov r11, qword ptr [rbp + %imm32{${SEGFB}u + (UINT32)seg * ${SEGFBSZ}u + (wr ? 16u : 0u) + 8u}]
+    {disp8} lea rdi, [rsi + %imm8{wm1}]
+    not rdi
+    lea r11, [r11 + rdi*1 + 1]
+    {store} mov edi, r11d
+    not rdi
+    lea rcx, [r11 + rdi*1 + 1]
+    @call seg_base_add( | seg: seg)
+    lea rsi, [rsi + rcx*1]
+#elif shape == 2
+    {disp32} mov rcx, qword ptr [rbp + %imm32{${SEGFB}u + (UINT32)seg * ${SEGFBSZ}u + (wr ? 16u : 0u)}]
+    not rcx
+    lea rcx, [rsi + rcx*1 + 1]
+    {store} mov edi, ecx
+    not rdi
+    lea rcx, [rcx + rdi*1 + 1]
+    lea rsi, [rsi + rcx*1]
+#else
+    {disp32} mov r11, qword ptr [rbp + %imm32{${SEGFB}u + (UINT32)seg * ${SEGFBSZ}u + (wr ? 16u : 0u) + 8u}]
+    {disp8} lea rdi, [rsi + %imm8{wm1}]
+    not rdi
+    lea r11, [r11 + rdi*1 + 1]
+    {store} mov edi, r11d
+    not rdi
+    lea rcx, [r11 + rdi*1 + 1]
+    lea rsi, [rsi + rcx*1]
+#endif
+}
+
+;   V86 블록 전용 인라인 게이트 (acc_rd · acc_wr 의 g 3 ∧ g_xc.v86) — V86 세그는 늘 한계 0xFFFF · AR F3 (`load_seg_realmode`) 이라
+;   상한을 칸에서 읽지 않고 상수로 둔다.  판정 · 결과 비트는 shape 3 과 같다: RSI = lin | (0xFFFF − (off + wm1)) 의 상위 32 비트 << 32.
+;   RCX 를 안 쓴다 (push/pop 없음) — R11 · RDI 를 깬다 (shape 3 이 깨던 것의 부분집합).  플래그 · BMI2 무관.
+inline seg_gate_v86
+    bind axis:
+    bind arg:  seg: UINT8, wm1: UINT8
+{
+    {disp8} lea rdi, [rsi + %imm8{wm1}]
+    not rdi
+    {disp32} lea r11, [rdi + 0x10000]
+    {store} mov edi, r11d
+    not rdi
+    lea r11, [r11 + rdi*1 + 1]
+    @call seg_base_add( | seg: seg)
+    lea rsi, [rsi + r11*1]
+}
+
+; 세그 게이트 — B 머리의 분기 판 (jit_emit_seg_gate_base_b · _z0_b · _zd_b).  들어올 때 RSI = 오프셋 · 나갈 때 RSI = lin ·
+;   RCX = 지표 (0 ⇔ 통과 — 두 차이의 상위 32 비트 · jb_hi32 = rorx 32 · mov r32,r32).
+;   shape 0 일반 (하한 · 상한 · base — RDI · R11 을 깬다) · 1 Z0 (상한 하나 — RDI 를 깬다) · 2 ZD (하한 하나).
+helper seg_gate_b
+    bind axis: seg{0,1,2,3,4,5}, wr{0,1}, shape{0,1,2}
+    bind arg:  wm1: UINT8
+{
+#if shape == 1
+    {disp8} lea rdi, [rsi + %imm8{wm1}]
+    mov rcx, qword ptr [rbp + ${SEGFB + seg * SEGFBSZ + (16 if wr else 0) + 8}]
+    not rdi
+    lea rcx, [rcx + rdi*1 + 1]
+    rorx rcx, rcx, 32
+    {store} mov ecx, ecx
+#else
+    mov rcx, qword ptr [rbp + ${SEGFB + seg * SEGFBSZ + (16 if wr else 0)}]
+    not rcx
+    lea rcx, [rsi + rcx*1 + 1]
+    rorx rcx, rcx, 32
+    {store} mov ecx, ecx
+#if shape == 0
+    mov r11, qword ptr [rbp + ${SEGFB + seg * SEGFBSZ + (16 if wr else 0) + 8}]
+    {disp8} lea rdi, [rsi + %imm8{wm1}]
+    not rdi
+    lea r11, [r11 + rdi*1 + 1]
+    rorx r11, r11, 32
+    {store} mov r11d, r11d
+    lea rcx, [rcx + r11*1]
+    mov r11d, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGBASE}]
+    lea esi, [rsi + r11*1]
+#endif
+#endif
+}
+
+; 느린 갈래 — `jrcxz +5 ; jmp rel32` (jb_slow_if_rcx).  rel32 자리는 부르는 쪽의 출구 목록에 (나중에 잇는다).
+helper slow_if_rcx
+    bind axis:
+    bind arg:  ex: UINT32 *, nex: int *
+{
+    .byte 0xE3, 0x05
+    .byte 0xE9
+    .long 0
+    !ex[(*nex)++] = . - 4u
+}
+
+cconst SSASH = offsetof(jit_cpu_t, ss_ash)
+cconst SPSEL = offsetof(jit_cpu_t, sp_sel)
+
+; B 머리의 EA 몫 (jit_emit_res_ea_head_b 의 앞 절반) — RSI = 오프셋.
+;   ff: 파일 판 (x87 wrap — base/index 를 칸에서 RSI/RDI 로 실어 그 둘로 lea) · ak: 주소 종류 0 a16 · 1 a32 · 2 스택 (SP 폭 = SS.D) ·
+;   sf (ak = 2 일 때): 0 접기 없음 (FLAT·Z0 블록 또는 게이트 스텁이 접는다) · 1 B 판 접기 (shlx/shrx) · 2 A 판 접기 (칸 둘에서 고르기)
+helper ea_base_b
+    bind axis: ff{0,1}, hb{0,1}, hi{0,1}, d8{0,1}, rex{0,1}, ak{0,1,2}, sf{0,1,2}
+    bind arg:  base: UINT8, index: UINT8, scale: UINT8, disp: INT32
+{
+#if !hb && !hi
+#if ak == 0
+    mov esi, %gdisp32z{(UINT32)(UINT16)disp}   ; §disp-patch — a16 상수 주소 = 0 확장 자리
+#else
+    mov esi, %gdisp32s{(UINT32)disp}
+#endif
+#elif ff
+#if hb
+    mov esi, dword ptr [rbp + %imm8{(UINT8)((UINT32)base * 8u)}]
+#endif
+#if hi
+    mov edi, dword ptr [rbp + %imm8{(UINT8)((UINT32)index * 8u)}]
+#endif
+    lea esi, [@ea(hb, hi, d8, 0 | =6, =7, scale, disp)]
+#else
+    lea esi, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#endif
+#if ak == 2 && sf == 1
+    mov ecx, dword ptr [rbp + ${SSASH}]
+    shlx esi, esi, ecx
+    shrx esi, esi, ecx
+#elif ak == 2 && sf == 2
+    mov ecx, dword ptr [rbp + ${SSASH}]
+    mov qword ptr [rbp + ${SPSEL}], rsi
+    movzx edi, si
+    mov qword ptr [rbp + ${SPSEL + 16}], rdi
+    mov rsi, qword ptr [rbp + rcx*1 + ${SPSEL}]
+#elif ak == 0 && (hb || hi)
+    movzx esi, si
+#endif
+}
+
+; 값에 달린 주소의 덧셈 (jit_emit_ea_add) — `lea esi, [rsi + add]` (+ a16 이면 0 확장).  add = R8..R11 (색인 0..3).
+const ADDR = ['r8', 'r9', 'r10', 'r11']
+helper ea_add
+    bind axis: ai{0,1,2,3}, a32{0,1}
+    bind arg:
+{
+    lea esi, [rsi + ${ADDR[ai]}*1]
+#if !a32
+    movzx esi, si
+#endif
+}
+
+cconst TAG_RS  = offsetof(tlb_ent_t, tag_rs)
+cconst TAG_RU  = offsetof(tlb_ent_t, tag_ru)
+cconst TAG_WS  = offsetof(tlb_ent_t, tag_ws)
+cconst TAG_WU  = offsetof(tlb_ent_t, tag_wu)
+cconst HOSTPG  = offsetof(tlb_ent_t, hostpg)
+cconst TLBLN   = __builtin_ctz(TLB_N)
+cconst TLBES   = TLB_ENT_SHIFT
+
+
+;   같은 꼬리 — 축을 값으로 (헬퍼 안에서 펼칠 때 · 블록 상수라 갈래는 예측 적중)
+inline tlb_tail_rt
+    bind axis:
+    bind arg:  A: UINT8, wr: UINT8, cpl3: UINT8, z0: UINT8, land: UINT8, w1: UINT8, wm1: UINT8
+{
+#if A
+    pushfq
+    {store} mov ecx, esi
+    shr ecx, 12
+    {store} mov edi, ecx
+    shr edi, 8
+    {load} add edi, ecx
+    and edi, ${(1 << TLBLN) - 1}
+    shl edi, ${TLBES}
+#else
+    rorx edi, esi, 12
+    rorx ecx, esi, 20
+    lea edi, [rdi + rcx*1]
+    mov ecx, ${32 - TLBLN}
+    shlx edi, edi, ecx
+    mov ecx, ${32 - TLBLN - TLBES}
+    shrx edi, edi, ecx
+#endif
+    mov rcx, qword ptr [%imm32{(UINT32)(UINTN)&g_tlb_base}]
+    lea rdi, [rdi + rcx*1]
+#if w1
+    lea r11d, [rsi]
+#else
+    {disp8} lea r11d, [rsi + %imm8{wm1}]
+#endif
+#if A
+    and r11d, 0xFFFFF000
+#else
+    mov ecx, 12
+    shrx r11d, r11d, ecx
+    shlx r11d, r11d, ecx
+#endif
+#if wr && cpl3
+    mov ecx, dword ptr [rdi + ${TAG_WU}]
+#elif wr
+    mov ecx, dword ptr [rdi + ${TAG_WS}]
+#elif cpl3
+    mov ecx, dword ptr [rdi + ${TAG_RU}]
+#else
+    mov ecx, dword ptr [rdi + ${TAG_RS}]
+#endif
+    not ecx
+    lea ecx, [r11 + rcx*1 + 1]
+#if z0
+#if A
+    {store} mov r11, rsi
+    shr r11, 32
+#else
+    rorx r11, rsi, 32
+    {store} mov r11d, r11d
+#endif
+    lea rcx, [rcx + r11*1]
+#endif
+#if land
+    {disp8} lea rcx, [rcx - 1]
+#if A
+    shr rcx, 63
+#else
+    mov r11d, 63
+    shrx rcx, rcx, r11
+#endif
+#endif
+#if A
+    {store} mov r11d, esi
+    and r11d, 0xFFF
+    popfq
+#endif
+}
+
+inline tail_fin_rt
+    bind axis:
+    bind arg:  A: UINT8
+{
+    mov rdi, qword ptr [rdi + ${HOSTPG}]
+#if A
+    lea rsi, [r11 + rdi*1]
+#else
+    mov ecx, 20
+    shlx esi, esi, ecx
+    shrx esi, esi, ecx
+    lea rsi, [rsi + rdi*1]
+#endif
+    pop rcx
+}
+
+
+cconst RFL = offsetof(jit_cpu_t, rflags)
+
+; 게스트 플래그 내리기 (je_flags_merge, 마스크 = 산술 0x8D5)
+helper flags_merge
+    bind axis:
+    bind arg:
+{
+    pushfq
+    pop rsi
+    {disp8} mov rdi, qword ptr [rbp + ${RFL}]
+    and rdi, -0x8D6
+    and rsi, 0x8D5
+    {store} or rdi, rsi
+    {disp8} mov qword ptr [rbp + ${RFL}], rdi
+}
+
+; 게스트 플래그 올리기 (je_load_flags — popfq 없이: bt → adc 로 OF · sahf 로 나머지 · RAX 는 RSI 로 대피) — 스텁 판은 `call [rbp + fll 칸]`
+helper flags_load
+    bind axis:
+    bind arg:
+{
+    {store} mov rsi, rax
+    {disp8} bt dword ptr [rbp + ${RFL}], 11
+    mov al, 0x7F
+    adc al, 0
+    {disp8} mov ah, byte ptr [rbp + ${RFL}]
+    sahf
+    {store} mov rax, rsi
+}
+
+;   명령 안 플래그 잔류 — 살아 있으면 칸에 내린다 (jit_flush_flags) · 죽어 있으면 올린다 (jed_fl_bridge).  `$fl` = 부르는 쪽의 flags_live
+inline fl_flush
+    bind axis:
+    bind arg:
+{
+#if $fl
+    @call flags_merge( | )
+    !$fl = 0u
+#endif
+}
+inline fl_bridge
+    bind axis:
+    bind arg:
+{
+#if !$fl
+    @call flags_load( | )
+    !$fl = 1u
+#endif
+}
+
+;   §flags-resident 문 괄호 (je_eflags_save_n · je_eflags_restore_sahf) — 패드는 lea (플래그를 안 깬다) · 닫기는 popfq 없이 이미지에서 올린다
+inline bracket_open
+    bind axis:
+    bind arg:
+{
+    pushfq
+    {disp8} lea rsp, [rsp - 8]
+    !$hstk = (UINT8)($hstk + 16u)
+}
+inline bracket_close
+    bind axis:
+    bind arg:
+{
+    push rax
+    bt dword ptr [rsp + 16], 11
+    mov al, 0x7F
+    adc al, 0
+    mov ah, byte ptr [rsp + 16]
+    sahf
+    pop rax
+    {disp8} lea rsp, [rsp + 16]
+    !$hstk = (UINT8)($hstk - 16u)
+}
+
+;   블록 출구 (je_epilogue) — esi = 이탈값 (k | 출구 사이클 — 부르는 쪽이 `jf_exit_kv`) · 집이 죽었으면 파일에서 되올린다 ·
+;   §exit-rsp 면 바깥 proc 자리의 반환 주소 → bail_ret 칸 · RSP 를 되돌린다 · ret
+inline exit_epi
+    bind axis:
+    bind arg:  kv: UINT32
+{
+    .byte 0xBE
+    .long %imm32{kv}
+    !$k_at = 0xFFFFFFFFu
+#if !$homes
+    mov eax, dword ptr [rbp + 0]
+    mov ecx, dword ptr [rbp + 8]
+    mov edx, dword ptr [rbp + 16]
+    mov ebx, dword ptr [rbp + 24]
+    mov r12d, dword ptr [rbp + 32]
+    mov r13d, dword ptr [rbp + 40]
+    mov r14d, dword ptr [rbp + 48]
+    mov r15d, dword ptr [rbp + 56]
+#endif
+#if $exit_rsp
+    {disp32} mov r11, qword ptr [rbp + %imm32{(UINT32)g_je_exit_rsp_disp}]
+    mov r11, qword ptr [r11 - 8]
+    {disp32} mov qword ptr [rbp + %imm32{(UINT32)g_je_exit_rsp_disp + 8u}], r11
+    {disp32} mov rsp, qword ptr [rbp + %imm32{(UINT32)g_je_exit_rsp_disp}]
+#endif
+    ret
+}
+;   폴트 이탈 (jf_raise_exit) — g_jit_fault ← active | vec<<8 · err → [arm: 문 괄호 안이면 닫고 · 플래그를 칸에] → 출구
+helper raise_exit
+    bind axis: arm{0,1}
+    bind arg:  vec: UINT8, err: INT32, kv: UINT32
+{
+    movabs r11, %imm64{(UINT64)(UINTN)&g_jit_fault}
+    mov dword ptr [r11], %imm32{1u | ((UINT32)vec << 8)}
+    {disp8} mov dword ptr [r11 + 4], %imm32{(UINT32)err}
+#if arm
+#if $hstk
+    @call bracket_close( | )
+    !$hstk = (UINT8)($hstk + 16u)
+#endif
+    @call flags_merge( | )
+#endif
+    @call exit_epi( | kv: kv)
+}
+
+cconst GDTR_LIM  = offsetof(jit_cpu_t, gdtr) + offsetof(vm_seg_t, limit)
+cconst GDTR_BASE = offsetof(jit_cpu_t, gdtr) + offsetof(vm_seg_t, base)
+cconst IDTR_LIM  = offsetof(jit_cpu_t, idtr) + offsetof(vm_seg_t, limit)
+cconst IDTR_BASE = offsetof(jit_cpu_t, idtr) + offsetof(vm_seg_t, base)
+inline fl_flush_any
+    bind axis:
+    bind arg:
+{
+#if $fl
+    @call flags_merge( | )
+    !$fl = 0u
+#endif
+}
+inline fl_bridge_any
+    bind axis:
+    bind arg:
+{
+#if !$fl
+    @call flags_load( | )
+    !$fl = 1u
+#endif
+}
+;   폴트 무장 (je_raise_fault) — g_jit_fault ← active | vec<<8 · err (R11 스크래치)
+inline raise_fault
+    bind axis:
+    bind arg:  vec: UINT8, err: INT32
+{
+    movabs r11, %imm64{(UINT64)(UINTN)&g_jit_fault}
+    mov dword ptr [r11], %imm32{1u | ((UINT32)vec << 8)}
+    {disp8} mov dword ptr [r11 + 4], %imm32{(UINT32)err}
+}
+;   ◇exit-arm 머리 (je_exit_arm_begin) — 문 괄호 안이면 이미지에서 플래그를 되올리고 스택을 푼다 (깊이는 폴스루 쪽 그대로) · 플래그를 칸에
+inline arm_begin
+    bind axis:
+    bind arg:
+{
+#if $hstk
+    @call bracket_close( | )
+    !$hstk = (UINT8)($hstk + 16u)
+#endif
+    @call flags_merge( | )
+}
+;   집 여덟 (je_load_homes · je_flush_homes) — 파일 ↔ 호스트 (집 = RAX RCX RDX RBX R12–R15 · 변위 8·슬롯)
+inline homes_load
+    bind axis:
+    bind arg:
+{
+    mov eax, dword ptr [rbp + 0]
+    mov ecx, dword ptr [rbp + 8]
+    mov edx, dword ptr [rbp + 16]
+    mov ebx, dword ptr [rbp + 24]
+    mov r12d, dword ptr [rbp + 32]
+    mov r13d, dword ptr [rbp + 40]
+    mov r14d, dword ptr [rbp + 48]
+    mov r15d, dword ptr [rbp + 56]
+    !$homes = 1u
+}
+inline homes_flush
+    bind axis:
+    bind arg:
+{
+    mov qword ptr [rbp + 0], rax
+    mov qword ptr [rbp + 8], rcx
+    mov qword ptr [rbp + 16], rdx
+    mov qword ptr [rbp + 24], rbx
+    mov qword ptr [rbp + 32], r12
+    mov qword ptr [rbp + 40], r13
+    mov qword ptr [rbp + 48], r14
+    mov qword ptr [rbp + 56], r15
+    !$homes = 0u
+}
+;   LGDT · LIDT 적재 (je_dtr_load) — limit (ESI) · base (EDI · 0 확장) · g_dtr_dirty = 1
+inline dtr_load
+    bind axis: idt{0,1}
+    bind arg:
+{
+    mov dword ptr [rbp + ${IDTR_LIM if idt else GDTR_LIM}], esi
+    {store} mov edi, edi
+    mov qword ptr [rbp + ${IDTR_BASE if idt else GDTR_BASE}], rdi
+    movabs r11, %imm64{(UINT64)(UINTN)&g_dtr_dirty}
+    mov byte ptr [r11], 1
+}
+
+
+
+
+
+
+;   쓰기 값 되싣기 (str_wval → R11)
+cconst STRWVAL = JIT_STRWVAL_DISP
+helper stub_reload
+    bind axis:
+    bind arg:
+{
+    mov r11, qword ptr [rbp + ${STRWVAL}]
+}
+
+; ── 잔류 접근 레시피의 B 판 조각 (블록 번역의 jem 접근 헬퍼가 부른다) ──
+;   앞으로 뛰기 (자리 → *at · 나중에 je_patch_fwd)
+helper jmp_fwd
+    bind axis:
+    bind arg:  at: UINT32 *
+{
+    .byte 0xE9
+    .long 0
+    !*at = . - 4u
+}
+
+;   뒤로/정해진 곳으로 뛰기 (`jmp rel32 → to`)
+helper jmp_to
+    bind axis:
+    bind arg:  to: UINT32
+{
+    .byte 0xE9
+    .long %imm32{(UINT32)((INT32)to - (INT32)(. + 4u))}
+}
+
+;   짧게 앞으로 (`jmp short` — 자리 → *at · je_patch_fwd8)
+helper jmp8_fwd
+    bind axis:
+    bind arg:  at: UINT32 *
+{
+    .byte 0xEB, 0x00
+    !*at = . - 1u
+}
+
+
+
+
+
+
+
+
+
+;   tail_a 의 레이블 판 — 느린 분기 → `slow` (A 판 레시피 `a_rd` 가 jem 안에서 잇는다).  w1 · 폭은 값
+inline tail_a_l
+    bind axis: wr{0,1}, cpl3{0,1}
+    bind arg:  w1: UINT8, wm1: UINT8, slow: label
+{
+    {store} mov r11d, esi
+    shr r11d, 12
+    {store} mov edi, r11d
+    shr edi, 8
+    {load} add edi, r11d
+    and edi, ${(1 << TLBLN) - 1}
+    shl edi, ${TLBES}
+    mov r11, qword ptr [%imm32{(UINT32)(UINTN)&g_tlb_base}]
+    {load} add rdi, r11
+    {store} mov r11d, esi
+#if !w1
+    add r11d, %imm32{(UINT32)wm1}
+#endif
+    and r11d, 0xFFFFF000
+    cmp r11d, dword ptr [rdi + ${(TAG_WU if cpl3 else TAG_WS) if wr else (TAG_RU if cpl3 else TAG_RS)}]
+    jne.32 slow
+    mov rdi, qword ptr [rdi + ${HOSTPG}]
+    and esi, 0xFFF
+    {load} add rsi, rdi
+}
+
+;   §mem-stat — inc qword [p]  (R11 = p)
+helper ms_inc
+    bind axis:
+    bind arg:  p: UINT64
+{
+    movabs r11, %imm64{p}
+    inc qword ptr [r11]
+}
+
+;   §mem-stat — 이유 스텁 몸: mov byte [p], 이유  (R11 = p · 뒤의 jmp 는 글루)
+helper ms_why
+    bind axis:
+    bind arg:  p: UINT64, why: UINT8
+{
+    movabs r11, %imm64{p}
+    mov byte ptr [r11], %imm8{why}
+}
+
+; ── A 머리 · EA 산술 · 세그먼트 변환 (jit_emit_res_ea_head · ea_head.inc) — RSI 목적 · RDI 스크래치 ──
+cconst SEGATTR = offsetof(vm_seg_t, attrib)
+cconst SEGLIM  = offsetof(vm_seg_t, limit)
+cconst SEGDB   = VM_SEG_ATTR_DB
+cconst SSSEG   = VM_SEG_SS
+
+;   A 머리 스택 주소: 주소 크기 = SS.D (런타임) — 16 비트 스택이면 SP 를 접는다 (`test` 가 플래그를 깬다 — 브래킷 안)
+helper ss_db_fold
+    bind axis:
+    bind arg:
+{
+    test word ptr [rbp + ${SEGOFF + SSSEG * SEGSZ + SEGATTR}], ${SEGDB}
+    .byte 0x0F, 0x85
+    .long 3
+    movzx esi, si
+}
+
+;   ① EA 산술 (jit_emit_ea_offset) — RSI ← (base + index << sh + disp) & addrmask · 레지스터 파일 칸에서 읽는다
+helper ea_off
+    bind axis: hb{0,1}, b16{0,1}, hx{0,1}, x16{0,1}, sh{0,1}, hd{0,1}, a32{0,1}
+    bind arg:  base: UINT8, index: UINT8, shc: UINT8, disp: UINT32
+{
+#if hb
+    {disp8} mov esi, dword ptr [rbp + %imm8{(UINT8)((int)offsetof(jit_cpu_t, gpr) + (int)base * 8)}]
+#if b16
+    and esi, %imm32{0xFFFFu}
+#endif
+#else
+    mov esi, %imm32{0u}
+#endif
+#if hx
+    {disp8} mov edi, dword ptr [rbp + %imm8{(UINT8)((int)offsetof(jit_cpu_t, gpr) + (int)index * 8)}]
+#if x16
+    and edi, %imm32{0xFFFFu}
+#endif
+#if sh
+    shl edi, %imm8{shc}
+#endif
+    {load} add esi, edi
+#endif
+#if hd
+    add esi, %imm32{disp}
+#endif
+#if !a32
+    and esi, %imm32{0xFFFFu}
+#endif
+}
+
+;   파일 판 머리의 «값에 달린 주소» 덧셈 (jit_emit_fast_ea_head_live) — `add esi, add` (+ a16 이면 64 K 로 감싼다)
+helper ea_add_file
+    bind axis: ai{0,1,2,3}, a32{0,1}
+    bind arg:
+{
+    {load} add esi, ${ADDR[ai]}d
+#if !a32
+    and esi, %imm32{0xFFFFu}
+#endif
+}
+
+;   ②③ 보호 모드 게이트 (seg_limit_vec 을 옮긴 것) — expand-up 데이터: off + (w−1) ≤ limit · expand-down 팔: off > limit ∧ 상한.
+;   느린 자리 → sites[(*ns)++] (expand-down 팔의 실패는 자리 하나로 모은다)
+helper st_pe
+    bind axis: seg{0,1,2,3,4,5}, wr{0,1}, w1{0,1}, a32{0,1}
+    bind arg:  wm1: UINT8, sites: UINT32 *, ns: int *
+{
+    movzx edi, word ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGATTR}]
+    and edi, ${0x9E if wr else 0x9C}
+    cmp edi, ${0x92 if wr else 0x90}
+    .byte 0x0F, 0x85
+    .rel32 L_notup
+    {store} mov edi, esi
+#if !w1
+    add edi, %imm32{(UINT32)wm1}
+#if a32
+    .byte 0x0F, 0x82
+    .long 0
+    !sites[(*ns)++] = . - 4u
+#endif
+#endif
+    cmp edi, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGLIM}]
+    .byte 0x0F, 0x87
+    .long 0
+    !sites[(*ns)++] = . - 4u
+    .byte 0xE9
+    .rel32 L_done
+L_notup:
+    cmp edi, ${0x96 if wr else 0x94}
+    .byte 0x0F, 0x85
+    .rel32 L_lf
+    cmp esi, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGLIM}]
+    .byte 0x0F, 0x86
+    .rel32 L_lf
+#if !w1
+    {store} mov edi, esi
+    add edi, %imm32{(UINT32)wm1}
+#if a32
+    .byte 0x0F, 0x82
+    .rel32 L_lf
+#endif
+#endif
+#if !w1 || a32
+    test word ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGATTR}], ${SEGDB}
+    .byte 0x0F, 0x85
+    .rel32 L_d1
+#if w1
+    cmp esi, %imm32{0xFFFFu}
+#else
+    cmp edi, %imm32{0xFFFFu}
+#endif
+    .byte 0x0F, 0x87
+    .rel32 L_lf
+L_d1:
+#endif
+    .byte 0xE9
+    .rel32 L_ok
+L_lf:
+    .byte 0xE9
+    .long 0
+    !sites[(*ns)++] = . - 4u
+L_ok:
+L_done:
+}
+
+;   st_pe 의 레이블 판 — 실패 → `tgt` (A 판 레시피 `a_rd`).  w1 · a32 · 폭은 값
+inline st_pe_l
+    bind axis: seg{0,1,2,3,4,5}, wr{0,1}
+    bind arg:  w1: UINT8, a32: UINT8, wm1: UINT8, tgt: label
+{
+    movzx edi, word ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGATTR}]
+    and edi, ${0x9E if wr else 0x9C}
+    cmp edi, ${0x92 if wr else 0x90}
+    .byte 0x0F, 0x85
+    .rel32 L_notup
+    {store} mov edi, esi
+#if !w1
+    add edi, %imm32{(UINT32)wm1}
+#if a32
+    jb.32 tgt
+#endif
+#endif
+    cmp edi, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGLIM}]
+    ja.32 tgt
+    .byte 0xE9
+    .rel32 L_done
+L_notup:
+    cmp edi, ${0x96 if wr else 0x94}
+    .byte 0x0F, 0x85
+    .rel32 L_lf
+    cmp esi, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGLIM}]
+    .byte 0x0F, 0x86
+    .rel32 L_lf
+#if !w1
+    {store} mov edi, esi
+    add edi, %imm32{(UINT32)wm1}
+#if a32
+    .byte 0x0F, 0x82
+    .rel32 L_lf
+#endif
+#endif
+#if !w1 || a32
+    test word ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGATTR}], ${SEGDB}
+    .byte 0x0F, 0x85
+    .rel32 L_d1
+#if w1
+    cmp esi, %imm32{0xFFFFu}
+#else
+    cmp edi, %imm32{0xFFFFu}
+#endif
+    .byte 0x0F, 0x87
+    .rel32 L_lf
+L_d1:
+#endif
+    .byte 0xE9
+    .rel32 L_ok
+L_lf:
+    jmp.32 tgt
+L_ok:
+L_done:
+}
+
+;   ②③ 리얼 게이트 (§seg-real) — 캐시된 한계와 방향만: expand-down 데이터는 느린 길 · off + (w−1) ≤ limit
+helper st_real
+    bind axis: seg{0,1,2,3,4,5}, w1{0,1}, a32{0,1}
+    bind arg:  wm1: UINT8, sites: UINT32 *, ns: int *
+{
+    movzx edi, word ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGATTR}]
+    and edi, %imm32{0x1Cu}
+    cmp edi, %imm32{0x14u}
+    .byte 0x0F, 0x84
+    .long 0
+    !sites[(*ns)++] = . - 4u
+    {store} mov edi, esi
+#if !w1
+    add edi, %imm32{(UINT32)wm1}
+#if a32
+    .byte 0x0F, 0x82
+    .long 0
+    !sites[(*ns)++] = . - 4u
+#endif
+#endif
+    cmp edi, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGLIM}]
+    .byte 0x0F, 0x87
+    .long 0
+    !sites[(*ns)++] = . - 4u
+}
+
+;   st_real 의 레이블 판 — 실패 → `tgt`
+inline st_real_l
+    bind axis: seg{0,1,2,3,4,5}
+    bind arg:  w1: UINT8, a32: UINT8, wm1: UINT8, tgt: label
+{
+    movzx edi, word ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGATTR}]
+    and edi, %imm32{0x1Cu}
+    cmp edi, %imm32{0x14u}
+    je.32 tgt
+    {store} mov edi, esi
+#if !w1
+    add edi, %imm32{(UINT32)wm1}
+#if a32
+    jb.32 tgt
+#endif
+#endif
+    cmp edi, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGLIM}]
+    ja.32 tgt
+}
+
+;   ②③ `+ seg.base` — RSI = lin
+helper st_base
+    bind axis: seg{0,1,2,3,4,5}
+    bind arg:
+{
+    mov edi, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGBASE}]
+    {load} add esi, edi
+}
+
+; ── A 판 레시피 조각 (`a_rd` · `a_wr` 가 부른다) · 장치 착지 · 느린 팔 ──
+cconst TAGDEV  = TLB_TAG_DEV
+cconst WGEN    = offsetof(tlb_ent_t, wgen)
+cconst KEEP0   = JIT_PKEEP_DISP(0)
+
+;   브래킷 열기/닫기 (je_eflags_save/restore) — pushfq + 정렬 패드 · 호스트 스택 깊이 ±16
+helper eflags_save
+    bind axis:
+    bind arg:
+{
+    pushfq
+    sub rsp, 8
+    !$hstk = (UINT8)($hstk + 16u)
+}
+helper eflags_restore
+    bind axis:
+    bind arg:
+{
+    add rsp, 8
+    popfq
+    !$hstk = (UINT8)($hstk - 16u)
+}
+
+;   세그 게이트 출구의 착지 — 오프셋 → lin (`add esi, [rbp + seg.base]`)
+helper seg_land
+    bind axis: seg{0,1,2,3,4,5}
+    bind arg:
+{
+    add esi, dword ptr [rbp + ${SEGOFF + seg * SEGSZ + SEGBASE}]
+}
+
+;   proc 자리 — mov edi, k ; movabs r11, proc ; call [rbp + 셸 칸]  (장치 proc · 느린 팔 mem_get · 뒤 구멍 mem_put)
+helper proc_call
+    bind axis:
+    bind arg:  k: UINT32, pr: UINT64, disp: UINT32
+{
+    mov edi, %imm32{k}
+    movabs r11, %imm64{pr}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+    !$homes = 1u
+}
+
+;   §mmio-first 장치 판정 (jit_emit_dev_tag_check) — 마지막 바이트의 페이지 | DEV == 태그 ∧ 감시 세대 == g_pte_gen.
+;   맞으면 떨어진다 · «장치 아님» 은 jmp 하나 (자리 → *gen).  ms: §mem-stat 계수 (p = &g_ms_devfirst[wr])
+helper dev_tag
+    bind axis: wr{0,1}, cpl3{0,1}, w1{0,1}, ms{0,1}
+    bind arg:  wm1: UINT8, p: UINT64, gen: UINT32 *
+{
+    {store} mov r11d, esi
+#if !w1
+    add r11d, %imm32{(UINT32)wm1}
+#endif
+    and r11d, 0xFFFFF000
+    or r11d, %imm32{(UINT32)TLB_TAG_DEV}
+    cmp r11d, dword ptr [rdi + ${(TAG_WU if cpl3 else TAG_WS) if wr else (TAG_RU if cpl3 else TAG_RS)}]
+    .byte 0x0F, 0x85
+    .rel32 L_mtag
+    movabs r11, %imm64{(UINT64)(UINTN)&g_pte_gen}
+    {disp8} mov r11d, dword ptr [r11 + 0]
+    cmp r11d, dword ptr [rdi + ${WGEN}]
+    .byte 0x0F, 0x85
+    .rel32 L_mgen
+#if ms
+    movabs r11, %imm64{p}
+    inc qword ptr [r11]
+#endif
+    .byte 0xE9
+    .rel32 L_hit
+L_mtag:
+L_mgen:
+    .byte 0xE9
+    .long 0
+    !*gen = . - 4u
+L_hit:
+}
+
+;   dev_tag 의 레이블 판 — «장치 아님» → `ng`.  w1 · 폭은 값
+inline dev_tag_l
+    bind axis: wr{0,1}, cpl3{0,1}, ms{0,1}
+    bind arg:  w1: UINT8, wm1: UINT8, p: UINT64, ng: label
+{
+    {store} mov r11d, esi
+#if !w1
+    add r11d, %imm32{(UINT32)wm1}
+#endif
+    and r11d, 0xFFFFF000
+    or r11d, %imm32{(UINT32)TLB_TAG_DEV}
+    cmp r11d, dword ptr [rdi + ${(TAG_WU if cpl3 else TAG_WS) if wr else (TAG_RU if cpl3 else TAG_RS)}]
+    .byte 0x0F, 0x85
+    .rel32 L_mtag
+    movabs r11, %imm64{(UINT64)(UINTN)&g_pte_gen}
+    {disp8} mov r11d, dword ptr [r11 + 0]
+    cmp r11d, dword ptr [rdi + ${WGEN}]
+    .byte 0x0F, 0x85
+    .rel32 L_mgen
+#if ms
+    movabs r11, %imm64{p}
+    inc qword ptr [r11]
+#endif
+    .byte 0xE9
+    .rel32 L_hit
+L_mtag:
+L_mgen:
+    jmp.32 ng
+L_hit:
+}
+
+;   §dev-noflags 장치 판정 (jit_emit_dev_tag_check_nf) — not/lea/jrcxz 와 시프트만 (A 판은 시프트 둘만 pushfq 괄호 · B 판은 shlx/shrx).
+;   RCX 를 깬다 (B 판 착지 · `pop rcx` 앞).  «장치 아님» 출구 둘 → *mtag · *mgen
+helper dev_tag_nf
+    bind axis: wr{0,1}, cpl3{0,1}, w1{0,1}, A{0,1}
+    bind arg:  wm1: UINT8, mtag: UINT32 *, mgen: UINT32 *
+{
+    {store} mov r11d, esi
+#if !w1
+    {disp8} lea r11, [r11 + %imm8{wm1}]
+#endif
+#if A
+    pushfq
+    shr r11d, 12
+    shl r11d, 12
+    popfq
+#else
+    mov ecx, %imm32{12u}
+    shrx r11d, r11d, ecx
+    shlx r11d, r11d, ecx
+#endif
+    lea r11, [r11 + ${TAGDEV}]
+    mov ecx, dword ptr [rdi + ${(TAG_WU if cpl3 else TAG_WS) if wr else (TAG_RU if cpl3 else TAG_RS)}]
+    not ecx
+    lea ecx, [r11 + rcx*1 + 1]
+    .byte 0xE3, 0x05
+    .byte 0xE9
+    .long 0
+    !*mtag = . - 4u
+    mov ecx, dword ptr [rdi + ${WGEN}]
+    not ecx
+    movabs r11, %imm64{(UINT64)(UINTN)&g_pte_gen}
+    {disp8} mov r11d, dword ptr [r11 + 0]
+    lea ecx, [r11 + rcx*1 + 1]
+    .byte 0xE3, 0x05
+    .byte 0xE9
+    .long 0
+    !*mgen = . - 4u
+}
+
+;   §dev-direct 읽기 (jit_emit_dev_direct_get) — call 직행 thunk (값 → RSI) · [scratch] = 값 · RSI = &scratch · RDI = 0
+helper dev_direct_get
+    bind axis:
+    bind arg:  th: UINT64
+{
+    movabs r11, %imm64{th}
+    call r11
+    movabs rdi, %imm64{(UINT64)(UINTN)&g_jit_memscratch}
+    mov qword ptr [rdi], rsi
+    {store} mov rsi, rdi
+    {load} xor edi, edi
+    !$homes = 1u
+}
+
+;   장치 순수 저장 착지 — KEEP[0] = lin · KEEP[d2 ? 2 : 1] = &항목 · RSI = &scratch (본문 B 의 자리)
+helper dev_keep
+    bind axis: d2{0,1}
+    bind arg:
+{
+    mov qword ptr [rbp + ${KEEP0}], rsi
+    mov qword ptr [rbp + ${KEEP0 + (16 if d2 else 8)}], rdi
+    movabs rsi, %imm64{(UINT64)(UINTN)&g_jit_memscratch}
+}
+
+
+
+;   뒤 구멍 A 판 — RSI = [scratch] (본문 B 가 쓴 값): wk 0 = 64 · 1 = 32 · 2 = 바이트 0 확장 · 3 = 워드 0 확장
+helper scratch_load
+    bind axis: wk{0,1,2,3}
+    bind arg:
+{
+    movabs rsi, %imm64{(UINT64)(UINTN)&g_jit_memscratch}
+#if wk == 0
+    {disp8} mov rsi, qword ptr [rsi + 0]
+#elif wk == 1
+    mov esi, dword ptr [rsi]
+#elif wk == 2
+    movzx esi, byte ptr [rsi]
+#else
+    movzx esi, word ptr [rsi]
+#endif
+}
+
+
+
+; ── x87/SIMD 포인터 구멍 (jit_emit_x87_ptr) · §ac-axis 게이트 · §x87-chain-entry CR0 가드 — 흐름은 jit.c 글루 ──
+cconst CR0 = offsetof(jit_cpu_t, cr0)
+
+;   §ac-axis — 비정렬이면 느린 길 (`test esi, w−1 ; jnz` — #AC 는 느린 길이 낸다).  자리 → sites[(*ns)++]
+helper ac_gate
+    bind axis:
+    bind arg:  wm1: UINT32, sites: UINT32 *, ns: int *
+{
+    test esi, %imm32{wm1}
+    .byte 0x0F, 0x85
+    .long 0
+    !sites[(*ns)++] = . - 4u
+}
+
+;   RAX ← RSI (SIMD 본문은 [rax] 를 읽는다)
+helper rax_rsi
+    bind axis:
+    bind arg:
+{
+    {store} mov rax, rsi
+}
+
+;   A 판 x87 느린 팔 — movabs rsi, 그릇 ; mov edi, k ; mov r11d, 길이 ; call [rbp + x87 느린 스텁]
+helper x87_slow_call
+    bind axis:
+    bind arg:  p: UINT64, k: UINT32, len: UINT32, disp: UINT32
+{
+    movabs rsi, %imm64{p}
+    mov edi, %imm32{k}
+    mov r11d, %imm32{len}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+}
+
+;   A 판 keep — 칸에서 플래그를 되올린다 (res: 포인터는 RSI 에만 — RDI 에 잠시)
+helper x87_keep
+    bind axis: res{0,1}
+    bind arg:
+{
+#if res
+    {store} mov rdi, rsi
+#endif
+    @call flags_load( | )
+#if res
+    {store} mov rsi, rdi
+#endif
+}
+
+;   R3 simd — 16 B 접근의 정렬 #GP(0): `test al, 15 ; jz` (자리 → *at) · mov edi, 13 ; mov esi, 0 ; call jit_raise_fault (뒤의 je_epilogue 는 글루)
+helper simd_align
+    bind axis:
+    bind arg:  at: UINT32 *
+{
+    test al, 15
+    .byte 0x0F, 0x84
+    .long 0
+    !*at = . - 4u
+    mov edi, %imm32{13u}
+    mov esi, %imm32{0u}
+    movabs rax, %imm64{JIT_C_ADDR(jit_raise_fault)}
+    call rax
+}
+
+;   ★§sse-fast — 빠른 SSE 꼴의 머리 (DESIGN-P4-CLASS §10 · 게이트를 명령마다 C 로 부르지 않는다).
+;   `xmm_res` ≠ 0 ⇔ 게스트 XMM 이 실려 있고 그때 게이트가 GO 였다 (CR0·CR4·MXCSR 는 C 에서만 바뀌고 C 입구는 먼저 내린다 —
+;   `jit_helper_sse_gate_load` 머리말).  흔한 길 = push rcx · 칸 읽기 · jrcxz (안 탐) · pop rcx · jmp — 플래그·집 그대로.
+cconst XRES = JIT_XMM_RES_DISP
+;   레지스터 꼴: 상주가 아니면 게이트 + 싣기 겹 하나 (GATE 스텁 — 집은 스텁이 내렸다 싣는다 · 폴트·못 냄이면 k 에서 블록을 떠난다).
+;   플래그가 살아 있으면 겹 앞뒤로 칸에 내렸다 되올린다 (`$fl` 은 두 갈래에서 같다).
+inline sse_head
+    bind axis:
+    bind arg:  k: UINT32, disp: UINT32
+{
+    push rcx
+    mov ecx, dword ptr [rbp + ${XRES}]
+    jrcxz.8 SLOW
+    pop rcx
+    jmp.8 BODY
+SLOW:
+    pop rcx
+#if $fl
+    @call flags_merge( | )
+#endif
+    mov edi, %imm32{k}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+#if $fl
+    @call flags_load( | )
+#endif
+BODY:
+}
+;   메모리 꼴 (§sse-mem — 집·플래그가 산 채로 · 포인터는 RSI): 주소 «뒤» 다시 본다 — 포인터 느린 길 (C) 이 내렸을 수 있다.
+;   실림 스텁은 호출자 저장 레지스터와 플래그를 다 지킨다 (`jit_emit_xmm_spill_stub_fn` 꼴 · jit_simd_xmm_enter).
+cconst XLOAD = JIT_XMM_LOAD_DISP
+inline sse_reload_r
+    bind axis:
+    bind arg:
+{
+    push rcx
+    mov ecx, dword ptr [rbp + ${XRES}]
+    jrcxz.8 LOAD
+    pop rcx
+    jmp.8 OK
+LOAD:
+    pop rcx
+    {disp32} call qword ptr [rbp + ${XLOAD}]
+OK:
+}
+
+;   §x87-chain-entry — CR0.EM|TS 가드: 둘 다 0 이면 OK (떨어진다 · ECX 복원) · 아니면 NM 팔 (ECX 복원 · 자리 → *nm 은 글루가 잇는다)
+;   tab = &g_x87_emts_tab[0] (abs32 · 비 PIE) · OK 갈래 끝의 `jmp over` 자리 → *over
+helper fp_guard
+    bind axis:
+    bind arg:  tab: UINT32, over: UINT32 *
+{
+    {store} mov esi, ecx
+    movzx ecx, byte ptr [rbp + ${CR0}]
+    .byte 0x0F, 0xB6, 0x89
+    .long %imm32{tab}
+    .byte 0xE3, 0x05
+    .byte 0xE9
+    .rel32 L_nm
+    {store} mov ecx, esi
+    .byte 0xE9
+    .long 0
+    !*over = . - 4u
+L_nm:
+    {store} mov ecx, esi
+}
+
+;   §c1-simd-guard MMX 팔 — 첫 상주 조각이 MMX (게이트 없는 폼 · §mmx-nogate) 일 때: EM → #UD · TS → #NM
+helper fp_mmx_call
+    bind axis:
+    bind arg:
+{
+    {store} mov rdi, rbp
+    movabs rax, %imm64{JIT_C_ADDR(jit_fpu_block_mmx)}
+    call rax
+}
+
+;   §x87-chain-entry NM 팔 — c → RDI · call jit_fpu_block_nm (뒤의 je_epilogue 는 글루)
+helper fp_nm_call
+    bind axis:
+    bind arg:
+{
+    {store} mov rdi, rbp
+    movabs rax, %imm64{JIT_C_ADDR(jit_fpu_block_nm)}
+    call rax
+}

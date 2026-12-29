@@ -1,0 +1,39 @@
+# XP copy / delete loop (12-16): why copy (Ryzen 3 2200G) and delete (Ryzen 7 7745) differ from QEMU-KVM.  Two copies, then delete both, x5.  Names are numbered so every pass is recorded.
+log logon
+sleep 20000
+marker ff00ff 1500
+log files
+run copy1a 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 1500
+run copy1b 900000 cmd /c xcopy C:\T\Help C:\T\x\Help /e /i /q /y
+sleep 1500
+run delete1 900000 cmd /c rd /s /q C:\T
+sleep 1500
+run copy2a 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 1500
+run copy2b 900000 cmd /c xcopy C:\T\Help C:\T\x\Help /e /i /q /y
+sleep 1500
+run delete2 900000 cmd /c rd /s /q C:\T
+sleep 1500
+run copy3a 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 1500
+run copy3b 900000 cmd /c xcopy C:\T\Help C:\T\x\Help /e /i /q /y
+sleep 1500
+run delete3 900000 cmd /c rd /s /q C:\T
+sleep 1500
+run copy4a 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 1500
+run copy4b 900000 cmd /c xcopy C:\T\Help C:\T\x\Help /e /i /q /y
+sleep 1500
+run delete4 900000 cmd /c rd /s /q C:\T
+sleep 1500
+run copy5a 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 1500
+run copy5b 900000 cmd /c xcopy C:\T\Help C:\T\x\Help /e /i /q /y
+sleep 1500
+run delete5 900000 cmd /c rd /s /q C:\T
+sleep 1500
+log end
+marker 00ffff 1500
+sleep 2000
+poweroff

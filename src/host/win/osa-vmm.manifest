@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- osa-vmm.exe: the ANSI code page = UTF-8 (Windows 10 1903+) — the VMM's paths are UTF-8 and host/win/compat.c
+     passes them to the A APIs and the CRT as they are.  Nothing else on purpose: no UAC setting · the DPI awareness is set in code (§win-dpi · host/sdl_fb.c). -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>

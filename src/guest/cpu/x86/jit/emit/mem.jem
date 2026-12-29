@@ -1,0 +1,533 @@
+; mem.jem — 블록 자리 메모리 접근 (§blk-acc) — docs/cpu/DESIGN-JIT-EMIT-C.md §10
+;   레시피 넷 (읽기 · 쓰기 · RMW · 스택) — 헬퍼 하나가 레시피 하나 · 재료 자리는 `@mat`.
+;
+; ea_head  : 게스트 EA → RSI (집에서 곧장).  base/index 가 없으면 `mov esi, disp`.  있으면 `lea esi, [EA]` (+ a16 이면 0 확장).
+;            EA 는 «고정 모양» 이다 — SIB 를 늘 붙이고 mod 는 01/10 (disp8/32).  모양 (base · index · disp8 · REX) 은 런타임 갈래.
+
+use res.jem
+
+const JBA_FLAT = 0
+const JBA_GATE = 1
+const JBA_Z0   = 2
+const JBA_ZD   = 3
+const JBA_V86  = 4
+const JBA_S32  = 5
+
+;   스텁 자리 표 한 줄 (`off` = 접근 끝 · `il` = 인라인 길이, 0 = `call`) — 표가 있는 방출 (블록 번역) 만 · 계수는 그 표와 같이
+inline stub_site
+    bind axis:
+    bind arg:  kw: UINT8, k: UINT32, ix: UINT8, ixb: UINT8, fl: UINT8, il: UINT8
+{
+#if e->sts_n
+    !g_sts_cur[*e->sts_n].off = (UINT16)(.)
+    !g_sts_cur[*e->sts_n].k = (UINT16)k
+    !g_sts_cur[*e->sts_n].ix = ix
+    !g_sts_cur[*e->sts_n].ixb = ixb
+    !g_sts_cur[*e->sts_n].kw = kw
+    !g_sts_cur[*e->sts_n].fl = fl
+    !g_sts_cur[*e->sts_n].il = il
+    !g_sts_cur[*e->sts_n].nw = (UINT8)((il ? 0u : (UINT8)!g_win_xl) | ((g_xc.zdw && ((kw >> 6) & 1u) && ((kw >> 4) & 3u) == 2u && !((fl >> 7) & 1u)) ? 2u : 0u))
+    !(*e->sts_n)++
+    !g_stub_sites[((unsigned)kw >> 2) & 3u]++
+    !g_stub_isites += (il != 0u)
+    !g_stub_gsites += ((unsigned)kw >> 6) & 1u
+    !g_stub_zsites += (g_sts_cur[*e->sts_n - 1u].nw >> 1) & 1u
+#endif
+}
+
+; ea_j : 게스트 EA → RSI (집에서 곧장) — ak 0 a16 (0 확장) · 1 a32 · 2 스택 · add = 덧셈 레지스터 (R8–R11 · 0 = 없음) ·
+;   sf = 스택의 SP 폭 (SS.D) 접기: 0 없음 (FLAT · Z0 블록 · 스텁이 접는다) · 1 B 판 (shlx/shrx) · 2 A 판 (칸 둘에서 고르기).
+;   base/index 가 없으면 `mov esi, disp`.  있으면 `lea esi, [EA]` (모양 — base · index · disp8 · REX — 은 런타임 갈래) ·
+;   [스택 접기 | a16 0 확장] · 덧셈이 있으면 `lea esi, [rsi + add]` [+ a16 0 확장].
+inline ea_j
+    bind axis:
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, sf: UINT8
+{
+#if base == 0xFFu && index == 0xFFu
+#if ak == 0u
+    mov esi, %gdisp32z{(UINT32)(UINT16)disp}   ; §disp-patch — a16 상수 주소 = 0 확장 자리
+#else
+    mov esi, %gdisp32s{(UINT32)disp}
+#endif
+#else
+    lea esi, [@ea(base != 0xFFu, index != 0xFFu, disp >= -128 && disp <= 127, (base != 0xFFu && g_jit_reg_home[base] >= 8u) || (index != 0xFFu && g_jit_reg_home[index] >= 8u) | base, index, scale, disp)]
+#endif
+#if ak == 2u && sf == 1u
+    mov ecx, dword ptr [rbp + ${SSASH}]
+    shlx esi, esi, ecx
+    shrx esi, esi, ecx
+#elif ak == 2u && sf == 2u
+    mov ecx, dword ptr [rbp + ${SSASH}]
+    mov qword ptr [rbp + ${SPSEL}], rsi
+    movzx edi, si
+    mov qword ptr [rbp + ${SPSEL + 16}], rdi
+    mov rsi, qword ptr [rbp + rcx*1 + ${SPSEL}]
+#elif ak == 0u && (base != 0xFFu || index != 0xFFu)
+    movzx esi, si
+#endif
+#if add == 8u
+    lea esi, [rsi + r8*1]
+#elif add == 9u
+    lea esi, [rsi + r9*1]
+#elif add == 10u
+    lea esi, [rsi + r10*1]
+#elif add == 11u
+    lea esi, [rsi + r11*1]
+#endif
+#if add && ak == 0u
+    movzx esi, si
+#endif
+}
+
+; 메모리 접근 헬퍼 (블록 자리 · 스텁 판 같이) — EA 머리 → [인라인 게이트 (g 1 Z0 · 2 ZD — §zdw 블록의 ZD 는 없음: ZD 창의 빈 첫 칸이 대신): push rcx ; 게이트 → RSI 상위 ; pop rcx] →
+;   인라인 `gs:` 접근 | `call` 스텁 (g 3 = 상한 + base — V86 의 a16 바이트는 게이트 없이 base 만: 한계 0xFFFF 를 오프셋이 못 넘는다) → 자리 표 한 줄 (kw · ix · ixb · fl 은 부르는 쪽이 고른다) · 재료.  집은 산다.
+;   acc_rd : 접근 → 재료 (값 ← R11)
+helper acc_rd
+    bind axis: wl{0,1,2}, inl{0,1}, g{0,1,2,3}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, seg: UINT8, k: UINT32, kw: UINT8, ix: UINT8, fl: UINT8, mat: const jlink_material_t *
+{
+    @call ea_j( | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, sf: 0u)
+#if inl && g == 3 && wl == 0 && ak == 0u && g_xc.v86
+    @call seg_base_add( | seg: seg)
+#elif inl && g == 3 && g_xc.v86
+    @call seg_gate_v86( | seg: seg, wm1: (UINT8)((1u << wl) - 1u))
+#elif inl && g && !(g == 2 && g_xc.zdw)
+    push rcx
+    @call seg_gate_zx(shape: g | seg: seg, wr: 0u, wm1: (UINT8)((1u << wl) - 1u))
+    pop rcx
+#endif
+#if inl
+#if wl == 0
+    {disp8} movzx r11d, byte ptr gs:[rsi+0]
+#elif wl == 1
+    {disp8} movzx r11d, word ptr gs:[rsi+0]
+#else
+    {disp8} mov r11d, dword ptr gs:[rsi+0]
+#endif
+#else
+    .byte 0xE8
+    .long 0
+#endif
+    @call stub_site( | kw: kw, k: k, ix: ix, ixb: 0u, fl: fl, il: ${(5 if wl == 2 else 6) if inl else 0}u)
+    @mat mat
+    !$homes = 1u
+}
+;   acc_wr : [쓰기 값 되싣기 (rl)] · [재료 (값 → R11 · mat 0 = 항등)] → 접근
+helper acc_wr
+    bind axis: wl{0,1,2}, inl{0,1}, g{0,1,2,3}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, seg: UINT8, k: UINT32, kw: UINT8, ix: UINT8, ixb: UINT8, fl: UINT8, rl: UINT8, mat: const jlink_material_t *
+{
+    @call ea_j( | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, sf: 0u)
+#if inl && g == 3 && wl == 0 && ak == 0u && g_xc.v86
+    @call seg_base_add( | seg: seg)
+#elif inl && g == 3 && g_xc.v86
+    @call seg_gate_v86( | seg: seg, wm1: (UINT8)((1u << wl) - 1u))
+#elif inl && g && !(g == 2 && g_xc.zdw)
+    push rcx
+    @call seg_gate_zx(shape: g | seg: seg, wr: 1u, wm1: (UINT8)((1u << wl) - 1u))
+    pop rcx
+#endif
+#if rl
+    @call stub_reload( | )
+#endif
+#if mat
+    @mat mat
+#endif
+#if inl
+#if wl == 0
+    {disp8} mov byte ptr gs:[rsi+0], r11b
+#elif wl == 1
+    .byte 0x66, WSEG, 0x44, 0x89, 0x5E, 0x00                ; mov word gs:[rsi+0], r11w — 접두 순서 66 65 (GAS 는 65 66) = §inl 되돌림 바이트 (`stub_inl_bytes`) · WSEG = 창 접두 (§win-fs)
+#else
+    {disp8} mov dword ptr gs:[rsi+0], r11d
+#endif
+#else
+    .byte 0xE8
+    .long 0
+#endif
+    @call stub_site( | kw: kw, k: k, ix: ix, ixb: ixb, fl: fl, il: ${(6 if wl == 1 else 5) if inl else 0}u)
+    !$homes = 1u
+}
+;   acc_rmw : `call` RF 스텁 (게이트) → 재료 → `call` RB 스텁 (게이트 없음 — RF 가 남긴 RSI 로)
+helper acc_rmw
+    bind axis:
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, k: UINT32, kwf: UINT8, kwb: UINT8, ix: UINT8, ixb: UINT8, fl: UINT8, mat: const jlink_material_t *
+{
+    @call ea_j( | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, sf: 0u)
+    .byte 0xE8
+    .long 0
+    @call stub_site( | kw: kwf, k: k, ix: ix, ixb: ixb, fl: fl, il: 0u)
+    @mat mat
+    .byte 0xE8
+    .long 0
+    @call stub_site( | kw: kwb, k: k, ix: ix, ixb: ixb, fl: fl, il: 0u)
+    !$homes = 1u
+}
+
+;   B 판 읽기 (§mat-hole 읽기 · jit_emit_res_read_mat) — [push rcx] · EA 머리 [+ 게이트를 RSI 상위로 (gsh 0 없음 · 1 Z0 · 2 ZD · 3 일반 —
+;   §zdw 창 판의 ZD 는 게이트 없음 · 착지의 «RSI 상위» 판정은 남는다: ZD 창 아래 페이지 폴트가 거기에 실패를 적는다)] ·
+;   창 (win): 꼬리 nop8 (SIB = wfl · disp32 = wfa | 착지 rel24 — 폴트 처리기가 거기로) [pop rcx] · gs 재료 (빠른 길 = 폴트 자리) ·
+;   아니면: 뒤집은 TLB 판정 → jrcxz 착지 → 빠른 길 끝 (RSI = 호스트 포인터 · pop rcx) ·
+;   jmp OVER · 착지: [장치면 lin 판정 → JG] · 느린 읽기 스텁 (짐 pk) [창: 재료 사본] [· JG: 일반 느린 스텁 [창: 사본]] · OVER: [창 아님: 재료]
+helper b_rd
+    bind axis: win{0,1}, np{0,1}, dev{0,1}, gsh{0,1,2,3}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, sf: UINT8, seg: UINT8, wm1: UINT8, wfl: UINT8, wfa: UINT8, A: UINT8, cpl3: UINT8, w1: UINT8, pk: UINT32, disp1: UINT32, disp2: UINT32, mat: const jlink_material_t *
+{
+#if !np
+    push rcx
+#endif
+    @call ea_j( | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, sf: sf)
+#if gsh == 3
+    @call seg_gate_gen( | seg: seg, wr: 0u, wm1: wm1)
+#elif gsh && !(gsh == 2 && win && g_xc.zdw)
+    @call seg_gate_zx(shape: gsh | seg: seg, wr: 0u, wm1: wm1)
+#endif
+#if win
+    .byte 0x0F, 0x1F, 0x84
+    .byte %imm8{wfl}
+    .byte %imm8{wfa}
+    .rel24 LAND
+#if !np
+    pop rcx
+#endif
+    @mat_gs mat
+#else
+    @call tlb_tail_rt( | A: A, wr: 0u, cpl3: cpl3, z0: 1u, land: 1u, w1: w1, wm1: wm1)
+    .byte 0xE3
+    .rel8f LAND
+    @call tail_fin_rt( | A: A)
+#endif
+    jmp.32 OVER
+LAND:
+#if win
+    !g_win_sites++
+#endif
+    {store} mov ecx, esi
+    not rcx
+    lea rcx, [rsi + rcx*1 + 1]
+    {store} mov esi, esi
+#if dev
+    .byte 0xE3, 0x05
+    jmp.32 JG
+#endif
+    pop rcx
+    pushfq
+    mov r11d, %imm32{pk}
+    {disp32} call qword ptr [rbp + %imm32{disp1}]
+    popfq
+#if win
+    @mat mat
+#endif
+#if dev
+    jmp.32 OVER
+JG:
+    pop rcx
+    pushfq
+    mov r11d, %imm32{pk}
+    {disp32} call qword ptr [rbp + %imm32{disp2}]
+    popfq
+#if win
+    @mat mat
+#endif
+#endif
+OVER:
+#if !win
+    @mat mat
+#endif
+    !$homes = 1u
+}
+
+;   B 판 열린 쓰기 (§mat-hole 쓰기 · jit_emit_res_write_mat 의 B 갈래 — 앞 구멍 · 빠른 재료 · 중간 (착지) · 재료 사본 · 뒤 구멍) —
+;   [push rcx] · EA 머리 [+ 게이트를 RSI 상위로 (gsh)] · 꼬리: 창 (win) 이면 nop8 (착지 rel24) [pop rcx] · 아니면 뒤집은 TLB 판정 → jrcxz 착지 →
+;   빠른 길 끝 (RSI = 호스트 포인터 · pop rcx) · BODY: [값 되싣기] · 재료 (창이면 gs) · jmp DONE ·
+;   착지: [장치 (dev): [z0: lin 판정 → GEN] · 순수 저장 = 장치 wf 스텁 → B0 | RMW = 장치 wf 스텁 → G · join] ·
+;   GEN: [mov esi, esi] · 일반 wf 스텁 → G · join · G: popfq · B0: [되싣기] · 재료 사본 (gs 없이) · 뒤 wb 스텁 · DONE:
+;   join (스텁이 반환 주소 + 2 — 느린 길이 RAM 으로 풀렸다): popfq · 창이면 [되싣기] · 재료 사본 · jmp DONE | 아니면 jmp BODY
+helper b_wr
+    bind axis: np{0,1}, win{0,1}, gsh{0,1,2,3}, dev{0,1}, rmw{0,1}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, sf: UINT8, seg: UINT8, wm1: UINT8, wfl: UINT8, wfa: UINT8, A: UINT8, cpl3: UINT8, w1: UINT8, rl: UINT8, pkm: UINT32, dispd: UINT32, dispg: UINT32, pkb: UINT32, dispb: UINT32, mat: const jlink_material_t *
+{
+#if !np
+    push rcx
+#endif
+    @call ea_j( | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, sf: sf)
+#if gsh == 3
+    @call seg_gate_gen( | seg: seg, wr: 1u, wm1: wm1)
+#elif gsh && !(gsh == 2 && win && g_xc.zdw)
+    @call seg_gate_zx(shape: gsh | seg: seg, wr: 1u, wm1: wm1)
+#endif
+#if win
+    .byte 0x0F, 0x1F, 0x84
+    .byte %imm8{wfl}
+    .byte %imm8{wfa}
+    .rel24 LAND
+#if !np
+    pop rcx
+#endif
+#else
+    @call tlb_tail_rt( | A: A, wr: 1u, cpl3: cpl3, z0: 1u, land: 1u, w1: w1, wm1: wm1)
+    .byte 0xE3
+    .rel8f LAND
+    @call tail_fin_rt( | A: A)
+#endif
+BODY:
+#if rl && !win
+    @call stub_reload( | )
+#endif
+#if win
+    @mat_gs mat
+#else
+    @mat mat
+#endif
+    jmp.32 DONE
+LAND:
+#if win
+    !g_win_sites++
+#endif
+#if dev
+#if gsh
+    {store} mov ecx, esi
+    not rcx
+    lea rcx, [rsi + rcx*1 + 1]
+    {store} mov esi, esi
+    .byte 0xE3, 0x05
+    jmp.32 GEN
+#endif
+#if !rmw
+    {disp32} call qword ptr [rbp + %imm32{dispd}]
+    pop rcx
+    jmp.8o B0
+#else
+    pop rcx
+    pushfq
+    mov r11d, %imm32{pkm}
+    {disp32} call qword ptr [rbp + %imm32{dispd}]
+    jmp.8o G
+    popfq
+#if win
+#if rl
+    @call stub_reload( | )
+#endif
+    @mat mat
+    jmp.32 DONE
+#else
+    jmp.32 BODY
+#endif
+#endif
+GEN:
+#endif
+#if gsh
+    {store} mov esi, esi
+#endif
+    pop rcx
+    pushfq
+    mov r11d, %imm32{pkm}
+    {disp32} call qword ptr [rbp + %imm32{dispg}]
+    jmp.8o G
+    popfq
+#if win
+#if rl
+    @call stub_reload( | )
+#endif
+    @mat mat
+    jmp.32 DONE
+#else
+    jmp.32 BODY
+#endif
+G:
+    popfq
+B0:
+    !$hstk = 0u
+    !$homes = 1u
+#if rl
+    @call stub_reload( | )
+#endif
+    @mat mat
+    pushfq
+    mov r11d, %imm32{pkb}
+    {disp32} call qword ptr [rbp + %imm32{dispb}]
+    popfq
+DONE:
+    !$homes = 1u
+}
+
+;   파일 판 EA (wrap 몸 — 집이 죽었다): base · index 를 칸에서 ESI · EDI 로 실어 그 둘로 lea · 스택 접기 · a16 0 확장은 ea_j 와 같다
+inline ea_jf
+    bind axis:
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, sf: UINT8
+{
+#if base == 0xFFu && index == 0xFFu
+#if ak == 0u
+    mov esi, %gdisp32z{(UINT32)(UINT16)disp}   ; §disp-patch — a16 상수 주소 = 0 확장 자리
+#else
+    mov esi, %gdisp32s{(UINT32)disp}
+#endif
+#else
+#if base != 0xFFu
+    mov esi, dword ptr [rbp + %imm8{(UINT8)((UINT32)base * 8u)}]
+#endif
+#if index != 0xFFu
+    mov edi, dword ptr [rbp + %imm8{(UINT8)((UINT32)index * 8u)}]
+#endif
+    lea esi, [@ea(base != 0xFFu, index != 0xFFu, disp >= -128 && disp <= 127, 0 | =6, =7, scale, disp)]
+#endif
+#if ak == 2u && sf == 1u
+    mov ecx, dword ptr [rbp + ${SSASH}]
+    shlx esi, esi, ecx
+    shrx esi, esi, ecx
+#elif ak == 2u && sf == 2u
+    mov ecx, dword ptr [rbp + ${SSASH}]
+    mov qword ptr [rbp + ${SPSEL}], rsi
+    movzx edi, si
+    mov qword ptr [rbp + ${SPSEL + 16}], rdi
+    mov rsi, qword ptr [rbp + rcx*1 + ${SPSEL}]
+#elif ak == 0u && (base != 0xFFu || index != 0xFFu)
+    movzx esi, si
+#endif
+}
+
+;   x87 · SIMD 포인터 B 판 (jit_emit_x87_ptr — 잔류 폼 · 플래그 산 채로) — [push rcx] · EA 머리 (res: 집에서 · 아니면 파일에서) [+ 게이트] ·
+;   창 (win): 꼬리 nop8 (착지 rel24 는 블록 끝 공용 착지가 채운다 — g_x87w) [pop rcx] · gs 재료 ·
+;   아니면: 뒤집은 TLB 판정 → jrcxz 착지 → 빠른 길 끝 · jmp OVER · 착지: pop rcx · 플래그를 칸에 · x87 느린 스텁 (그릇 · k · 길이) ·
+;   [res: 포인터를 RDI 에 잠시] 플래그 올리기 · OVER: [res 아님: RAX 에도 포인터] · 재료
+helper x87_b
+    bind axis: win{0,1}, np{0,1}, res{0,1}, gsh{0,1,2,3}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, sf: UINT8, seg: UINT8, wr: UINT8, wm1: UINT8, wfl: UINT8, wfa: UINT8, A: UINT8, cpl3: UINT8, w1: UINT8, p: UINT64, k: UINT32, len: UINT32, dispx: UINT32, wfx: UINT8, mat: const jlink_material_t *
+{
+#if !np
+    push rcx
+#endif
+#if res
+    @call ea_j( | ak: ak, base: base, index: index, scale: scale, disp: disp, add: 0u, sf: sf)
+#else
+    @call ea_jf( | ak: ak, base: base, index: index, scale: scale, disp: disp, sf: sf)
+#endif
+#if gsh == 3
+    @call seg_gate_gen( | seg: seg, wr: wr, wm1: wm1)
+#elif gsh
+    @call seg_gate_zx(shape: gsh | seg: seg, wr: wr, wm1: wm1)
+#endif
+#if win
+    .byte 0x0F, 0x1F, 0x84
+    .byte %imm8{wfl}
+    .byte %imm8{wfa}
+    .byte 0x00, 0x00, 0x00
+#if !np
+    pop rcx
+#endif
+    !g_x87w.on = (BOOLEAN)(e->fps_n != (UINT8 *)0)
+    !g_x87w.site = .
+    !g_x87w.p = p
+    !g_x87w.len = (UINT16)len
+    !g_x87w.wf = wfx
+#if mat
+    !g_jl_trap_site = .
+    @mat_gs mat
+#endif
+#else
+    @call tlb_tail_rt( | A: A, wr: wr, cpl3: cpl3, z0: 1u, land: 1u, w1: w1, wm1: wm1)
+    .byte 0xE3
+    .rel8f LAND
+    @call tail_fin_rt( | A: A)
+    jmp.32 OVER
+LAND:
+    pop rcx
+    @call flags_merge( | )
+    movabs rsi, %imm64{p}
+    mov edi, %imm32{k}
+    mov r11d, %imm32{len}
+    {disp32} call qword ptr [rbp + %imm32{dispx}]
+#if res
+    {store} mov rdi, rsi
+    @call flags_load( | )
+    {store} mov rsi, rdi
+#else
+    {store} mov rax, rsi
+    @call flags_load( | )
+#endif
+OVER:
+#if !res
+    {store} mov rax, rsi
+#endif
+#if mat
+    !g_jl_trap_site = .
+    @mat mat
+#endif
+#endif
+}
+
+; blk_stk : 스택 자리 (값 = RSI · 폭 2·4).  kind: 0 POP (SS:[ESP] 읽기 + SP 커밋) · 1 PUSH (SS:[ESP−w] 쓰기 + SP 커밋) · 2 BP (SS:[EBP] 읽기 — LEAVE)
+;   [PUSH: mov r11, rsi] → lea esi,[ESP 집|EBP 집 + d] → [PUSH: r11 꼴 재료 (항등이면 없음)] → `call` 스텁 · 자리 표 → [읽기: r11 꼴 재료] → SP 커밋
+;   SP 커밋: FLAT · Z0 · ZD (SS.D = 1) 는 `lea r12d,[r12±w]` · 일반 게이트는 스텁이 한다 (kw 비트 128 · fl 비트 128)
+;   16 비트 SS (cls 4 = JBA_V86 — V86 · EU16 블록) · 32 비트 SS (cls 5 = JBA_S32 — EU32 블록): 다 인라인 (창 블록) — SP 는 SS.B 폭 · 게이트는 상한 하나 + base (R11 = 값을 안 깬다) · `gs:` 접근 ·
+;   SP 커밋은 접근 «뒤» `mov r12w, di` (폴트면 SP 그대로 — 재시작) · 자리는 게이트를 돌린 인라인 자리 (비창이면 게이트 뒤 스텁)
+helper blk_stk
+    bind axis: kind{0,1,2}, w4{0,1}, cls{0,1,2,3,4,5}
+    bind arg:  k: UINT32, ix: UINT8, fl: UINT8, mat: const jlink_material_t *
+{
+#if cls == JBA_V86 || cls == JBA_S32
+#if kind == 1
+    mov r11, rsi
+#endif
+    lea esi, [@ea(1, 0, 1, 1 | (kind == 2) ? 5u : 4u, 0xFFu, 0u, (kind == 1) ? -(w4 ? 4 : 2) : 0)]
+#if cls == JBA_V86
+    movzx esi, si
+#endif
+#if kind == 1
+#if mat
+    @mat mat
+#endif
+#endif
+    push rcx
+    {disp32} mov rcx, qword ptr [rbp + %imm32{${SEGFB}u + 2u * ${SEGFBSZ}u + ${16 if kind == 1 else 0}u + 8u}]
+    {disp8} lea rdi, [rsi + ${3 if w4 else 1}]
+    not rdi
+    lea rcx, [rcx + rdi*1 + 1]
+    {store} mov edi, ecx
+    not rdi
+    lea rcx, [rcx + rdi*1 + 1]
+    @call seg_base_add( | seg: 2u)
+    lea rsi, [rsi + rcx*1]
+    pop rcx
+#if kind == 1 && w4
+    {disp8} mov dword ptr gs:[rsi+0], r11d
+#elif kind == 1
+    .byte 0x66, WSEG, 0x44, 0x89, 0x5E, 0x00                ; mov word gs:[rsi+0], r11w — 접두 순서 66 65 = §inl 되돌림 바이트 (`stub_inl_bytes`) · WSEG (§win-fs)
+#elif w4
+    {disp8} mov r11d, dword ptr gs:[rsi+0]
+#else
+    {disp8} movzx r11d, word ptr gs:[rsi+0]
+#endif
+    @call stub_site( | kw: ${(2 if w4 else 1) | ((1 if kind == 1 else 0) << 2) | 64}u, k: k, ix: ix, ixb: (kind == 1) ? ix : 0u, fl: fl, il: ${(5 if w4 else 6)}u)
+#if kind != 1
+    @mat mat
+#endif
+#if kind != 2 && cls == JBA_V86
+    {disp8} lea edi, [r12 + ${-(4 if w4 else 2) if kind == 1 else (4 if w4 else 2)}]
+    mov r12w, di
+#elif kind != 2
+    {disp8} lea r12d, [r12 + ${-(4 if w4 else 2) if kind == 1 else (4 if w4 else 2)}]
+#endif
+    !$homes = 1u
+#else
+#if kind == 1
+    mov r11, rsi
+#endif
+    lea esi, [@ea(1, 0, 1, 1 | (kind == 2) ? 5u : 4u, 0xFFu, 0u, (kind == 1) ? -(w4 ? 4 : 2) : 0)]
+#if kind == 1
+#if mat
+    @mat mat
+#endif
+#endif
+    .byte 0xE8
+    .long 0
+    @call stub_site( | kw: ${(2 if w4 else 1) | ((1 if kind == 1 else 0) << 2) | ((((1 if cls == 2 else 2 if cls == 3 else 0) << 4) | 64 | (128 if cls == 1 else 0)) if cls else 0)}u, k: k, ix: ix, ixb: (kind == 1) ? ix : 0u, fl: ${'(UINT8)(fl | 128u)' if kind != 2 and cls == 1 else 'fl'}, il: 0u)
+#if kind != 1
+    @mat mat
+#endif
+#if kind != 2 && cls != JBA_GATE
+    {disp8} lea r12d, [r12 + ${-(4 if w4 else 2) if kind == 1 else (4 if w4 else 2)}]
+#endif
+    !$homes = 1u
+#endif
+}

@@ -1,0 +1,35 @@
+{
+ "name": "w95",
+ "date": "20261226-1247",
+ "kind": "win",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-44-generic",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "isolated": "",
+  "governor": "performance",
+  "id": "amd-ryzen-3-2200g-linux"
+ },
+ "cond": {
+  "commit": "79d55eee7",
+  "disk": "NVMe",
+  "os": "w95",
+  "master": "c799e16fbde46c1c"
+ },
+ "note": "베어메탈 기록 (20261226 …-baremetal-*) 과 같은 머신 폴더 · 디스크 · 커밋 — tools 하니스 없이 VMM 을 바로 띄움 · 화면 내보내기 1 초 (헤드리스) · 코어 격리 없음 · 한 판씩 · 화면 시계 대조 없음 · «첫» 창 · 복사 · 풀기 · 지우기는 저장장치 차이가 섞임",
+ "raw": "bench-results/20261226-baremetal-2200g (잰 뒤 Ryzen 7 PRO 7745 PC 에만)",
+ "axes": {
+  "ours-HYBRID": {
+   "runs": ["r1"],
+   "values": {
+    "wb96 ms": [735958.6],
+    "export ms": [65.6],
+    "시나리오 길이 s": [737.69],
+    "WinBench 96 CPUmark16 ↑": [3900],
+    "WinBench 96 CPUmark32 ↑": [15000]
+   }
+  }
+ }
+}

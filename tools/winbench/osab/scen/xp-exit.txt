@@ -1,0 +1,9 @@
+# XP exit cost (12-11 exit-cost): QPCRATE.EXE - QueryPerformanceCounter (PM timer port = VM exit) vs a plain system call.
+log logon
+sleep 20000
+marker ff00ff 1500
+run qpc 120000 cmd /c %D%\OSAB\QPCRATE.EXE > %D%\OSAB\QPC.TXT
+log end
+marker 00ffff 1500
+sleep 2000
+poweroff

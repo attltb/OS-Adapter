@@ -1,0 +1,38 @@
+/* the programs' names as Windows shows them: Task Manager · Properties (the UAC prompt keeps the file name while they are unsigned · 12-26)
+ * tools/win-build.sh: one .res per program, -DOSA_P_DISKS · -DOSA_P_MANAGER · -DOSA_P_INSTALL */
+#include <winver.h>
+/* icons: resources/icons (tools/make-icons.py) */
+#pragma code_page(65001)
+#if defined(OSA_P_DISKS)
+1 ICON "os-adapter-disks.ico"
+#define EN "Disk Mounter (OS Adapter)"
+#define KO L"\xB514\xC2A4\xD06C \xC5F0\xACB0 (OS Adapter)"
+#elif defined(OSA_P_MANAGER)
+1 ICON "os-adapter-manager.ico"
+#define EN "Machine Manager (OS Adapter)"
+#define KO L"\xBA38\xC2E0 \xAD00\xB9AC (OS Adapter)"
+#else
+1 ICON "os-adapter-setup.ico"
+#define EN "OS Adapter Setup Helper"
+#define KO L"OS Adapter \xC124\xCE58 \xB3C4\xC6B0\xBBF8"
+#endif
+VS_VERSION_INFO VERSIONINFO
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0" BEGIN
+      VALUE "FileDescription", EN
+      VALUE "ProductName", "OS Adapter"
+    END
+    BLOCK "041204B0" BEGIN
+      VALUE "FileDescription", KO
+      VALUE "ProductName", "OS Adapter"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200, 0x0412, 1200
+  END
+END

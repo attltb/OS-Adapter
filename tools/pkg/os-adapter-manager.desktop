@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Machine Manager (OS Adapter)
+Name[ko]=머신 관리 (OS Adapter)
+Comment=Manage OS Adapter machines, their settings and disks
+Comment[ko]=OS Adapter 머신 · 설정 · 디스크를 다룹니다
+Exec=os-adapter-manager
+Icon=os-adapter-manager
+StartupWMClass=osa-vmm
+Terminal=false
+Categories=System;Emulator;

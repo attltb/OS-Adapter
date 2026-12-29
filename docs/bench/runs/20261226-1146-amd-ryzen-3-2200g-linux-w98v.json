@@ -1,0 +1,55 @@
+{
+ "name": "w98v",
+ "date": "20261226-1146",
+ "kind": "win",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-44-generic",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "isolated": "",
+  "governor": "performance",
+  "id": "amd-ryzen-3-2200g-linux"
+ },
+ "cond": {
+  "commit": "79d55eee7",
+  "disk": "NVMe",
+  "os": "w98v",
+  "master": "eebb89bd303f1f61"
+ },
+ "note": "베어메탈 기록 (20261226 …-baremetal-*) 과 같은 머신 폴더 · 디스크 · 커밋 — tools 하니스 없이 VMM 을 바로 띄움 · 화면 내보내기 1 초 (헤드리스) · 코어 격리 없음 · 한 판씩 · 화면 시계 대조 없음 · «첫» 창 · 복사 · 풀기 · 지우기는 저장장치 차이가 섞임",
+ "raw": "bench-results/20261226-baremetal-2200g (잰 뒤 Ryzen 7 PRO 7745 PC 에만)",
+ "axes": {
+  "ours-HYBRID": {
+   "runs": ["r1"],
+   "values": {
+    "창 notepad 첫 ms": [20.0],
+    "창 mspaint 첫 ms": [51.8],
+    "창 calc 첫 ms": [18.6],
+    "창 wordpad 첫 ms": [51.2],
+    "창 regedit 첫 ms": [20.3],
+    "창 control 첫 ms": [187.5],
+    "창 help 첫 ms": [71.4],
+    "창 fonts 첫 ms": [47.0],
+    "창 notepad 데운 ms": [8.25],
+    "창 mspaint 데운 ms": [25.1],
+    "창 calc 데운 ms": [12.8],
+    "창 wordpad 데운 ms": [26.1],
+    "창 regedit 데운 ms": [14.05],
+    "창 control 데운 ms": [76.25],
+    "창 help 데운 ms": [55.75],
+    "창 fonts 데운 ms": [29.25],
+    "복사 ms": [2214.6],
+    "7-Zip 압축 ms": [3314.5],
+    "7-Zip 풀기 ms": [1766.3],
+    "지우기 ms": [58.2],
+    "7-Zip b 전체 ms": [9752.4],
+    "Quake 2 단계 ms": [2312.5],
+    "시나리오 길이 s": [96.1],
+    "7-Zip b 평점 MIPS ↑": [3392],
+    "Quake 2 fps ↑": [452.5]
+   }
+  }
+ }
+}

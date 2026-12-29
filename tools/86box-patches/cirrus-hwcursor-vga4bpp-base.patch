@@ -1,0 +1,103 @@
+Cirrus GD54xx: hardware-cursor pattern base is 2MB-relative in VGA 4bpp modes
+
+★STATUS: PROPOSAL — written from the reading below and verified on OUR port
+(see docs/oracle/UPSTREAM-DEFECTS.md §1.4).  It has NOT been applied to an 86Box tree
+and rebuilt here, so treat the hunks as the shape of the fix rather than as a
+tested diff.  The defect itself IS measured on stock 86Box (no mouse pointer).
+
+The GD54xx hardware cursor's 2bpp AND/XOR pattern is normally fetched from the
+last 16 KB of display memory, slot-selected by SR13:
+
+    addr = (vram_size - 0x4000) + (SR13 * 256)
+
+vid_cl54xx.c applies that unconditionally.  It does not hold in a STANDARD-VGA
+16-colour planar mode, where the pattern is fetched from a fixed 2 MB-relative
+base instead.  On a card with more than 2 MB the difference is visible: the chip
+reads a region the driver never wrote, so the Windows 3.1 mouse pointer is
+invisible (or shows whatever stale bytes happen to be there).
+
+Reproduce
+---------
+CL-GD5446 with 4 MB, Windows 3.1 with Cirrus' own CL-GD5436/46 v1.14 driver at
+640x480x16.  The desktop has no mouse pointer.  Switch the same driver to 256
+colours with WinMode and the pointer appears.
+
+Evidence that the 2 MB base is the hardware's
+---------------------------------------------
+1. The vendor's own driver writes there.  Dumping VRAM with the 16-colour
+   desktop up shows the 32x32 pattern at 0x1FFD00 (SR13 = 0x3d, i.e.
+   0x1FC000 + 0x3D00) and the entire 4 MB top all zero.  A driver writes where
+   the chip reads.
+2. Bochs models exactly this split, and labels the two arms
+   (iodev/display/svga_cirrus.cc, draw_hardware_cursor):
+
+       if (BX_CIRRUS_THIS svga_dispbpp == 4) {
+         hwc_offset = 0x200000 - 16384;                     // VGA
+       } else {
+         hwc_offset = BX_CIRRUS_THIS memsize_mask - 16383;  // Cirrus
+       }
+
+   and sets svga_dispbpp = 4 for exactly SR07 bit0 clear + shift_reg 0 +
+   graphics (svga_cirrus.cc:1681-1693) — the standard-VGA 16-colour planar case.
+3. Applying the same rule to our port makes the pointer render, track the mouse
+   and take the extended-palette colours; without it nothing is drawn.
+
+The base is computed at DRAW time rather than on the SR12/SR13 write, because it
+depends on the current mode, which those registers do not change.
+
+--- a/src/video/vid_cl54xx.c
++++ b/src/video/vid_cl54xx.c
+@@ (near the other gd54xx_ helpers)
++/* §hwc-base — where the hardware cursor pattern lives for the CURRENT mode.
++ * The "last 16 KB of display memory" rule does not hold in a standard-VGA
++ * 16-colour planar mode, where the base is a fixed 2 MB-relative one.  Bochs
++ * models the same split (svga_cirrus.cc draw_hardware_cursor). */
++static uint32_t
++gd54xx_hwcursor_addr(gd54xx_t *gd54xx)
++{
++    svga_t  *svga = &gd54xx->svga;
++    uint32_t base;
++    uint32_t slot;
++
++    if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA) &&
++        ((svga->gdcreg[5] & 0x60) == 0x00) &&
++        (svga->gdcreg[6] & 0x01))
++        base = 0x200000 - 0x4000;          /* VGA 4bpp */
++    else
++        base = gd54xx->vram_size - 0x4000; /* Cirrus extended depths */
++
++    slot = ((svga->crtc[0x27] >= CIRRUS_ID_CLGD5422) &&
++            (svga->seqregs[0x12] & CIRRUS_CURSOR_LARGE))
++         ? (svga->seqregs[0x13] & 0x3c)
++         : (svga->seqregs[0x13] & 0x3f);
++
++    return base + (slot * 256);
++}
++
+@@ gd54xx_out(), case 0x12 — the address is no longer latched here
+                         else
+                             svga->hwcursor.cur_xsize = 32;
+-
+-                        if ((svga->crtc[0x27] >= CIRRUS_ID_CLGD5422) &&
+-                            (svga->seqregs[0x12] & CIRRUS_CURSOR_LARGE))
+-                            svga->hwcursor.addr = ((gd54xx->vram_size - 0x4000) +
+-                                                  ((svga->seqregs[0x13] & 0x3c) * 256));
+-                        else
+-                            svga->hwcursor.addr = ((gd54xx->vram_size - 0x4000) +
+-                                                  ((svga->seqregs[0x13] & 0x3f) * 256));
+                         break;
+                     case 0x13:
+-                        if ((svga->crtc[0x27] >= CIRRUS_ID_CLGD5422) &&
+-                            (svga->seqregs[0x12] & CIRRUS_CURSOR_LARGE))
+-                            svga->hwcursor.addr = ((gd54xx->vram_size - 0x4000) +
+-                                                  ((val & 0x3c) * 256));
+-                        else
+-                            svga->hwcursor.addr = ((gd54xx->vram_size - 0x4000) +
+-                                                  ((val & 0x3f) * 256));
+                         break;
+
+@@ gd54xx_hwcursor_draw() — take the address from the mode, not from the latch
+-    uint32_t       addr        = svga->hwcursor_latch.addr;
++    /* Mode-dependent base, so it cannot come from a value latched when SR12 or
++     * SR13 was written — the mode can change without either of them moving. */
++    uint32_t       addr        = gd54xx_hwcursor_addr(gd54xx);

@@ -1,0 +1,23 @@
+; nulldev.inf - devices that need no driver on the bench VMs (QEMU fw_cfg ACPI\QEMU0002): install them with no
+; service so XP stops asking for a driver at every logon.
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%P%
+DriverVer=12/09/2026,1.0.0.0
+
+[Manufacturer]
+%P%=Models
+
+[Models]
+%QFW%=NoDrv,ACPI\QEMU0002
+
+[NoDrv]
+
+[NoDrv.Services]
+AddService=,2
+
+[Strings]
+P="OS Adapter bench"
+QFW="QEMU fw_cfg (no driver)"

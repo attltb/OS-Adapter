@@ -1,0 +1,12 @@
+--- a/hw/mesa/mglcntx_linux.c
++++ b/hw/mesa/mglcntx_linux.c
+@@ -221,7 +221,8 @@
+     for (int i = 0; i < nElem; i++) {
+         glXGetFBConfigAttrib(dpy, fbc[i], GLX_BUFFER_SIZE, &colorBits);
+         XVisualInfo *vinfo = glXGetVisualFromFBConfig(dpy, fbc[i]);
+-        if (vinfo->depth == colorBits)
++        /* G0 기준선 (Xvfb): 창 깊이 (DefaultDepth) 와 같은 비주얼 — 32 비트 비주얼은 24 비트 SDL 창에 PutImage BadMatch */
++        if (vinfo->depth == (getenv("OGL_MATCH_DEFAULT_DEPTH")? DefaultDepth(dpy, DefaultScreen(dpy)): colorBits))
+             ret = i;
+         XFree(vinfo);
+         if (ret)

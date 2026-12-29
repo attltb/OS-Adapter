@@ -1,0 +1,353 @@
+; macc.jem — 메모리 접근 헬퍼 (꼴 방출 함수가 부른다).  길 고르기의 블록 상수 몫은 번역 문맥 표 (`g_xc`, jit.c §xc) 가 축으로 준다 —
+;   헬퍼 몸에는 접근마다 갈리는 것 (덧셈 레지스터 · 잔류 플래그 · 착지 칸 · 재료 사실) 만 남는다.  재료는 레코드 주소 (`mat` · r11 꼴 `mr`).
+;   못 고른 길 (A 판 — a_rd · a_wr) 은 `*fb` 로 돌려준다 — 부른 C 가 잇는다.  블록 번역만 부른다 (proc 굽기는 jit_proc_rcp.inc 의 C).
+use res.jem
+use mem.jem
+
+const XC_ST1 = 1
+const XC_ST2 = 2
+const XC_WIN = 4
+const XC_BC  = 8
+
+;   ma_rd : 읽기 — [블록 자리 스텁 (core · 플래그 산 자리 · 덧셈 · 지연 없음)] → [스텁] → [B 창] → [B 닫힘]
+;   → *fb = 1 (A 판 블록 — a_rd)
+;   부류 3 (일반 게이트) 세그는 `call` 스텁 — V86 블록 (`g_xc.uhi[seg]`) 의 스택 아닌 EA 만 인라인 V86 게이트 (g 3).
+;   축 p = 그 세그 · 폭의 길 비트 (`g_xc.rd`).  w = 폭 (1 · 2 · 4 · 6 · 8) · wi = 그 첨자 · ix = 셸 첨자 (잔류 · NOVAR) · ix1 = 잔류 1 의 셸 첨자.
+helper ma_rd
+    bind axis: p{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, seg: UINT8, w: UINT8, wi: UINT8, k: UINT32, ix: UINT8, ix1: UINT8, fl: UINT8, core: UINT8, defer: UINT8, wfa: UINT8, wfl: UINT8, mat: const jlink_material_t *, mr: const jlink_material_t *, fb: UINT8 *
+{
+#if (p & XC_ST1) && core && !add && !defer && fl && mr && k <= JIT_MAX_INSN
+    @call acc_rd(wl: wi, inl: g_xc.inl && !g_stub_spc_req && (g_xc.gsh[seg] != 3u || (g_xc.uhi[seg] && ak != JEA_A32_STACK)), g: (g_xc.inl && !g_stub_spc_req && (g_xc.gsh[seg] == 1u || g_xc.gsh[seg] == 2u || (g_xc.gsh[seg] == 3u && g_xc.uhi[seg] && ak != JEA_A32_STACK))) ? g_xc.gsh[seg] : 0u | ak: ak, base: base, index: index, scale: scale, disp: disp, add: 0u, seg: seg, k: k, kw: (UINT8)(wi | (ST_RD << 2) | (g_xc.gsh[seg] ? (((g_xc.gsh[seg] == 3u) ? 0u : g_xc.gsh[seg]) << 4 | 64u) : 0u)), ix: ix1, fl: (UINT8)(g_xc.dev[wi] | g_xc.flb[seg]), mat: mr)
+#elif (p & XC_ST2) && !(ak == JEA_A32_STACK && g_xc.stkf && add && g_xc.gsh[seg]) && k <= JIT_MAX_INSN && (wfa & 0xFu) == w && (wfa & JE_WFA_RD) && mr
+#if (base != 0xFFu && base >= 8u) || (index != 0xFFu && index >= 8u) || scale > 3u
+    !g_jlink_place_why = "§stub2: EA 머리"
+    !*fb = 3u
+#else
+    !g_stub_spc_done |= (BOOLEAN)(g_stub_spc_req && g_xc.gsh[seg] == 3u && ak == JEA_A32_STACK && g_xc.stkf && seg == VM_SEG_SS)
+    @call acc_rd(wl: wi, inl: g_xc.inl && !g_stub_spc_req && ak != JEA_A32_STACK && (g_xc.gsh[seg] != 3u || g_xc.uhi[seg]), g: (g_xc.inl && !g_stub_spc_req && ak != JEA_A32_STACK && (g_xc.gsh[seg] == 1u || g_xc.gsh[seg] == 2u || (g_xc.gsh[seg] == 3u && g_xc.uhi[seg]))) ? g_xc.gsh[seg] : 0u | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, seg: seg, k: k, kw: (UINT8)(wi | (ST_RD << 2) | (g_xc.gsh[seg] ? (((g_xc.gsh[seg] == 3u) ? 0u : g_xc.gsh[seg]) << 4 | 64u | ((ak == JEA_A32_STACK && g_xc.stkf) ? 128u : 0u)) : 0u)), ix: ix, fl: (UINT8)(g_xc.dev[wi] | g_xc.flb[seg] | ((g_stub_spc_req && g_xc.gsh[seg] == 3u && ak == JEA_A32_STACK && g_xc.stkf && seg == VM_SEG_SS) ? 128u : 0u)), mat: mr)
+#endif
+#elif (p & XC_WIN) && k != JBODY_K_SENT && k <= 0xFFFFu && (wfl & 0xFu) == mat->len
+#if (base != 0xFFu && base >= 8u) || (index != 0xFFu && index >= 8u) || scale > 3u
+    !g_jlink_place_why = "mat-read: EA 머리를 못 냈다"
+    !*fb = 3u
+#else
+    !g_flat_skips += (g_xc.gsh[seg] == 0u)
+    @call b_rd(win: 1u, np: g_xc.gsh[seg] == 0u || (g_xc.gsh[seg] == 2u && g_xc.zdw), dev: g_xc.dev[wi], gsh: g_xc.gsh[seg] | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, sf: (ak == JEA_A32_STACK && g_xc.stkf) ? g_xc.sf2 : 0u, seg: seg, wm1: (UINT8)(w - 1u), wfl: (UINT8)((wfl & 0xF0u) | ((mat->len + 1u) & 0xFu)), wfa: wfa, A: 0u, cpl3: 0u, w1: 0u, pk: (k & 0xFFFFu) | (((UINT32)wi * 12u + (UINT32)seg * 2u + g_xc.pe) << 16), disp1: (UINT32)JIT_RDSTUB_DISP(g_xc.dev[wi] ? (4u + ((UINT32)wi * 2u + g_xc.cpl3) * 4u + ix) : ix), disp2: (UINT32)JIT_RDSTUB_DISP(ix), mat: mat)
+    !g_mem_b_front++
+    !g_mat_hole_n[0] += !g_win_cnt_off
+#endif
+#elif (p & XC_BC) && k != JBODY_K_SENT && k <= 0xFFFFu && !((base != 0xFFu && base >= 8u) || (index != 0xFFu && index >= 8u) || scale > 3u)
+    !g_mat_hole_n[1] += !g_win_cnt_off
+    !g_flat_skips += (g_xc.gsh[seg] == 0u)
+    !g_win_tlbtail[1] += (g_win_xl && !g_win_cnt_off)
+    @call b_rd(win: 0u, np: 0u, dev: g_xc.dev[wi], gsh: g_xc.gsh[seg] | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, sf: (ak == JEA_A32_STACK && g_xc.stkf) ? g_xc.sf2 : 0u, seg: seg, wm1: (UINT8)(w - 1u), wfl: 0u, wfa: 0u, A: g_xc.nmb, cpl3: g_xc.cpl3, w1: w == 1u, pk: (k & 0xFFFFu) | (((UINT32)wi * 12u + (UINT32)seg * 2u + g_xc.pe) << 16), disp1: (UINT32)JIT_RDSTUB_DISP(g_xc.dev[wi] ? (4u + ((UINT32)wi * 2u + g_xc.cpl3) * 4u + ix) : ix), disp2: (UINT32)JIT_RDSTUB_DISP(ix), mat: mat)
+    !g_mem_b_front++
+#elif (p & XC_BC)
+    !g_jlink_place_why = "ma_rd B 판: 스텁 자격 밖 (k · 레지스터 · 배율)"
+    !*fb = 3u
+#else
+    !*fb = 1u
+#endif
+}
+
+;   ma_wr : 쓰기 · RMW — [블록 자리 스텁 (core · 덧셈 · 지연 없음 · 쓰기는 항등 재료 아님)] → [스텁 (`pre` = 부른 쪽이 이미 «된다» 를 받았다)]
+;   → [B 열린 쓰기 (b_wr — 창이면 gs 재료)] → *fb = 1 (A 판 — a_wr)
+;   축 p = 그 세그 · 폭의 길 비트 (`g_xc.wr[rmw]`).  ixb = 뒤 셸 첨자 (fl2 · 저장) · fl2 = 재료 뒤 잔류 (재료가 플래그를 세우면 1) ·
+;   so = 스텁에 줄 r11 꼴 (pre 가 있으면 그것) · idn = so 가 항등 (`mov r11, r11`) · wn = 창 꼴 (재료가 폭을 덮고 착지 칸이 남았다 —
+;   b_wr 가 칸을 쓰므로 부르기 전에 정한다) · flp = 잔류 (나갈 때 fl2).
+helper ma_wr
+    bind axis: p{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}, rmw{0,1}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, seg: UINT8, w: UINT8, wi: UINT8, k: UINT32, ix: UINT8, ixb: UINT8, fl2: UINT8, core: UINT8, defer: UINT8, reload: UINT8, wfa: UINT8, wfl: UINT8, mat: const jlink_material_t *, mr: const jlink_material_t *, so: const jlink_material_t *, pre: UINT8, idn: UINT8, wn: UINT8, flp: UINT8 *, fb: UINT8 *
+{
+#if (p & XC_ST1) && core && !add && !defer && mr && k <= JIT_MAX_INSN && (rmw || !idn)
+#if rmw
+    @call acc_rmw( | ak: ak, base: base, index: index, scale: scale, disp: disp, add: 0u, k: k, kwf: (UINT8)(wi | (ST_RF << 2) | (g_xc.gsh[seg] ? (((g_xc.gsh[seg] == 3u) ? 0u : g_xc.gsh[seg]) << 4 | 64u) : 0u)), kwb: (UINT8)(wi | (ST_RB << 2)), ix: ix, ixb: ixb, fl: g_xc.flb[seg], mat: mr)
+#else
+    @call acc_wr(wl: wi, inl: g_xc.inl && !g_stub_spc_req && (g_xc.gsh[seg] != 3u || (g_xc.uhi[seg] && ak != JEA_A32_STACK)), g: (g_xc.inl && !g_stub_spc_req && (g_xc.gsh[seg] == 1u || g_xc.gsh[seg] == 2u || (g_xc.gsh[seg] == 3u && g_xc.uhi[seg] && ak != JEA_A32_STACK))) ? g_xc.gsh[seg] : 0u | ak: ak, base: base, index: index, scale: scale, disp: disp, add: 0u, seg: seg, k: k, kw: (UINT8)(wi | (ST_WR << 2) | (g_xc.gsh[seg] ? (((g_xc.gsh[seg] == 3u) ? 0u : g_xc.gsh[seg]) << 4 | 64u) : 0u)), ix: ix, ixb: ixb, fl: g_xc.flb[seg], rl: 0u, mat: mr)
+#endif
+    !*flp = fl2
+#elif pre || ((p & XC_ST2) && !(ak == JEA_A32_STACK && g_xc.stkf && add && g_xc.gsh[seg]) && k <= JIT_MAX_INSN && (wfa & 0xFu) == w && (wfa & ${'(JE_WFA_RD | JE_WFA_WR)' if rmw else 'JE_WFA_WR'}) == ${'(JE_WFA_RD | JE_WFA_WR)' if rmw else 'JE_WFA_WR'} && mr)
+#if (base != 0xFFu && base >= 8u) || (index != 0xFFu && index >= 8u) || scale > 3u
+    !g_jlink_place_why = "§stub2: EA 머리"
+    !*fb = 3u
+#elif rmw
+    @call acc_rmw( | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, k: k, kwf: (UINT8)(wi | (ST_RF << 2) | (g_xc.gsh[seg] ? (((g_xc.gsh[seg] == 3u) ? 0u : g_xc.gsh[seg]) << 4 | 64u | ((ak == JEA_A32_STACK && g_xc.stkf) ? 128u : 0u)) : 0u)), kwb: (UINT8)(wi | (ST_RB << 2)), ix: ix, ixb: ixb, fl: (UINT8)((defer ? 2u : 0u) | g_xc.flb[seg]), mat: so)
+    !*flp = fl2
+    !$homes = 1u
+#else
+    !g_stub_spc_done |= (BOOLEAN)(g_stub_spc_req && g_xc.gsh[seg] == 3u && ak == JEA_A32_STACK && g_xc.stkf && seg == VM_SEG_SS)
+    @call acc_wr(wl: wi, inl: g_xc.inl && !g_stub_spc_req && ak != JEA_A32_STACK && (g_xc.gsh[seg] != 3u || g_xc.uhi[seg]), g: (g_xc.inl && !g_stub_spc_req && ak != JEA_A32_STACK && (g_xc.gsh[seg] == 1u || g_xc.gsh[seg] == 2u || (g_xc.gsh[seg] == 3u && g_xc.uhi[seg]))) ? g_xc.gsh[seg] : 0u | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, seg: seg, k: k, kw: (UINT8)(wi | (ST_WR << 2) | (g_xc.gsh[seg] ? (((g_xc.gsh[seg] == 3u) ? 0u : g_xc.gsh[seg]) << 4 | 64u | ((ak == JEA_A32_STACK && g_xc.stkf) ? 128u : 0u)) : 0u)), ix: ix, ixb: ixb, fl: (UINT8)((defer ? 2u : 0u) | g_xc.flb[seg] | ((g_stub_spc_req && g_xc.gsh[seg] == 3u && ak == JEA_A32_STACK && g_xc.stkf && seg == VM_SEG_SS) ? 128u : 0u)), rl: reload, mat: idn ? (const jlink_material_t *)0 : so)
+    !*flp = fl2
+    !$homes = 1u
+#endif
+#elif (p & XC_BC) && k <= 0xFFFFu && !((base != 0xFFu && base >= 8u) || (index != 0xFFu && index >= 8u) || scale > 3u)
+    !g_flat_skips += (g_xc.gsh[seg] == 0u)
+    !g_win_tlbtail[1] += (!wn && g_win_xl && !g_win_cnt_off)
+    @call b_wr(np: wn && (g_xc.gsh[seg] == 0u || (g_xc.gsh[seg] == 2u && g_xc.zdw)), win: wn, gsh: g_xc.gsh[seg], dev: g_xc.dev[wi], rmw: rmw | ak: ak, base: base, index: index, scale: scale, disp: disp, add: add, sf: (ak == JEA_A32_STACK && g_xc.stkf) ? g_xc.sf2 : 0u, seg: seg, wm1: (UINT8)(w - 1u), wfl: (UINT8)((wfl & 0x30u) | ((mat->len + 1u) & 0xFu)), wfa: wfa, A: g_xc.nmb, cpl3: g_xc.cpl3, w1: w == 1u, rl: reload, pkm: (k & 0xFFFFu) | (((UINT32)wi * 24u + (UINT32)seg * 4u + ${2 if rmw else 0}u + g_xc.pe) << 16), dispd: (UINT32)JIT_WFSTUB_DISP(${'WF_DEV(wi, g_xc.cpl3, ix)' if rmw else 'WF_NF(wi, g_xc.cpl3)'}), dispg: (UINT32)JIT_WFSTUB_DISP(WF_GEN(ix)), pkb: (k & 0xFFFFu) | (((UINT32)wi * 24u + (UINT32)seg * 4u + (defer ? 2u : 0u) + g_xc.pe) << 16), dispb: (UINT32)JIT_WBSTUB_DISP(WB_IX(wi, (UINT32)ixb, g_xc.dev[wi])), mat: mat)
+    !g_win_did |= (BOOLEAN)wn
+    !g_mem_b_front++
+    !*flp = fl2
+    !g_mat_hole_n[wn ? 2u : 3u] += !g_win_cnt_off
+#else
+    !*fb = 1u
+#endif
+}
+
+;   xm_rd · xm_wr : 꼴의 재료 접근 — 재료는 정적 레코드 (`jf_mat_rm` · r11 꼴 = `mat->r11p`) 의 주소 · 블록 상수 길 비트 (`g_xc`) 로
+;   ma_rd · ma_wr 를 부른다.  잔류 1 · 블록 자리 스텁 먼저 (core) · 지연 없음.  못 고른 길은 *fb (1 = A 판 — 부른 C 가 잇는다 · 3 = 못 낸다).
+;   ix = 셸 첨자 (잔류 1 · NOVAR) · ixb = 뒤 셸 첨자 (저장).
+emit xm_rd
+    bind axis:
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, seg: UINT8, w: UINT8, wi: UINT8, k: UINT32, ix: UINT8, wfa: UINT8, wfl: UINT8, mat: const jlink_material_t *, fb: UINT8 *
+{
+    @call ma_rd(p: g_xc.rd[seg][wi] | ak: ak, base: base, index: index, scale: scale, disp: disp, add: 0u, seg: seg, w: w, wi: wi, k: k, ix: ix, ix1: ix, fl: 1u, core: 1u, defer: 0u, wfa: wfa, wfl: wfl, mat: mat, mr: mat->r11p, fb: fb)
+}
+emit xm_wr
+    bind axis: rmw{0,1}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, seg: UINT8, w: UINT8, wi: UINT8, k: UINT32, ix: UINT8, ixb: UINT8, wfa: UINT8, wfl: UINT8, mat: const jlink_material_t *, flp: UINT8 *, fb: UINT8 *
+{
+    @call ma_wr(p: g_xc.wr[rmw][seg][wi], rmw: rmw | ak: ak, base: base, index: index, scale: scale, disp: disp, add: 0u, seg: seg, w: w, wi: wi, k: k, ix: ix, ixb: ixb, fl2: 1u, core: 1u, defer: 0u, reload: 0u, wfa: wfa, wfl: wfl, mat: mat, mr: mat->r11p, so: mat->r11p, pre: 0u, idn: (UINT8)(mat->r11p && stub_mat_is_r11_ident(mat->r11p, wi)), wn: (UINT8)((g_xc.wr[rmw][seg][wi] & XC_WIN) && ((wfa & JE_WFA_SELF) || ((wfa & 0xFu) == w && (wfa & JE_WFA_WR)))), flp: flp, fb: fb)
+}
+
+;   a_rd : A 판 닫힌 읽기 앞 구멍 (B 판을 못 쓰는 블록 — #AC 축 · §mem-stat · 워치).  나갈 때 RSI = 호스트 포인터 (빠른 길) | &scratch (느린 길) ·
+;   부른 쪽이 재료를 붙인다.  [pushfq] EA 머리 · [SS.D 접기] · [덧셈] · [세그 게이트 (gate) + base] · [#AC 게이트 (acg)] ·
+;   [빠른 길 (fast): [워치 깔때기 (wo)] TLB 꼬리 → DONE · 느린 분기 자리] · [장치 우선 (dv): 판정 → 직행 (dd) | 장치 proc → DONE] ·
+;   [세그 · #AC 출구: 착지 `add esi, base` (ms 면 이유 스텁)] · 느린 팔 (mem_get proc) · DONE: [popfq].
+;   축: seg · pe (게이트 판) · cpl3 (태그) · ms (§mem-stat — 이유 스텁 배치).  hb · hi · d8 · rex = EA 머리 모양 · a32 = 주소 32 (스택 포함) ·
+;   w1 = 폭 ≤ 1 · getpr = mem_get proc · devpr = 장치 직행 썽크 | 장치 proc · sdisp = 셸 칸.
+helper a_rd
+    bind axis: seg{0,1,2,3,4,5}, pe{0,1}, cpl3{0,1}, ms{0,1}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, hb: UINT8, hi: UINT8, d8: UINT8, rex: UINT8, a32: UINT8, w: UINT8, gate: UINT8, fast: UINT8, acg: UINT8, wo: UINT8, dv: UINT8, dd: UINT8, k: UINT32, getpr: UINT64, devpr: UINT64, sdisp: UINT32
+{
+    @call eflags_save( | )
+    @call ea_base_b(ff: 0u, hb: hb, hi: hi, d8: d8, rex: rex, ak: ak, sf: 0u | base: base, index: index, scale: scale, disp: disp)
+#if ak == 2u && !JIT_IS_FLATBIT(g_xlate_mode)
+    @call ss_db_fold( | )
+#endif
+#if add
+    @call ea_add(ai: add - JR_R8, a32: a32 | )
+#endif
+#if gate
+#if pe
+    @call st_pe_l(seg: seg, wr: 0 | w1: w <= 1u, a32: a32, wm1: (UINT8)(w - 1u), tgt: SEGX)
+#else
+    @call st_real_l(seg: seg | w1: w <= 1u, a32: a32, wm1: (UINT8)(w - 1u), tgt: SEGX)
+#endif
+    @call st_base(seg: seg | )
+#else
+    !g_flat_skips++
+#endif
+#if acg
+    test esi, %imm32{(UINT32)(w - 1u)}
+    jne.32 ACX
+#endif
+#if fast
+#if ms
+#if wo
+    jmp.32 TS0
+#endif
+    @call tail_a_l(wr: 0, cpl3: cpl3 | w1: w == 1u, wm1: (UINT8)(w - 1u), slow: TS1)
+    @call ms_inc( | p: (UINT64)(UINTN)&g_ms_fast[0])
+    jmp.32 DONE
+TS0:
+#if wo
+    @call ms_why( | p: (UINT64)(UINTN)&g_ms_last, why: (UINT8)MS_WROFF)
+    jmp.32 TJ
+#endif
+TS1:
+    @call ms_why( | p: (UINT64)(UINTN)&g_ms_last, why: (UINT8)MS_TAG)
+TJ:
+#else
+#if wo
+    jmp.32 TS
+#endif
+    @call tail_a_l(wr: 0, cpl3: cpl3 | w1: w == 1u, wm1: (UINT8)(w - 1u), slow: TS)
+    jmp.32 DONE
+TS:
+#endif
+#endif
+#if fast && dv
+    @call dev_tag_l(wr: 0, cpl3: cpl3, ms: ms | w1: w <= 1u, wm1: (UINT8)(w - 1u), p: (UINT64)(UINTN)&g_ms_devfirst[0], ng: GEN)
+#if dd
+    @call dev_direct_get( | th: devpr)
+#else
+    @call proc_call( | k: k, pr: devpr, disp: sdisp)
+#endif
+    jmp.32 DONE
+GEN:
+#endif
+#if ms
+#if (gate || acg) && fast
+    jmp.32 OVER
+#endif
+SEGX:
+#if gate
+    @call seg_land(seg: seg | )
+#endif
+ACX:
+#if gate || acg
+    @call ms_why( | p: (UINT64)(UINTN)&g_ms_last, why: (UINT8)MS_SEG)
+#endif
+OVER:
+#else
+#if gate
+    jmp.32 OVER
+#endif
+SEGX:
+#if gate
+    @call seg_land(seg: seg | )
+#endif
+OVER:
+ACX:
+#endif
+    @call proc_call( | k: k, pr: getpr, disp: sdisp)
+DONE:
+    @call eflags_restore( | )
+    !g_mem_a_front++
+}
+
+;   a_wr : A 판 쓰기 · RMW (B 판을 못 쓰는 블록) — «세 구멍» 을 한 줄기로: 앞 (열림) · 재료 (빠른 길 = 본문 A) · 중간 (착지) · 재료 사본 (본문 B) · 뒤 (커밋).
+;   앞: [pushfq] EA 머리 · [SS.D 접기] · [덧셈] · [세그 게이트 + base] · [#AC 게이트] · [열린 꼬리 — 빠른 길은 떨어진다 · 느린 출구 → LIN | 태그 → TAGX] ·
+;     [popfq] · BODY: [값 되싣기] · 재료 · jmp DONE ·
+;   중간: TAGX: [장치 우선 (dv): 판정 → RMW 면 직행 (dd) | 장치 proc · 순수 저장이면 KEEP 두 칸 → DEVC] · [세그 출구 착지] · LIN: GEN: 앞 proc
+;     (mem_put_front) · join (RDI ≠ 0) 이면 popfq → BODY · 아니면 DEVC: popfq · [값 되싣기] · 재료 사본 (스크래치 위) ·
+;   뒤: [pushfq] 값 ← 스크래치 · [직행 (dv · dd): KEEP[2] ≠ 0 이면 직행 put · (지연 아님) 자기 수정이면 떠난다] · 뒤 proc (mem_put_back) · [popfq] · DONE:
+;   축: seg · pe · cpl3 · ms (§mem-stat) · rmw.  sdisp1 = 앞 잔류의 셸 칸 · sdisp2 = 재료 뒤 잔류 (fl2) 의 셸 칸 · kv = 이탈값 (자기 수정 출구).
+helper a_wr
+    bind axis: seg{0,1,2,3,4,5}, pe{0,1}, cpl3{0,1}, ms{0,1}, rmw{0,1}
+    bind arg:  ak: UINT8, base: UINT8, index: UINT8, scale: UINT8, disp: INT32, add: UINT8, hb: UINT8, hi: UINT8, d8: UINT8, rex: UINT8, a32: UINT8, w: UINT8, gate: UINT8, fast: UINT8, acg: UINT8, wo: UINT8, dv: UINT8, dd: UINT8, defer: UINT8, reload: UINT8, fl2: UINT8, k: UINT32, kv: UINT32, frontpr: UINT64, backpr: UINT64, devpr: UINT64, putth: UINT64, sdisp1: UINT32, sdisp2: UINT32, mat: const jlink_material_t *
+{
+    @call eflags_save( | )
+    @call ea_base_b(ff: 0u, hb: hb, hi: hi, d8: d8, rex: rex, ak: ak, sf: 0u | base: base, index: index, scale: scale, disp: disp)
+#if ak == 2u && !JIT_IS_FLATBIT(g_xlate_mode)
+    @call ss_db_fold( | )
+#endif
+#if add
+    @call ea_add(ai: add - JR_R8, a32: a32 | )
+#endif
+#if gate
+#if pe
+    @call st_pe_l(seg: seg, wr: 1 | w1: w <= 1u, a32: a32, wm1: (UINT8)(w - 1u), tgt: SEGX)
+#else
+    @call st_real_l(seg: seg | w1: w <= 1u, a32: a32, wm1: (UINT8)(w - 1u), tgt: SEGX)
+#endif
+    @call st_base(seg: seg | )
+#else
+    !g_flat_skips++
+#endif
+#if fast
+#if acg
+    test esi, %imm32{(UINT32)(w - 1u)}
+    jne.32 LIN
+#endif
+#if ms
+#if wo
+    jmp.32 TS0
+#endif
+    @call tail_a_l(wr: 1, cpl3: cpl3 | w1: w == 1u, wm1: (UINT8)(w - 1u), slow: TS1)
+    @call ms_inc( | p: (UINT64)(UINTN)&g_ms_fast[1])
+    jmp.32 OVR
+TS0:
+#if wo
+    @call ms_why( | p: (UINT64)(UINTN)&g_ms_last, why: (UINT8)MS_WROFF)
+    jmp.32 LIN
+#endif
+TS1:
+    @call ms_why( | p: (UINT64)(UINTN)&g_ms_last, why: (UINT8)MS_TAG)
+#if dv
+    jmp.32 TAGX
+#else
+    jmp.32 LIN
+#endif
+OVR:
+#else
+#if wo
+    jmp.32 LIN
+#endif
+#if dv
+    @call tail_a_l(wr: 1, cpl3: cpl3 | w1: w == 1u, wm1: (UINT8)(w - 1u), slow: TAGX)
+#else
+    @call tail_a_l(wr: 1, cpl3: cpl3 | w1: w == 1u, wm1: (UINT8)(w - 1u), slow: LIN)
+#endif
+#endif
+#else
+    jmp.32 LIN
+#endif
+    @call eflags_restore( | )
+BODY:
+#if reload
+    @call stub_reload( | )
+#endif
+    @mat mat
+    jmp.32 DONE
+TAGX:
+#if dv
+    !$hstk = 16u
+    @call dev_tag_l(wr: 1, cpl3: cpl3, ms: ms | w1: w <= 1u, wm1: (UINT8)(w - 1u), p: (UINT64)(UINTN)&g_ms_devfirst[1], ng: GEN)
+#if rmw
+#if dd
+    @call dev_direct_get( | th: devpr)
+#else
+    @call proc_call( | k: k, pr: devpr, disp: sdisp1)
+#endif
+#else
+    @call dev_keep(d2: dd | )
+#endif
+    jmp.32 DEVC
+#endif
+    !$hstk = 16u
+#if gate
+    jmp.32 OVS
+#endif
+SEGX:
+#if gate
+    @call seg_land(seg: seg | )
+#endif
+OVS:
+LIN:
+GEN:
+    @call proc_call( | k: k, pr: frontpr, disp: sdisp1)
+    test edi, edi
+    je.32 CONT
+    @call eflags_restore( | )
+    jmp.32 BODY
+CONT:
+    !$hstk = 16u
+DEVC:
+    @call eflags_restore( | )
+    !$homes = 1u
+#if reload
+    @call stub_reload( | )
+#endif
+    @mat mat
+    @call eflags_save( | )
+    @call scratch_load(wk: (w == 8u) ? 0u : (w == 4u) ? 1u : (w == 1u) ? 2u : 3u | )
+#if dv && dd
+    mov r11, qword ptr [rbp + ${KEEP0 + 16}]
+    test r11, r11
+    je.32 GEN2
+    movabs r11, %imm64{putth}
+    call r11
+#if !defer
+    movabs r11, %imm64{(UINT64)(UINTN)&g_selfmod_hit}
+    cmp byte ptr [r11], 0
+    je.32 SMOK
+    @call eflags_restore( | )
+#if fl2
+    @call flags_merge( | )
+#endif
+    @call exit_epi( | kv: kv)
+    !$hstk = (UINT8)($hstk + 16u)
+SMOK:
+#endif
+    jmp.32 OV2
+GEN2:
+#endif
+    @call proc_call( | k: k, pr: backpr, disp: sdisp2)
+OV2:
+    @call eflags_restore( | )
+DONE:
+    !$homes = 1u
+    !g_mem_a_front++
+}

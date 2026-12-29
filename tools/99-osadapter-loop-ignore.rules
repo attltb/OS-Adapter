@@ -1,0 +1,18 @@
+# OS Adapter dev-box — keep the host desktop (udisks/Thunar/gvfs) from auto-mounting
+# the loop devices the VMM uses for its image-based disks.  Those disks belong to the
+# VMM's own disk world (it mounts the OS Adapter META partition inside its run); the
+# host must not also grab them, or (a) they clutter Thunar and (b) the host's vfat
+# cache races the VMM's raw writes to the guest region (corruption).
+#
+# Matched by the loop's backing file living under the project tree (ATTRS walks the
+# loop's parents, so this also covers loopNpM partition nodes when partition scanning
+# is on).  Real disks (external file-transfer) are unaffected — this is loop-only.
+#
+# Install:  make dev-udev-install      (one-time, sudo)
+# Adjust the path glob below if your checkout dir isn't named "OS-Adapter".
+# backing_file is the RESOLVED path: experiments/ links to the data disk (env-check), so the
+# library disks (doskit, media, …) back their loops from /media/…/OSA-enviroments/lib/, not
+# from the checkout — the second line covers them (2026-10-29: the desktop auto-mounted the
+# guest-writable DOSKIT FAT16 and it outlived every run).
+SUBSYSTEM=="block", KERNEL=="loop[0-9]*", ATTRS{loop/backing_file}=="*OS-Adapter*", ENV{UDISKS_IGNORE}="1"
+SUBSYSTEM=="block", KERNEL=="loop[0-9]*", ATTRS{loop/backing_file}=="*OSA-enviroments*", ENV{UDISKS_IGNORE}="1"

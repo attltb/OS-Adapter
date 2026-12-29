@@ -1,0 +1,46 @@
+# Win98 JIT hang probe (12-14): copy -> zip repeated.  Campaign w98 JIT r1 hung in the first zip after copy.
+log logon
+sleep 20000
+log loop1
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip 300000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h.7z C:\T\HELP
+run unzip 300000 C:\BENCH\7ZA\7ZA.EXE x -bd -y -oC:\T\x C:\T\h.7z
+run delete 300000 command.com /c deltree /y C:\T
+log loop2
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip 300000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h.7z C:\T\HELP
+run unzip 300000 C:\BENCH\7ZA\7ZA.EXE x -bd -y -oC:\T\x C:\T\h.7z
+run delete 300000 command.com /c deltree /y C:\T
+log loop3
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip 300000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h.7z C:\T\HELP
+run unzip 300000 C:\BENCH\7ZA\7ZA.EXE x -bd -y -oC:\T\x C:\T\h.7z
+run delete 300000 command.com /c deltree /y C:\T
+log loop4
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip 300000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h.7z C:\T\HELP
+run unzip 300000 C:\BENCH\7ZA\7ZA.EXE x -bd -y -oC:\T\x C:\T\h.7z
+run delete 300000 command.com /c deltree /y C:\T
+log loop5
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip 300000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h.7z C:\T\HELP
+run unzip 300000 C:\BENCH\7ZA\7ZA.EXE x -bd -y -oC:\T\x C:\T\h.7z
+run delete 300000 command.com /c deltree /y C:\T
+log loop6
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip 300000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h.7z C:\T\HELP
+run unzip 300000 C:\BENCH\7ZA\7ZA.EXE x -bd -y -oC:\T\x C:\T\h.7z
+run delete 300000 command.com /c deltree /y C:\T
+log loop7
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip 300000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h.7z C:\T\HELP
+run unzip 300000 C:\BENCH\7ZA\7ZA.EXE x -bd -y -oC:\T\x C:\T\h.7z
+run delete 300000 command.com /c deltree /y C:\T
+log loop8
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip 300000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h.7z C:\T\HELP
+run unzip 300000 C:\BENCH\7ZA\7ZA.EXE x -bd -y -oC:\T\x C:\T\h.7z
+run delete 300000 command.com /c deltree /y C:\T
+marker 00ffff 1500
+sleep 2000
+poweroff

@@ -1,0 +1,24 @@
+# XP: system32 folder x15 (12-11 window-latency cause)
+log logon
+run unhide 60000 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\WebView\BarricadedFolders" /v shell:system /t REG_DWORD /d 0 /f
+sleep 20000
+marker ff00ff 1500
+log loop
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+folder sys32 120000 system32 1500 explorer.exe C:\WINDOWS\system32
+marker 00ffff 1500
+sleep 2000
+poweroff

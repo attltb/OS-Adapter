@@ -1,0 +1,80 @@
+; OSAPT.INF - OS Adapter Glide pass-through device (IVSHMEM 1AF4:1110, subsystem 1AF4:4750) - Windows 9x and NT (2000 / XP / 2003).
+; X2 - docs/device/SPEC-GLIDE-PT.md 6.  One INF for both families: Win9x reads the plain sections, NT the .NT ones.
+;   Win9x: claims the PCI function so Windows gives it its resources and leaves it enabled (without an INF Win9x
+;          disables it and zeroes its BARs) - no driver of its own: GLIDE2X.DLL reaches it through the dynamic VxD
+;          OSAPT.VXD.
+;   NT:    osapt.sys, a WDM function driver - takes the BARs at start and maps them into the wrapper (\\.\OSAPT).
+; Both copy GLIDE.DLL (2.1.1), GLIDE2X.DLL and GLIDE3X.DLL to SYSTEM / system32, as a 3dfx driver installs its Glide -
+; every Glide program finds them there (one that carries its own GLIDE.DLL next to it loads that one first).
+; Install: osaglide.iso in the tray - Win9x: the Found New Hardware wizard, "search the CD-ROM drive" - NT: OSASETUP.EXE
+; (XP binds the function to its own no-driver entry first, so no wizard opens).
+
+[Version]
+Signature="$CHICAGO$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%OSA%
+DriverVer=12/04/2026,1.0.0.5
+
+[SourceDisksNames]
+1=%DiskName%,,0
+
+[SourceDisksFiles]
+OSAPT.VXD=1
+OSAPT.SYS=1
+GLIDE.DLL=1
+GLIDE2X.DLL=1
+GLIDE3X.DLL=1
+
+[DestinationDirs]
+DefaultDestDir=11
+GlidePT.Copy=11
+GlidePT.NT.CopySys=12
+GlidePT.NT.CopyDll=11
+
+[Manufacturer]
+%OSA%=OSA
+
+[OSA]
+%GlidePT.DeviceDesc%=GlidePT, PCI\VEN_1AF4&DEV_1110&SUBSYS_47501AF4
+; another VMM's standard IVSHMEM (QEMU ivshmem-doorbell: subsystem 1AF4:1100 - X2 G5, osa-glided beside it): the
+; same entry, so Win9x keeps the function enabled.  The wrapper takes only a device whose BAR2 starts with the magic.
+%GlidePT.OtherVM%=GlidePT, PCI\VEN_1AF4&DEV_1110
+
+; ---- Win9x: no driver (as MACHINE.INF NO_DRV) - only the files
+[GlidePT]
+CopyFiles=GlidePT.Copy
+
+[GlidePT.Copy]
+OSAPT.VXD
+GLIDE.DLL
+GLIDE2X.DLL
+GLIDE3X.DLL
+
+; ---- NT family
+[GlidePT.NT]
+CopyFiles=GlidePT.NT.CopySys, GlidePT.NT.CopyDll
+
+[GlidePT.NT.CopySys]
+OSAPT.SYS
+
+[GlidePT.NT.CopyDll]
+GLIDE.DLL
+GLIDE2X.DLL
+GLIDE3X.DLL
+
+[GlidePT.NT.Services]
+AddService=osapt, 0x00000002, GlidePT.NT.Service
+
+[GlidePT.NT.Service]
+DisplayName=%GlidePT.DeviceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\osapt.sys
+
+[Strings]
+OSA="OS Adapter"
+DiskName="OS Adapter Glide Pass-through"
+GlidePT.DeviceDesc="OS Adapter Glide Pass-through"
+GlidePT.OtherVM="IVSHMEM (OS Adapter Glide Pass-through)"

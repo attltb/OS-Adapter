@@ -1,0 +1,7 @@
+# 7-Zip b only (12-13 HV vs QEMU-KVM 계통 차이 · perf stat 게스트 카운터)
+log logon
+sleep 20000
+marker ff00ff 1500
+run 7zb 2400000 cmd /c C:\BENCH\7za\7za.exe b -mmt1 > %D%\OSAB\7ZB.TXT
+marker 00ffff 1500
+poweroff

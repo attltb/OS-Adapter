@@ -1,0 +1,38 @@
+{
+ "name": "dos-bestcard",
+ "date": "20261215-0214",
+ "kind": "dos",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-44-generic",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "isolated": "3",
+  "governor": "performance",
+  "thp": "madvise",
+  "id": "amd-ryzen-3-2200g-linux",
+  "filled_later": "cores ram_gb thp"
+ },
+ "cond": {
+  "commit": "0e6465733",
+  "ini": "experiments/ini/msdoskr/trio64/bench.ini",
+  "qemu": "11.1.4",
+  "vmm_sha": "375f17d30c8fd51f"
+ },
+ "raw": "bench-results/20261215-hyb/dos-bestcard (잰 PC 에만)",
+ "axes": {
+  "ours-HYBRID": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [587.2, 587.2, 587.2],
+    "doom2 fps ↑": [309.9, 307.4, 306.8],
+    "doom2d1 fps ↑": [255.6, 258.7, 254.1],
+    "heretic fps ↑": [2823.7, 2909.2, 2823.7],
+    "pcpb fps ↑": [2867.2, 2857.9, 2863.6],
+    "quake fps ↑": [911.0, 954.9, 915.3],
+    "quaked2 fps ↑": [932.4, 884.5, 881.2]
+   }
+  }
+ }
+}

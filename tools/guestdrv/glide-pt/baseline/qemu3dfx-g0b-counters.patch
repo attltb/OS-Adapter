@@ -1,0 +1,114 @@
+--- a/hw/3dfx/glidept_mm.c
++++ b/hw/3dfx/glidept_mm.c
+@@ -870,6 +870,52 @@
+     }
+ }
+ 
++
++/* ---- G0b 계측 (OS Adapter X2) : 초인종 · FIFO 묶음 · 호스트 시간 ---- */
++#include <time.h>
++static struct {
++    int64_t t0;              /* 창 시작 ns */
++    uint64_t bells, fifo_ent, fifo_words, data_words, bells_with_fifo;
++    uint64_t max_ent, host_ns, max_host_ns, lfb_r, lfb_w;
++    uint32_t bell_by_fenum[1024], ent_by_fenum[1024];
++} g0b;
++static int64_t g0b_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
++static void g0b_report(int64_t now)
++{
++    if (!g0b.t0) { g0b.t0 = now; return; }
++    if (now - g0b.t0 < 5000000000LL) return;
++    double sec = (now - g0b.t0) / 1e9;
++    fprintf(stderr, "[g0b] %.1fs bells/s %.0f (with-fifo %.0f) fifo-ent/s %.0f ent/bell avg %.1f max %lu "
++            "fifo-words/s %.0f data-KB/s %.0f host-us/bell avg %.1f max %.0f lfb r/w/s %.0f/%.0f\n",
++            sec, g0b.bells / sec, g0b.bells_with_fifo / sec, g0b.fifo_ent / sec,
++            g0b.bells ? (double)g0b.fifo_ent / g0b.bells : 0, (unsigned long)g0b.max_ent,
++            g0b.fifo_words / sec, g0b.data_words * 4 / 1024.0 / sec,
++            g0b.bells ? g0b.host_ns / 1e3 / g0b.bells : 0, g0b.max_host_ns / 1e3,
++            g0b.lfb_r / sec, g0b.lfb_w / sec);
++    /* 초인종 상위 6 함수 */
++    fprintf(stderr, "[g0b]   top bells:");
++    for (int k = 0; k < 6; k++) {
++        int bi = -1; uint32_t bv = 0;
++        for (int f = 0; f < 1024; f++) if (g0b.bell_by_fenum[f] > bv) { bv = g0b.bell_by_fenum[f]; bi = f; }
++        if (bi < 0) break;
++        const char *n = getGRFuncStr(bi);
++        fprintf(stderr, " %s#%d=%.0f/s", n ? n : "", bi, bv / sec);
++        g0b.bell_by_fenum[bi] = 0;
++    }
++    fprintf(stderr, "\n[g0b]   top fifo:");
++    for (int k = 0; k < 6; k++) {
++        int bi = -1; uint32_t bv = 0;
++        for (int f = 0; f < 1024; f++) if (g0b.ent_by_fenum[f] > bv) { bv = g0b.ent_by_fenum[f]; bi = f; }
++        if (bi < 0) break;
++        const char *n = getGRFuncStr(bi);
++        fprintf(stderr, " %s#%d=%.0f/s", n ? n : "", bi, bv / sec);
++        g0b.ent_by_fenum[bi] = 0;
++    }
++    fprintf(stderr, "\n");
++    uint32_t keep_t = 0; (void)keep_t;
++    memset(&g0b, 0, sizeof(g0b));
++    g0b.t0 = now;
++}
+ static void processFifo(GlidePTState *s)
+ {
+     uint32_t *fifoptr = (uint32_t *)s->fifo_ptr;
+@@ -889,6 +935,7 @@
+             int numArgs, numData;
+             s->FEnum = fifoptr[i++];
+             numArgs = GRFEnumArgsCnt(s->FEnum);
++            g0b.fifo_ent++; g0b.ent_by_fenum[s->FEnum & 1023]++;
+ #if DEBUG_FIFO
+             if (i == (FIRST_FIFO + 1))
+                 fprintf(stderr, "FIFO { [%02X] fifo %04x data %04x\n%02X ", FEnum, fifoptr[0], dataptr[0], s->FEnum);
+@@ -910,6 +957,7 @@
+             fprintf(stderr, "\n} [%02X] fifo %04x data %d/%d\n", FEnum, i, j, dataptr[0]);
+ #endif
+         s->fifoMax = (s->fifoMax < i)? i:s->fifoMax;
++        g0b.bells_with_fifo++; g0b.fifo_words += i - FIRST_FIFO; g0b.data_words += j;
+         fifoptr[0] = FIRST_FIFO;
+         s->FEnum = FEnum;
+     }
+@@ -992,7 +1040,10 @@
+ 	    }
+ 	    break;
+ 		
+-        case 0xfc0:
++        case 0xfc0: {
++            int64_t g0b_t = g0b_now();
++            uint64_t ent0 = g0b.fifo_ent;
++            g0b.bells++; g0b.bell_by_fenum[val & 1023]++;
+             s->FEnum = val;
+             processFifo(s);
+             processArgs(s);
+@@ -1005,7 +1056,14 @@
+                 DPRINTF_COND((dataptr[0] > (ALIGNED(1) >> 2)), "WARN: FIFO data leak 0x%02x %d", s->FEnum, dataptr[0]);
+                 dataptr[0] = ALIGNED(1) >> 2;
+             } while (0);
++            {
++                int64_t e = g0b_now(), d = e - g0b_t;
++                g0b.host_ns += d; if (d > (int64_t)g0b.max_host_ns) g0b.max_host_ns = d;
++                if (g0b.fifo_ent - ent0 > g0b.max_ent) g0b.max_ent = g0b.fifo_ent - ent0;
++                g0b_report(e);
++            }
+             break;
++        }
+ 
+         default:
+             break;
+@@ -1028,6 +1086,7 @@
+     GlideLfbState *s = opaque;
+     s->lfbMax = (s->lfbMax < addr)? addr:s->lfbMax;
+     uint32_t val = 0;
++    g0b.lfb_r++;
+ 
+     if (s->lfbPtr[0]) {
+ 	DPRINTF_COND((!s->v1Lfb && !s->lock[0]), "LFB read without lock!");
+@@ -1057,6 +1116,7 @@
+ {
+     GlideLfbState *s = opaque;
+     s->lfbMax = (s->lfbMax < addr)? addr:s->lfbMax;
++    g0b.lfb_w++;
+ 
+     if (s->lfbPtr[1]) {
+ 	DPRINTF_COND((!s->v1Lfb && !s->lock[1] && false), "LFB write without lock!");

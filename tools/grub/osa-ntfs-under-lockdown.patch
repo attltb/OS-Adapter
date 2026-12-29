@@ -1,0 +1,25 @@
+--- a/grub-core/fs/ntfs.c	2026-11-25 14:43:03.172876279 +0900
++++ b/grub-core/fs/ntfs.c	2026-11-25 14:43:03.191732288 +0900
+@@ -1656,16 +1656,15 @@
+ 
+ GRUB_MOD_INIT (ntfs)
+ {
+-  if (!grub_is_lockdown ())
+-    {
+-      grub_ntfs_fs.mod = mod;
+-      grub_fs_register (&grub_ntfs_fs);
+-    }
++  /* OS Adapter: registered under lockdown too.  Upstream turns NTFS off under Secure Boot as defence in depth
++   * (fs: Disable many filesystems under lockdown, 2025); this build is signed only with the OS Adapter project
++   * key, and on a Windows-only computer its install folder lives on NTFS (C:) — DESIGN-INSTALL-LAYOUT.md §mok-win. */
++  grub_ntfs_fs.mod = mod;
++  grub_fs_register (&grub_ntfs_fs);
+   my_mod = mod;
+ }
+ 
+ GRUB_MOD_FINI (ntfs)
+ {
+-  if (!grub_is_lockdown ())
+-    grub_fs_unregister (&grub_ntfs_fs);
++  grub_fs_unregister (&grub_ntfs_fs);
+ }

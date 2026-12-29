@@ -1,0 +1,91 @@
+From: OS Adapter project
+Subject: [PATCH] vid_cl54xx: 8bpp modes scanned out at the 16bpp dot rate
+
+The Cirrus 8bpp modes whose width does not fit 8 dots per character clock —
+1152x864 and 1600x1200 — are programmed with the sequencer set to 16bpp
+(SR07 pixel format = BPP_16) while the hidden DAC is left OUT of a hicolour
+mode (bit 7 clear).  Each 16-bit fetch is then serialised as two 8-bit pixels:
+the card emits two pixels per character clock, so the horizontal pixel count is
+twice CR01+1 times the generic dots-per-clock.
+
+gd54xx_recalctimings() never accounted for that, and the resulting error is
+doubled by an ordering problem: `linedbl` is computed on the FIRST line of the
+function from svga->hdisp, i.e. from the uncorrected (half) width.  For
+1152x864 that makes `dispend * 9 / 10 >= hdisp` true (777 >= 576), the 8bpp
+branch selects svga_render_8bpp_lowres, and the pixel-doubling renderer then
+shows a quarter of the picture stretched 2x horizontally.  The existing
+correction (dispend == 512) cannot help: it sits in the `else` of that same
+test, so once linedbl is wrong it is unreachable.
+
+Compute the doubling before linedbl, and derive linedbl from the corrected
+width.  It is placed after the special-blanking block because that block
+reassigns dots_per_clock.  svga->clock and char_width are untouched: the line
+still takes the same time, only the pixel count changes.
+
+The hidden-DAC bit is what separates "really 16bpp" from "8bpp at double rate";
+testing SR07 alone would wrongly double every hicolour mode.  Verified against
+a real CL-GD5446 VBIOS, which programs:
+
+    1152x864x8  (VESA 0x7C)   SR07=0x07  hidden DAC=0x4a
+    1600x1200x8 (VESA 0x7B)   SR07=0x07  hidden DAC=0x4a
+    800x600x16  (VESA 0x114)  SR07=0x07  hidden DAC=0xc1   <- must NOT double
+    800x600x8   (VESA 0x103)  SR07=0x01  hidden DAC=0x00
+
+Measured with a DOS fixture that sets VESA 0x7C and holds: 86Box renders the
+mode 576x864 before this change and 1152x864 after, the latter matching the
+Windows 3.1 Cirrus driver's 1152x864x256 desktop.
+
+--- a/src/video/vid_cl54xx.c
++++ b/src/video/vid_cl54xx.c
+@@ -1852,7 +1852,7 @@
+     const gd54xx_t *gd54xx = (gd54xx_t *) svga->priv;
+     uint8_t         clocksel;
+     uint8_t         rdmask;
+-    uint8_t         linedbl = svga->dispend * 9 / 10 >= svga->hdisp;
++    uint8_t         linedbl;
+     uint8_t         m = 0;
+     int             d = 0;
+     int             n = 0;
+@@ -1889,6 +1889,42 @@
+         }
+     }
+ 
++    /*
++       8bpp scanned out at the 16bpp dot rate.
++
++       The sequencer is told 16bpp (SR07 pixel format = BPP_16) while the hidden
++       DAC is left OUT of a hicolour mode (bit 7 clear, so the palette still
++       applies and svga->bpp stays 8 below).  Each 16-bit fetch is then
++       serialised as TWO 8-bit pixels: the card emits two pixels per character
++       clock, and the horizontal pixel count is twice what CR01 times the generic
++       dots-per-clock gives.  The line still takes the same time — char_width and
++       svga->clock are unchanged — so only the pixel count moves, not the
++       refresh.
++
++       The Cirrus VBIOS uses this for the 8bpp modes too wide for 8 dots per
++       character clock.  Measured on a real CL-GD5446 ROM: 1152x864 and 1600x1200
++       both program SR07=0x07 with the hidden DAC at 0x4a, against 0xc1 for a
++       genuine 800x600x16 — the DAC bit is what separates "really 16bpp" from
++       "8bpp at double rate", and testing SR07 alone would wrongly double every
++       hicolour mode.
++
++       Placed HERE, not at the top: the special-blanking block above reassigns
++       dots_per_clock, and BEFORE linedbl, which is derived from hdisp.  With the
++       uncorrected (half) hdisp, `dispend * 9 / 10 >= hdisp` reads 1152x864 as a
++       lowres mode and selects svga_render_8bpp_lowres, whose pixel doubling then
++       shows a quarter of the picture stretched 2x horizontally.  The existing
++       dispend==512 correction cannot rescue it: that lives in the else of the
++       same test, so once linedbl is wrong it is unreachable.
++     */
++    if ((svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA) &&
++        ((svga->seqregs[0x07] & CIRRUS_SR7_BPP_MASK) == CIRRUS_SR7_BPP_16) &&
++        !(gd54xx->ramdac.ctrl & 0x80)) {
++        svga->hdisp <<= 1;
++        svga->dots_per_clock <<= 1;
++    }
++
++    linedbl = svga->dispend * 9 / 10 >= svga->hdisp;
++
+     svga->rowoffset = (svga->crtc[0x13]) | (((int) (uint32_t) (svga->crtc[0x1b] & 0x10)) << 4);
+ 
+     svga->interlace = (svga->crtc[0x1a] & 0x01);

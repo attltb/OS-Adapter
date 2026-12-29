@@ -1,0 +1,15 @@
+OS Adapter 3D pass-through - Direct3D (wine9x, Pentium II build)
+
+Direct3D 1-9 drawn by OpenGL on the host (wine9x 1.7.55, LGPL - JHRobotics/wine9x).
+
+To use it with a game, copy into the folder of the game's EXE:
+  DDRAW.DLL WINEDD.DLL WINED3D.DLL       (DirectDraw, Direct3D 1-7)
+  D3D8.DLL  WINED8.DLL                     (Direct3D 8)
+  D3D9.DLL  WINED9.DLL                     (Direct3D 9)
+  \OPENGL\OPENGL32.DLL from this CD      (always)
+
+Windows 2000 / XP: copy the same files, then the three in XP\ over them
+  XP\DDRAW.DLL  XP\D3D8.DLL  XP\D3D9.DLL  (the switchers built for the NT family)
+
+Windows 98 needs the DirectX 9 runtime installed first.
+Nothing is copied into WINDOWS\SYSTEM: other programs keep the system DirectX.

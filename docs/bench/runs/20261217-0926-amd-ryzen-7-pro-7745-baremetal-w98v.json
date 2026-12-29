@@ -1,0 +1,100 @@
+{
+ "name": "20261217-0926-amd-ryzen-7-pro-7745-baremetal-w98v",
+ "date": "20261217-0926",
+ "kind": "win",
+ "host": {
+  "os": "bare-metal (OS Adapter)",
+  "kernel": "6.12.121 (번들)",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "governor": "performance",
+  "id": "amd-ryzen-7-pro-7745-baremetal"
+ },
+ "cond": {
+  "os": "w98v",
+  "master": "eebb89bd303f1f61",
+  "disk": "HDD",
+  "commit": "22d5cb01c"
+ },
+ "note": "베어메탈 첫 벤치 · 한 판 · 이미지가 회전식 하드디스크 (호스트 캐시에 미리 안 올림) 라 «첫» · 복사 · 압축 · 풀기는 NVMe 기록과 비교하지 않는다 · 화면 시계 대조 없음",
+ "raw": "bench-results/20261217-baremetal",
+ "axes": {
+  "ours-HV_ONLY": {
+   "runs": [
+    "r1"
+   ],
+   "values": {
+    "창 notepad 첫 ms": [
+     63.0
+    ],
+    "창 mspaint 첫 ms": [
+     91.3
+    ],
+    "창 calc 첫 ms": [
+     29.6
+    ],
+    "창 wordpad 첫 ms": [
+     93.4
+    ],
+    "창 regedit 첫 ms": [
+     8.6
+    ],
+    "창 control 첫 ms": [
+     444.7
+    ],
+    "창 help 첫 ms": [
+     129.7
+    ],
+    "창 fonts 첫 ms": [
+     61.4
+    ],
+    "창 notepad 데운 ms": [
+     4.5
+    ],
+    "창 mspaint 데운 ms": [
+     14.25
+    ],
+    "창 calc 데운 ms": [
+     6.9
+    ],
+    "창 wordpad 데운 ms": [
+     15.2
+    ],
+    "창 regedit 데운 ms": [
+     8.100000000000001
+    ],
+    "창 control 데운 ms": [
+     60.75
+    ],
+    "창 help 데운 ms": [
+     35.2
+    ],
+    "창 fonts 데운 ms": [
+     20.049999999999997
+    ],
+    "7-Zip b 평점 MIPS ↑": [
+     6752
+    ],
+    "Quake 2 fps ↑": [
+     780.5
+    ],
+    "7-Zip 압축 ms": [
+     2051.1
+    ],
+    "7-Zip 풀기 ms": [
+     2300.6
+    ],
+    "복사 ms": [
+     2391.7
+    ],
+    "지우기 ms": [
+     52.7
+    ],
+    "7-Zip b 전체 ms": [
+     6031.9
+    ]
+   }
+  }
+ }
+}

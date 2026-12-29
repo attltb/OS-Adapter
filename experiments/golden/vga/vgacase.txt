@@ -1,0 +1,117 @@
+[VGACASE] begin  cases=95 modes=40
+[VGACASE] mode 00 720x400 entry -> 02D0x0190
+[VGACASE] 00 720x400 cirrus.text  wm0 alpha chainOE map=3 mask=3 bm=ff  pat=text  rb=1B43EABD  n=20  02D0x0190 crc=48542852
+[VGACASE] 01 720x400 cirrus.text  wm0 alpha oe map=1 mask=4 bm=ff  pat=item  rb=268FA4C3  n=20  02D0x0190 crc=48542852
+[VGACASE] 03 720x400 cirrus.text  wm0 shift.256 chain4 oe map=1 mask=f bm=ff  pat=item  rb=26933D22  n=18  0280x0190 raster!=entry crc=963E7B7B
+[VGACASE] 04 720x400 cirrus.text  wm0 chainOE map=3 mask=3 bm=ff  pat=text  rb=1B43EABD  n=17  0280x0190 raster!=entry crc=57B4C448
+[VGACASE] 05 720x400 cirrus.text  wm0 oe map=1 mask=4 bm=ff  pat=item  rb=268FA4C3  n=16  0280x0190 raster!=entry crc=57B4C448
+[VGACASE] 08 720x400 cirrus.text  wm0 oe map=1 mask=f bm=ff  pat=field  rb=268FA4C3  n=13  0280x0190 raster!=entry crc=57B4C448
+[VGACASE] 0B 720x400 cirrus.text  wm2 oe map=1 mask=f bm=partial  pat=field  rb=268FA4C3  n=8  0280x0190 raster!=entry crc=57B4C448
+[VGACASE] 0D 720x400 cirrus.text  wm2 oe map=1 mask=f bm=ff  pat=field  rb=268FA4C3  n=7  0280x0190 raster!=entry crc=57B4C448
+[VGACASE] 11 720x400 cirrus.text  wm0 oe map=1 mask=1 bm=ff  pat=field  rb=268FA4C3  n=5  0280x0190 raster!=entry crc=57B4C448
+[VGACASE] 12 720x400 cirrus.text  wm0 oe map=1 mask=8 bm=ff  pat=field  rb=268FA4C3  n=5  0280x0190 raster!=entry crc=57B4C448
+[VGACASE] 13 720x400 cirrus.text  wm0 oe map=1 mask=2 bm=ff  pat=field  rb=268FA4C3  n=5  0280x0190 raster!=entry crc=57B4C448
+[VGACASE] 20 720x400 cirrus.text  wm0 shift.256 oe map=1 mask=f bm=ff  pat=field  rb=268FA4C3  n=3  0280x0190 raster!=entry crc=963E7B7B
+[VGACASE] mode 01 640x480 entry -> 0280x01E0
+[VGACASE] 0C 640x480 cirrus.packedSVGA  wm0 map=0 mask=4 bm=00  pat=field  rb=D8F49994  n=7  0280x01E0 crc=7FD9F67A
+[VGACASE] 17 640x480 cirrus.packedSVGA  wm0 alpha oe map=1 mask=1 bm=ff  pat=item  rb=1A144860  n=4  0280x01E0 crc=29CB7069
+[VGACASE] 18 640x480 cirrus.packedSVGA  wm0 alpha oe map=1 mask=2 bm=ff  pat=item  rb=1A144860  n=4  0280x01E0 crc=97BBA207
+[VGACASE] 19 640x480 cirrus.packedSVGA  wm0 alpha oe map=1 mask=8 bm=ff  pat=item  rb=1A144860  n=4  0280x01E0 crc=FA08AAC0
+[VGACASE] 21 640x480 cirrus.packedSVGA  wm0 alpha shift.256 chain4 oe map=1 mask=f bm=ff  pat=item  rb=1A144860  n=3  0280x01E0 crc=84DB69B1
+[VGACASE] mode 02 640x400 entry -> 0280x0190
+[VGACASE] 06 640x400 cirrus.planar16/IL  wm0 oe map=1 mask=f rdcmp bm=ff  pat=field  rb=CBFB2F88  n=16  0280x0190 crc=18FD05F2
+[VGACASE] 0E 640x400 cirrus.planar16/IL  wm3 oe map=1 mask=f sr=f/f bm=ff  pat=item  rb=C64EA315  n=6  0280x0190 crc=39936E18
+[VGACASE] 0F 640x400 cirrus.planar16/IL  wm3 oe map=1 mask=f sr=0/f bm=ff  pat=item  rb=DCFF9B93  n=6  0280x0190 crc=DE350E27
+[VGACASE] 10 640x400 cirrus.planar16/IL  wm1 oe map=1 mask=f bm=ff  pat=item  rb=011FFCA6  n=5  0280x0190 crc=9C344EA1
+[VGACASE] 16 640x400 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=0/f bm=ff  pat=field  rb=011FFCA6  n=4  0280x0190 crc=9C344EA1
+[VGACASE] 22 640x400 cirrus.planar16/IL  wm3 oe map=1 mask=f sr=7/f bm=ff  pat=field  rb=0AA5B830  n=3  0280x0190 crc=B481C7A5
+[VGACASE] 25 640x400 cirrus.planar16/IL  wm3 oe map=1 mask=f sr=b/f bm=ff  pat=item  rb=429E5EBD  n=3  0280x0190 crc=B70B719C
+[VGACASE] 26 640x400 cirrus.planar16/IL  wm3 oe map=1 mask=f sr=c/f bm=ff  pat=item  rb=37DFEC69  n=3  0280x0190 crc=6AB26FD5
+[VGACASE] 29 640x400 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=7/f xor bm=ff  pat=item  rb=CE5AFF93  n=3  0280x0190 crc=9E0F85FC
+[VGACASE] 53 640x400 cirrus.planar16/IL  wm0 oe map=1 mask=f or rdcmp bm=ff  pat=item  rb=BC8DF412  n=1  0280x0190 crc=0A420A34
+[VGACASE] 55 640x400 cirrus.planar16/IL  wm0 oe map=1 mask=4 bm=00  pat=item  rb=94FAC046  n=1  0280x0190 crc=7D4A8E3A
+[VGACASE] 5E 640x400 cirrus.planar16/IL  wm0 oe map=1 mask=2 bm=00  pat=item  rb=94FAC046  n=1  0280x0190 crc=7D4A8E3A
+[VGACASE] mode 05 640x480 entry -> 0280x01E0
+[VGACASE] 14 640x480 cirrus.planar16/IL  wm2 oe map=1 mask=f bm=00  pat=item  rb=94FAC046  n=5  0280x01E0 crc=7186177E
+[VGACASE] 15 640x480 cirrus.planar16/IL  wm0 oe map=3 mask=f bm=ff  pat=text  rb=1B43EABD  n=5  0280x01E0 crc=7186177E
+[VGACASE] 1A 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=f/f bm=partial  pat=field  rb=94FAC046  n=4  0280x01E0 crc=7186177E
+[VGACASE] 1F 640x480 cirrus.planar16/IL  wm0 chain4 oe map=1 mask=f bm=ff  pat=item  rb=40496CF3  n=3  0280x01E0 crc=BA487BBA
+[VGACASE] 23 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=f/f bm=00  pat=item  rb=A7BDC7DF  n=3  0280x01E0 crc=81E0825B
+[VGACASE] 24 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=0/f bm=partial  pat=field  rb=E36DFA16  n=3  0280x01E0 crc=C667D2F3
+[VGACASE] 27 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=1 bm=partial  pat=item  rb=0FC98ABA  n=3  0280x01E0 crc=86167C98
+[VGACASE] 28 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=8/f bm=partial  pat=field  rb=C15A6954  n=3  0280x01E0 crc=B36DC80C
+[VGACASE] 2A 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=2 bm=partial  pat=item  rb=0FC98ABA  n=3  0280x01E0 crc=2E81A010
+[VGACASE] 2B 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=4 bm=partial  pat=item  rb=0FC98ABA  n=3  0280x01E0 crc=9DDA0D7E
+[VGACASE] 2C 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=8 bm=partial  pat=item  rb=0FC98ABA  n=3  0280x01E0 crc=B59F26AD
+[VGACASE] 31 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f bm=00  pat=field  rb=A7BDC7DF  n=2  0280x01E0 crc=81E0825B
+[VGACASE] 32 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=f/f xor bm=partial  pat=field  rb=10D3194B  n=2  0280x01E0 crc=1EFEAD5A
+[VGACASE] 35 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f xor bm=ff  pat=item  rb=DA37CA65  n=2  0280x01E0 crc=ED62B687
+[VGACASE] 36 640x480 cirrus.planar16/IL  wm1 oe map=1 mask=f sr=f/f bm=ff  pat=field  rb=B6712232  n=2  0280x01E0 crc=E0C7D97B
+[VGACASE] 37 640x480 cirrus.planar16/IL  wm1 oe map=1 mask=f sr=0/f bm=ff  pat=field  rb=B6712232  n=2  0280x01E0 crc=E0C7D97B
+[VGACASE] 38 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=0/f bm=00  pat=item  rb=B6712232  n=2  0280x01E0 crc=E0C7D97B
+[VGACASE] 3B 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f and bm=ff  pat=item  rb=EDBB8C0A  n=1  0280x01E0 crc=462C061B
+[VGACASE] 3C 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=9/f bm=ff  pat=field  rb=457B32C4  n=1  0280x01E0 crc=96F9700C
+[VGACASE] 3D 640x480 cirrus.planar16/IL  wm2 oe map=1 mask=f rdcmp bm=00  pat=field  rb=457B32C4  n=1  0280x01E0 crc=96F9700C
+[VGACASE] 3E 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=f/f xor bm=ff  pat=field  rb=5F2724DF  n=1  0280x01E0 crc=03496F6D
+[VGACASE] 3F 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=7/f bm=ff  pat=field  rb=779E471C  n=1  0280x01E0 crc=222C5E80
+[VGACASE] 40 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=1 rdcmp bm=ff  pat=item  rb=CBFB2F88  n=1  0280x01E0 crc=D98DE519
+[VGACASE] 41 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=4 rdcmp bm=ff  pat=item  rb=CBFB2F88  n=1  0280x01E0 crc=085C915E
+[VGACASE] 42 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=8 rdcmp bm=ff  pat=item  rb=CBFB2F88  n=1  0280x01E0 crc=3D4F09A9
+[VGACASE] 43 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=2 rdcmp bm=ff  pat=item  rb=CBFB2F88  n=1  0280x01E0 crc=CCDACED1
+[VGACASE] 44 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=f/f bm=ff  pat=field  rb=1B43EABD  n=1  0280x01E0 crc=0CD68AFD
+[VGACASE] 45 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=3/f bm=ff  pat=field  rb=D91C0FE8  n=1  0280x01E0 crc=B5F91B0A
+[VGACASE] 46 640x480 cirrus.planar16/IL  wm2 oe map=1 mask=f rdcmp bm=partial  pat=field  rb=E8320EC0  n=1  0280x01E0 crc=E3BB4DD7
+[VGACASE] 4E 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=2 rdcmp bm=partial  pat=field  rb=38ED16EA  n=1  0280x01E0 crc=A0D05A24
+[VGACASE] 4F 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=8 rdcmp bm=partial  pat=field  rb=38ED16EA  n=1  0280x01E0 crc=A0D05A24
+[VGACASE] 50 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=1 rdcmp bm=partial  pat=field  rb=38ED16EA  n=1  0280x01E0 crc=A0D05A24
+[VGACASE] 51 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=4 rdcmp bm=partial  pat=field  rb=38ED16EA  n=1  0280x01E0 crc=A0D05A24
+[VGACASE] 52 640x480 cirrus.planar16/IL  wm0 alpha oe map=1 mask=f bm=ff  pat=item  rb=CBFB2F88  n=1  0280x01E0 crc=E05F9116
+[VGACASE] 54 640x480 cirrus.planar16/IL  wm1 oe map=1 mask=f sr=8/f bm=ff  pat=field  rb=A7BDC7DF  n=1  0280x01E0 crc=81E0825B
+[VGACASE] 56 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=7/f bm=partial  pat=field  rb=7634B7C0  n=1  0280x01E0 crc=2C73E70D
+[VGACASE] 57 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=8/f bm=ff  pat=field  rb=6DC25107  n=1  0280x01E0 crc=51232207
+[VGACASE] 58 640x480 cirrus.planar16/IL  wm0 oe map=1 mask=f sr=3/f bm=partial  pat=field  rb=42A0ABEB  n=1  0280x01E0 crc=F0234DDA
+[VGACASE] mode 08 640x400 entry -> 0280x0190
+[VGACASE] 1B 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=1 bm=ff  pat=field  rb=6D95F4EF  n=3  0280x0190 crc=070372E1
+[VGACASE] 1C 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=8 bm=ff  pat=field  rb=6D95F4EF  n=3  0280x0190 crc=070372E1
+[VGACASE] 1D 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=4 bm=ff  pat=field  rb=6D95F4EF  n=3  0280x0190 crc=070372E1
+[VGACASE] 1E 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=2 bm=ff  pat=field  rb=6D95F4EF  n=3  0280x0190 crc=070372E1
+[VGACASE] 2D 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=3 bm=ff  pat=item  rb=40D3E611  n=2  0280x0190 crc=E4F68E8B
+[VGACASE] 2E 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=c bm=ff  pat=item  rb=1759C8B2  n=2  0280x0190 crc=B38BC46B
+[VGACASE] 2F 640x400 cirrus.packed8/IL  wm1 shift.256 oe map=1 mask=f bm=ff  pat=field  rb=72E8DDD9  n=2  0280x0190 crc=A328842C
+[VGACASE] 33 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=7 bm=ff  pat=item  rb=DD584DE4  n=2  0280x0190 crc=66A4E79D
+[VGACASE] 34 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=e bm=ff  pat=item  rb=DBAD7D74  n=2  0280x0190 crc=E6CDE5AB
+[VGACASE] 39 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=f bm=00  pat=field  rb=3D308DAE  n=1  0280x0190 crc=E426B7C9
+[VGACASE] 47 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=3 bm=00  pat=field  rb=3D308DAE  n=1  0280x0190 crc=E426B7C9
+[VGACASE] 48 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=7 bm=00  pat=field  rb=3D308DAE  n=1  0280x0190 crc=E426B7C9
+[VGACASE] 49 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=0 bm=ff  pat=item  rb=6D95F4EF  n=1  0280x0190 crc=070372E1
+[VGACASE] 4A 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=c bm=00  pat=field  rb=A7BDC7DF  n=1  0280x0190 crc=790FA02C
+[VGACASE] 4B 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=8 bm=00  pat=field  rb=A7BDC7DF  n=1  0280x0190 crc=790FA02C
+[VGACASE] 4C 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=e bm=00  pat=field  rb=A7BDC7DF  n=1  0280x0190 crc=790FA02C
+[VGACASE] 4D 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=1 bm=00  pat=field  rb=A7BDC7DF  n=1  0280x0190 crc=790FA02C
+[VGACASE] 59 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=b bm=00  pat=field  rb=A7BDC7DF  n=1  0280x0190 crc=790FA02C
+[VGACASE] 5A 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=9 bm=ff  pat=item  rb=6B60C47F  n=1  0280x0190 crc=F4DA5A2D
+[VGACASE] 5B 640x400 cirrus.packed8/IL  wm0 shift.256 oe map=1 mask=d bm=00  pat=field  rb=2F04EEE8  n=1  0280x0190 crc=9E9EBA31
+[VGACASE] 5D 640x400 cirrus.packed8/IL  wm2 map=0 mask=0 bm=00  pat=item  rb=465FD616  n=1  0280x0190 crc=9E8C5F47
+[VGACASE] mode 0B 640x400 entry -> 0280x0190
+[VGACASE] 3A 640x400 cirrus.packed8/LEGACY  wm0 shift.256 oe map=1 mask=6 bm=ff  pat=field  rb=6D95F4EF  n=1  0280x0190 crc=070372E1
+[VGACASE] mode 24 1024x768 entry -> 0400x0300
+[VGACASE] 30 1024x768 cirrus.packedSVGA  wm0 alpha chain4 oe map=1 mask=f bm=ff  pat=item  rb=477290BE  n=2  0400x0300 crc=38A04D02
+[VGACASE] 02 SKIP  wm0 oe map=2 mask=0 bm=00   (no mode observed)
+[VGACASE] 07 SKIP  wm0 alpha oe map=2 mask=0 bm=00   (mode not enterable)
+[VGACASE] 09 SKIP  wm0 alpha map=2 mask=0 bm=00   (mode not enterable)
+[VGACASE] 0A SKIP  wm0 map=2 mask=0 bm=00   (no mode observed)
+[VGACASE] 5C SKIP  wm1 oe map=1 mask=f sr=4/f bm=ff   (mode not enterable)
+[VGACASE] M00 720x400 cirrus.text  02D0x0190 crc=48542852 regs=00/00/12/10/0E/00/00/00/28/1F/00/A3 hdr=00
+[VGACASE] M01 640x480 cirrus.packedSVGA  0280x01E0 crc=61962A76 regs=01/01/12/40/05/00/00/00/50/00/22/E3 hdr=00
+[VGACASE] M02 640x400 cirrus.planar16/IL  0280x0190 crc=18FD05F2 regs=00/01/12/00/05/00/00/00/28/00/00/E3 hdr=00
+[VGACASE] M05 640x480 cirrus.planar16/IL  0280x01E0 crc=FE593560 regs=00/01/12/00/05/00/00/00/28/00/00/E3 hdr=00
+[VGACASE] M07 640x400 cirrus.packed8/LEGACY  0280x0190 crc=5F668BB7 regs=00/01/12/40/05/00/00/00/28/40/00/A3 hdr=00
+[VGACASE] M08 640x400 cirrus.packed8/IL  0280x0190 crc=070372E1 regs=00/01/12/40/05/00/00/00/28/40/00/A3 hdr=00
+[VGACASE] M09 800x600 cirrus.packedSVGA  0320x0258 crc=415C4232 regs=01/01/12/40/05/00/00/00/64/00/22/E3 hdr=00
+[VGACASE] M0B 640x400 cirrus.packed8/LEGACY  0280x0190 crc=070372E1 regs=00/01/12/40/05/00/00/00/28/40/00/A3 hdr=00
+[VGACASE] M14 640x480 cirrus.packedSVGA  0280x01E0 crc=110D782C regs=05/01/12/00/05/00/00/00/00/00/32/E3 hdr=E5
+[VGACASE] M1C 720x400 vga.text  02D0x0190 crc=48542852 regs=00/00/12/10/0E/00/00/00/28/1F/00/A3 hdr=00
+[VGACASE] M21 800x600 cirrus.packedSVGA  0320x0258 crc=DE777BF2 regs=05/01/12/00/05/00/00/20/80/00/32/E3 hdr=E5
+[VGACASE] M24 1024x768 cirrus.packedSVGA  0400x0300 crc=DBB8E963 regs=01/01/12/40/05/00/00/00/80/00/22/E3 hdr=00
+[VGACASE] M25 1024x768 cirrus.packedSVGA  0400x0300 crc=DBB8E963 regs=01/01/12/40/05/00/00/00/80/00/22/E3 hdr=00
+[VGACASE] end

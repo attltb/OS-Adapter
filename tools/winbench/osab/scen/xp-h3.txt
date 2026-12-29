@@ -1,0 +1,21 @@
+# H3 probe: copy + delete x3 (BENCH-COMPARISON 8.5)
+log logon
+sleep 20000
+marker ff00ff 1500
+log files
+run copy 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 3000
+run delete 900000 cmd /c rd /s /q C:\T
+sleep 3000
+log files
+run copy 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 3000
+run delete 900000 cmd /c rd /s /q C:\T
+sleep 3000
+log files
+run copy 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 3000
+run delete 900000 cmd /c rd /s /q C:\T
+sleep 3000
+marker 00ffff 1500
+poweroff

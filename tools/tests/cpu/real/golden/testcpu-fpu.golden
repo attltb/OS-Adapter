@@ -1,0 +1,41 @@
+# TESTCPU golden checksums — class "fpu" (x87, FNSAVE state, masked).
+# Folds the 8 ST registers + FSW condition codes; FIP/FCS/FDP/FOP, C1, busy and
+# exception flags are masked.  Captured under the native hypervisor.
+fadd=17df62a0
+faddp=a0f52d5b
+fmul=6bcf4a44
+fmulp=cf14ac7f
+fsub=0272ce98
+fsubp=516d86ea
+fsubr=e92c4704
+fdiv=ac2fecc9
+fdivp=5e29e42b
+fdivr=d9746e62
+fabs=9af64d41
+fchs=f895f2a2
+fsqrt=ad35d311
+frndint=01aa3a99
+fxch=1c6e9fc9
+fcom=28e16bd5
+fcomp=85bb3ad7
+fscale=1fd7d65a
+fld1=17888eb0
+fldz=fe0a18f2
+fldpi=06bb640d
+fldl2e=51dcafa9
+fldl2t=930514f1
+fldlg2=e4970d3e
+fldln2=d724457e
+fsin=c5b26bd6
+fcos=4a21c46b
+fptan=497195e5
+fpatan=afbb6546
+f2xm1=0beec6a5
+fyl2x=ee2be5d1
+fyl2xp1=d3902cb5
+fsincos=baa93f05
+fxtract=23073a97
+fprem=81a2a824
+fprem1=74398040
+ftst=53f78c3b
+fxam=0acd6a82

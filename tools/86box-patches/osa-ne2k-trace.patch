@@ -1,0 +1,65 @@
+diff --git a/tools/86box/src/src/network/net_ne2000.c b/tools/86box/src/src/network/net_ne2000.c
+index 3474b238..766c33ff 100644
+--- a/tools/86box/src/src/network/net_ne2000.c
++++ b/tools/86box/src/src/network/net_ne2000.c
+@@ -523,6 +523,41 @@ page3_write(nic_t *dev, uint32_t off, uint32_t val, UNUSED(unsigned len))
+         nelog(3, "%s: Page3 write register 0x%02x attempted\n", dev->name, off);
+ }
+ 
++
++/* ── OSA: NE2000 포트 접근 트레이스 (OSA86_NE2KTRACE=N) ──────────────────
++ *
++ * 우리 쪽 `src/guest/net/ne2k.c` §net-trace 와 **글자 그대로 같은 형식**으로 찍는다:
++ *     [NE2K-T] <op> p<page> +<off> = <val>
++ * 두 축의 스트림을 줄단위로 맞춰 보려고 만든 것이라 형식이 어긋나면 쓸모가 없다.
++ * ★쓰기는 «디스패치 전» 에 찍는다 — CR 쓰기가 페이지를 바꾸므로, 찍는 시점이
++ *   다르면 같은 접근에 다른 페이지 번호가 붙어 가짜 갈림이 생긴다.
++ * 기본 OFF.  N 개까지만 찍고 멈춘다.
++ */
++static long osa_ne2k_trace_left = -1;
++
++static void
++osa_ne2k_trace(const char *op, int off, uint32_t val, int pgsel)
++{
++    if (osa_ne2k_trace_left < 0) {
++        const char *e = getenv("OSA86_NE2KTRACE");
++        osa_ne2k_trace_left = e ? atol(e) : 0;
++    }
++    if (osa_ne2k_trace_left == 0)
++        return;
++    osa_ne2k_trace_left--;
++    fprintf(stderr, "[NE2K-T] %s p%d +%02x = %04x\n",
++            op, pgsel, off, (unsigned) (val & 0xFFFF));
++    fflush(stderr);
++}
++
++static const char *
++osa_ne2k_op(const char *base, unsigned len)
++{
++    if (len == 2) return (base[0] == 'r') ? "rd16" : "wr16";
++    if (len == 4) return (base[0] == 'r') ? "rd32" : "wr32";
++    return base;
++}
++
+ static uint32_t
+ nic_read(nic_t *dev, uint32_t addr, unsigned len)
+ {
+@@ -555,6 +590,7 @@ nic_read(nic_t *dev, uint32_t addr, unsigned len)
+                 break;
+         }
+ 
++    osa_ne2k_trace(osa_ne2k_op("rd", len), off, retval, dev->dp8390->CR.pgsel);
+     return retval;
+ }
+ 
+@@ -583,6 +619,10 @@ nic_write(nic_t *dev, uint32_t addr, uint32_t val, unsigned len)
+ 
+     nelog(3, "%s: write addr %x, value %x len %d\n", dev->name, addr, val, len);
+ 
++    /* Before the dispatch — a CR write changes pgsel, and our side traces at the
++       same point, so the page label has to be the pre-write one on both axes. */
++    osa_ne2k_trace(osa_ne2k_op("wr", len), off, val, dev->dp8390->CR.pgsel);
++
+     /* The high 16 bytes of i/o space are for the ne2000 asic -
+        the low 16 bytes are for the DS8390, with the current
+        page being selected by the PS0,PS1 registers in the

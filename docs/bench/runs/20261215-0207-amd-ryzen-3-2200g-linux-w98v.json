@@ -1,0 +1,60 @@
+{
+ "name": "w98v",
+ "date": "20261215-0207",
+ "kind": "win",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-44-generic",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "isolated": "3",
+  "governor": "performance",
+  "thp": "madvise",
+  "id": "amd-ryzen-3-2200g-linux",
+  "filled_later": "cores ram_gb thp"
+ },
+ "cond": {
+  "os": "w98v",
+  "commit": "0e6465733",
+  "vmm_sha": "375f17d30c8fd51f",
+  "qemu": "11.1.4",
+  "master": "eebb89bd303f1f61",
+  "scenario": "5b3f3e74fca0"
+ },
+ "raw": "bench-results/20261215-hyb/w98v (잰 PC 에만)",
+ "axes": {
+  "ours-HYBRID": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "창 notepad 첫 ms": [26.6, 31.3, 23.6],
+    "창 mspaint 첫 ms": [65.8, 71.6, 56.1],
+    "창 calc 첫 ms": [23.6, 25.1, 20.7],
+    "창 wordpad 첫 ms": [60.5, 63.8, 58.3],
+    "창 regedit 첫 ms": [23.7, 25.9, 23.2],
+    "창 control 첫 ms": [213.1, 264.9, 237.6],
+    "창 help 첫 ms": [85.9, 77.1, 83.7],
+    "창 fonts 첫 ms": [56.5, 71.4, 56.5],
+    "창 notepad 데운 ms": [8.4, 8.6, 8.5],
+    "창 mspaint 데운 ms": [25.75, 26.6, 28.8],
+    "창 calc 데운 ms": [14.1, 14.05, 14.35],
+    "창 wordpad 데운 ms": [26.85, 29.05, 27.4],
+    "창 regedit 데운 ms": [14.45, 15.55, 14.9],
+    "창 control 데운 ms": [74.0, 89.95, 72.4],
+    "창 help 데운 ms": [59.0, 59.0, 58.5],
+    "창 fonts 데운 ms": [29.0, 30.5, 34.4],
+    "복사 ms": [2214.2, 1220.9, 2217.1],
+    "7-Zip 압축 ms": [3351.3, 3332.4, 3330.6],
+    "7-Zip 풀기 ms": [2280.7, 594.0, 3483.6],
+    "지우기 ms": [77.6, 54.3, 73.1],
+    "7-Zip b 전체 ms": [9777.3, 9792.8, 9743.2],
+    "Quake 2 단계 ms": [2310.3, 2558.4, 2315.3],
+    "시나리오 길이 s": [96.76, 94.42, 97.99],
+    "7-Zip b 평점 MIPS ↑": [3367, 3383, 3388],
+    "Quake 2 fps ↑": [440.5, 439.0, 434.2],
+    "부팅→첫 표식 s": [26.5, 26.59, 27.36],
+    "시계 호스트/게스트": [0.9983, 1.0043, 0.9962]
+   }
+  }
+ }
+}

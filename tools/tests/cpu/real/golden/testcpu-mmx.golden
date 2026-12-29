@@ -1,0 +1,47 @@
+# TESTCPU golden checksums — class "mmx" (MMX via FNSAVE register capture).
+# MM0-MM7 alias the x87 ST mantissas; the fold takes the ST register area.
+# Captured under the native hypervisor.
+paddb=165675dc
+paddw=c58c6e9e
+paddd=64e0293a
+paddsb=a43e0d3d
+paddsw=29f976e9
+paddusb=7bcad180
+paddusw=a5dfa8b7
+psubb=f252634a
+psubw=408683e0
+psubd=52a879ce
+psubsb=cdf81ca0
+psubsw=56ed62de
+psubusb=d0b57608
+psubusw=60700301
+pand=0a076e8a
+pandn=3f78b7e6
+por=759d3218
+pxor=206826d1
+pcmpeqb=27d6a848
+pcmpeqw=bf769941
+pcmpeqd=c5d2c725
+pcmpgtb=08bf9027
+pcmpgtw=617dfc68
+pcmpgtd=16bf9912
+psllw=ff590955
+pslld=d275eea8
+psllq=2e9bb755
+psrlw=c5459966
+psrld=4ae6e043
+psrlq=b9a70f6d
+psraw=17b45297
+psrad=4e1d99c0
+pmullw=23bf930f
+pmulhw=8c18fbe1
+pmaddwd=5e240f5e
+punpcklbw=a0f95f54
+punpcklwd=c0e2f2ed
+punpckldq=0d440474
+punpckhbw=1189efc1
+punpckhwd=fe570a7e
+punpckhdq=1002cfd4
+packsswb=448ab049
+packuswb=1c5765d1
+packssdw=859b2b91

@@ -1,0 +1,55 @@
+#include <windows.h>
+
+#ifdef GLIDE2
+/* OSA — above every 3Dfx Glide 2.x (last 2.60): Win9x's installer keeps the newer of two files, and a machine that
+ * once had a Voodoo driver has its glide2x.dll in SYSTEM.  The Glide version a game sees is grGlideGetVersion's. */
+#define DLLNAME             "glide2x.dll\0"
+#define VERSIONDEF          2,99,0,1
+#define VERSIONSTR          "2.99 (OS Adapter Glide pass-through)\0"
+#endif
+#ifdef GLIDE1
+#define DLLNAME             "glide.dll\0"
+#define VERSIONDEF          2,11,0,0323
+#define VERSIONSTR          "2.11 (OS Adapter Glide pass-through)\0"
+#endif
+#ifdef GLIDE3
+/* OSA — above every 3Dfx Glide 3.x (last 3.10), for the same reason as GLIDE2 */
+#define DLLNAME             "glide3x.dll\0"
+#define VERSIONDEF          3,99,0,1
+#define VERSIONSTR          "3.99 (OS Adapter Glide pass-through)\0"
+#endif
+
+#ifndef DLLNAME
+#error undefined DLLNAME
+#endif
+
+/* OSA — ours, not 3Dfx's (qemu-3dfx wrapper fork) */
+#define HWSTR   " OS Adapter Glide pass-through\0"
+#define PRODNAME "Glide pass-through wrapper (qemu-3dfx fork) for OS Adapter\0"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION VERSIONDEF
+ PRODUCTVERSION VERSIONDEF
+ FILEFLAGSMASK 0x0030003FL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName", "OS Adapter\0"
+            VALUE "FileDescription", "Glide pass-through DLL\0"
+            VALUE "FileVersion", VERSIONSTR
+            VALUE "InternalName", DLLNAME
+            VALUE "LegalCopyright", "GPL-2.0-or-later (qemu-3dfx wrapper, KJ Liew)\0"
+            VALUE "OriginalFilename", DLLNAME
+            VALUE "ProductName", PRODNAME
+            VALUE "ProductVersion", VERSIONSTR
+            VALUE "Graphics Subsystem", HWSTR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        /* the following line should be extended for localized versions */
+        VALUE "Translation", 0x409, 1252
+    END
+END

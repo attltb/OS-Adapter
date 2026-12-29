@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Disk Mounter (OS Adapter)
+Name[ko]=디스크 연결 (OS Adapter)
+Comment=Mount your OS Adapter machines' hard disks into this computer
+Comment[ko]=OS Adapter 머신의 하드 디스크를 이 컴퓨터에 마운트합니다
+Exec=osa-disks
+Icon=os-adapter-disks
+StartupWMClass=org.os_adapter.Disks
+Terminal=false
+Categories=System;Utility;

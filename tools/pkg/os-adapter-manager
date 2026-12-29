@@ -1,0 +1,48 @@
+#!/bin/sh
+# os-adapter-manager — OS Adapter Manager on this Linux desktop (the remote Manager ·
+# docs/platform/DESIGN-INSTALL-LAYOUT.md §번들 · §remote).  The same Manager as the boot menu's,
+# in a window: machines, their Setup (no VM — §setup-novm), the disk pool.  Machines start from
+# the boot menu (until the box runner).
+#
+#   os-adapter-manager [<install folder>]
+#   os-adapter-manager --start <machine> [<install folder>]
+#       a VM launcher (2026-11-27 user): that machine starts at once (the Manager's own Start), and powering it
+#       off ends the program instead of coming back to the Manager (src/ui/ui_manager.c §mgr-start)
+#
+# The install folder: the argument, else the one this computer's installation names
+# (/etc/default/os-adapter OSA_INSTALL_DIR — osa-install grub-linux writes it).
+set -u
+VMM=${OSA_MANAGER_VMM:-/usr/lib/os-adapter/osa-vmm}
+[ -x "$VMM" ] || VMM=/usr/local/lib/os-adapter/osa-vmm
+
+say() {
+    echo "os-adapter-manager: $1" >&2
+    command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] &&
+        zenity --error --title="Machine Manager (OS Adapter)" --text="$1" >/dev/null 2>&1
+    exit 1
+}
+
+START=
+if [ "${1:-}" = --start ]; then
+    [ -n "${2:-}" ] || say "--start needs a machine name"
+    START=$2; shift 2
+fi
+DIR=${1:-}
+if [ -z "$DIR" ]; then
+    OSA_INSTALL_DIR=
+    [ -r /etc/default/os-adapter ] && . /etc/default/os-adapter
+    DIR=$OSA_INSTALL_DIR
+    # a volume only the desktop mounts (Windows' drive, a stick): where it is now, mounted when it is not
+    if [ -n "$DIR" ] && [ ! -d "$DIR/machines" ]; then
+        WHY=$(osa-install own-dir --mount 2>&1) && DIR=$WHY ||
+            say "The OS Adapter folder cannot be opened: ${WHY#osa-install: }"
+    fi
+fi
+[ -n "$DIR" ] || say "OS Adapter is not set up on this computer yet - run Installer (OS Adapter) first."
+[ -d "$DIR/machines" ] || say "No OS Adapter install folder at $DIR (is its drive connected?)"
+[ -x "$VMM" ] || say "The Manager program is missing ($VMM) - reinstall the os-adapter package."
+
+# KVM_RUN_SECS=0: a machine it starts (§box) runs until it is turned off (unset = the VMM's 10 s bring-up bound)
+[ -n "$START" ] && export OSA_MANAGER_START="$START"   # §mgr-start
+exec env OSA_MANAGER=1 OSA_REMOTE=1 OSA_INSTALL="$DIR" META_MOUNT="$DIR/manager" \
+         OSA_ASSETS="$DIR/boot" KVM_RUN_SECS=0 "$VMM"

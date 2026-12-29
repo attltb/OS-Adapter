@@ -1,0 +1,80 @@
+diff --git a/tools/86box/src/src/video/vid_voodoo_banshee.c b/tools/86box/src/src/video/vid_voodoo_banshee.c
+index ac81f42f..46b77c47 100644
+--- a/tools/86box/src/src/video/vid_voodoo_banshee.c
++++ b/tools/86box/src/src/video/vid_voodoo_banshee.c
+@@ -324,6 +324,26 @@ banshee_log(const char *fmt, ...)
+ 
+ static uint32_t banshee_status(banshee_t *banshee);
+ 
++/* ── OSA: Banshee/Voodoo3 register access trace (OSA86_BNSTRACE=1 · 2 = status reads too) ──
++ * The SAME line format as ours (src/guest/vga/banshee.c BANSHEE_TRACE):
++ *     [bns-trc] <mr|mw|ir|iw> <offset> = <value> (<size>)
++ * mr/mw = register space (memBaseAddr0 offset) · ir/iw = ioBaseAddr dword access. */
++static int osa_bns_trace = -1;
++static long osa_bns_left = 20000;
++static void
++osa_bns_trc(const char *op, uint32_t a, uint32_t v, int size)
++{
++    if (osa_bns_trace < 0) {
++        const char *e = getenv("OSA86_BNSTRACE");
++        osa_bns_trace = (e && *e) ? (*e - '0') : 0;
++    }
++    if (!osa_bns_trace || osa_bns_left <= 0)
++        return;
++    osa_bns_left--;
++    fprintf(stderr, "[bns-trc] %s %x = %x (%d)\n", op, a, v, size);
++    fflush(stderr);
++}
++
+ static int
+ banshee_vga_vsync_enabled(banshee_t *banshee)
+ {
+@@ -821,6 +841,9 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
+     voodoo_t  *voodoo  = banshee->voodoo;
+     svga_t    *svga    = &banshee->svga;
+ 
++    if (addr & 0xff00)   /* OSA: an I/O-BAR access (the MMIO remap passes the bare offset) */
++        osa_bns_trc("iw", addr & 0xff, val, 4);
++
+ #if 0
+     banshee_log("banshee_ext_outl: addr=%04x val=%08x %04x(%08x):%08x\n", addr, val, CS,cs,cpu_state.pc);
+ #endif
+@@ -1325,6 +1348,8 @@ banshee_ext_inl(uint16_t addr, void *priv)
+     if (addr)
+         banshee_log("banshee_ext_inl: addr=%04x val=%08x\n", addr, ret);
+ #endif
++    if ((addr & 0xff00) && ((addr & 0xff) || osa_bns_trace == 2))   /* OSA: I/O-BAR access */
++        osa_bns_trc("ir", addr & 0xff, ret, 4);
+ 
+     return ret;
+ }
+@@ -1615,6 +1640,11 @@ banshee_reg_readl(uint32_t addr, void *priv)
+     if (addr != 0xe0000000)
+         banshee_log("banshee_reg_readl: addr=%08x ret=%08x %04x(%08x):%08x\n", addr, ret, CS,cs,cpu_state.pc);
+ #endif
++    {   /* OSA */
++        uint32_t o = addr & 0x1ffffff, a = o & ~3u;
++        if (osa_bns_trace == 2 || ((a & 0x1f003fc) != 0x100000 && (a & 0x1f003fc) != 0x200000 && a != 0))
++            osa_bns_trc("mr", o, ret, 4);
++    }
+ 
+     return ret;
+ }
+@@ -1633,6 +1663,8 @@ banshee_reg_writew(uint32_t addr, uint16_t val, void *priv)
+     banshee_t *banshee = (banshee_t *) priv;
+     voodoo_t  *voodoo  = banshee->voodoo;
+ 
++    osa_bns_trc("mw", addr & 0x1ffffff, val, 2);   /* OSA */
++
+     cycles -= voodoo->write_time;
+ 
+ #if 0
+@@ -1853,6 +1885,8 @@ banshee_reg_writel(uint32_t addr, uint32_t val, void *priv)
+     banshee_t *banshee = (banshee_t *) priv;
+     voodoo_t  *voodoo  = banshee->voodoo;
+ 
++    osa_bns_trc("mw", addr & 0x1ffffff, val, 4);   /* OSA */
++
+     if (addr == voodoo->last_write_addr + 4)
+         cycles -= voodoo->burst_time;
+     else

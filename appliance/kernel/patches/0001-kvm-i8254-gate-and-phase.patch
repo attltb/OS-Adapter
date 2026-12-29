@@ -1,0 +1,230 @@
+--- a/arch/x86/include/uapi/asm/kvm.h
++++ b/arch/x86/include/uapi/asm/kvm.h
+@@ -307,6 +307,11 @@
+ 
+ #define KVM_PIT_FLAGS_HPET_LEGACY     0x00000001
+ #define KVM_PIT_FLAGS_SPEAKER_DATA_ON 0x00000002
++/* OS Adapter (appliance kernel only) — KVM_SET_PIT2 request bits, never stored:
++ *   OSA_PHASE  honour each channel's count_load_time (counter 0: the timer's phase);
++ *   OSA_GATE2  change only counter 2's GATE, with the 8254's edge semantics. */
++#define KVM_PIT_FLAGS_OSA_PHASE       0x40000000
++#define KVM_PIT_FLAGS_OSA_GATE2       0x20000000
+ 
+ struct kvm_pit_state2 {
+ 	struct kvm_pit_channel_state channels[3];
+--- a/arch/x86/kvm/i8254.h
++++ b/arch/x86/kvm/i8254.h
+@@ -26,6 +26,7 @@
+ 	/* All members before "struct mutex lock" are protected by the lock. */
+ 	struct kvm_kpit_channel_state channels[3];
+ 	u32 flags;
++	ktime_t gate_low_time[3];	/* OS Adapter: when GATE went low (counting suspended) */
+ 	bool is_periodic;
+ 	s64 period; 				/* unit: ns */
+ 	struct hrtimer timer;
+@@ -61,5 +62,8 @@
+ void kvm_pit_load_count(struct kvm_pit *pit, int channel, u32 val,
+ 		int hpet_legacy_start);
+ void kvm_pit_set_reinject(struct kvm_pit *pit, bool reinject);
++void kvm_pit_osa_get_times(struct kvm_pit *pit, struct kvm_pit_state2 *ps);
++void kvm_pit_osa_set_times(struct kvm_pit *pit, struct kvm_pit_state2 *ps);
++void kvm_pit_osa_set_gate2(struct kvm_pit *pit, u32 val);
+ 
+ #endif
+--- a/arch/x86/kvm/i8254.c
++++ b/arch/x86/kvm/i8254.c
+@@ -46,6 +46,21 @@
+ #define mod_64(x, y) ((x) % (y))
+ #endif
+ 
++/*
++ * OS Adapter: GATE suspends counting (8254 modes 0/4: resume where it stopped; modes 2/3:
++ * stop with OUT high, a rising edge reloads), and KVM_SET_PIT2 can carry the counters' phase.
++ * Upstream ignores GATE in modes 0/2/3/4 — a period BIOS's 8254 self-test (Award 4.51PG POST
++ * 14h: GATE low, counter 2 mode 0 = FFh, latch, expect FFh) then reads a moving count.
++ * The read-only parameter tells our VMM this kernel has it.
++ */
++static bool osa_pit_gate = true;
++module_param(osa_pit_gate, bool, 0444);
++
++static bool pit_gate_stops(u8 mode)
++{
++	return mode == 0 || mode == 2 || mode == 3 || mode == 4;
++}
++
+ #define RW_STATE_LSB 1
+ #define RW_STATE_MSB 2
+ #define RW_STATE_WORD0 3
+@@ -55,11 +70,18 @@
+ {
+ 	struct kvm_kpit_channel_state *c = &pit->pit_state.channels[channel];
+ 
++	ktime_t now = ktime_get();
++
+ 	switch (c->mode) {
+ 	default:
+ 	case 0:
+ 	case 4:
+-		/* XXX: just disable/enable counting */
++		/* OS Adapter: GATE low suspends counting, high resumes it. */
++		if (channel != 0 && c->gate && !val)
++			pit->pit_state.gate_low_time[channel] = now;
++		else if (channel != 0 && !c->gate && val)
++			c->count_load_time = ktime_add(c->count_load_time,
++				ktime_sub(now, pit->pit_state.gate_low_time[channel]));
+ 		break;
+ 	case 1:
+ 	case 2:
+@@ -67,7 +89,10 @@
+ 	case 5:
+ 		/* Restart counting on rising edge. */
+ 		if (c->gate < val)
+-			c->count_load_time = ktime_get();
++			c->count_load_time = now;
++		/* OS Adapter: modes 2/3 stop while GATE is low. */
++		if (channel != 0 && c->gate && !val)
++			pit->pit_state.gate_low_time[channel] = now;
+ 		break;
+ 	}
+ 
+@@ -109,6 +134,10 @@
+ 	if (channel == 0)
+ 		return __kpit_elapsed(pit);
+ 
++	if (!c->gate && pit_gate_stops(c->mode))	/* OS Adapter: suspended */
++		return ktime_to_ns(ktime_sub(pit->pit_state.gate_low_time[channel],
++					     c->count_load_time));
++
+ 	return ktime_to_ns(ktime_sub(ktime_get(), c->count_load_time));
+ }
+ 
+@@ -145,6 +174,10 @@
+ 	s64 d, t;
+ 	int out;
+ 
++	/* OS Adapter: modes 2/3 hold OUT high while GATE is low. */
++	if (channel != 0 && !c->gate && (c->mode == 2 || c->mode == 3))
++		return 1;
++
+ 	t = kpit_elapsed(pit, c, channel);
+ 	d = mul_u64_u32_div(t, KVM_PIT_FREQ, NSEC_PER_SEC);
+ 
+@@ -379,6 +412,8 @@
+ 
+ 	if (channel != 0) {
+ 		ps->channels[channel].count_load_time = ktime_get();
++		if (!ps->channels[channel].gate)	/* OS Adapter: loaded while suspended */
++			ps->gate_low_time[channel] = ps->channels[channel].count_load_time;
+ 		return;
+ 	}
+ 
+@@ -625,6 +660,74 @@
+ 	return 0;
+ }
+ 
++/*
++ * OS Adapter — KVM_GET_PIT2 reports each counter's effective load time: counters 1/2 while
++ * suspended as «now − the count already gone», counter 0 from its hrtimer (upstream leaves 0).
++ * Caller holds pit_state.lock.
++ */
++void kvm_pit_osa_get_times(struct kvm_pit *pit, struct kvm_pit_state2 *ps)
++{
++	struct kvm_kpit_state *s = &pit->pit_state;
++	ktime_t now = ktime_get();
++	int i;
++
++	for (i = 1; i < 3; i++) {
++		struct kvm_kpit_channel_state *c = &s->channels[i];
++
++		if (!c->gate && pit_gate_stops(c->mode))
++			ps->channels[i].count_load_time = ktime_sub(now,
++				ktime_sub(s->gate_low_time[i], c->count_load_time));
++	}
++	if (s->period && hrtimer_active(&s->timer))
++		ps->channels[0].count_load_time = ktime_sub_ns(now, __kpit_elapsed(pit));
++}
++
++/*
++ * OS Adapter — KVM_SET_PIT2 with KVM_PIT_FLAGS_OSA_PHASE: after the usual load, keep the load
++ * time userspace gave (the inverse of kvm_pit_osa_get_times) — counter 0's first expiry lands
++ * where that phase puts it instead of a whole period from now.  Caller holds pit_state.lock.
++ */
++void kvm_pit_osa_set_times(struct kvm_pit *pit, struct kvm_pit_state2 *ps)
++{
++	struct kvm_kpit_state *s = &pit->pit_state;
++	ktime_t now = ktime_get();
++	s64 el, first;
++	int i;
++
++	for (i = 1; i < 3; i++) {
++		struct kvm_kpit_channel_state *c = &s->channels[i];
++
++		if (!ps->channels[i].count_load_time)
++			continue;
++		c->count_load_time = ps->channels[i].count_load_time;
++		if (!c->gate)
++			s->gate_low_time[i] = now;
++	}
++
++	if (!ps->channels[0].count_load_time || !s->period || !hrtimer_active(&s->timer))
++		return;
++	el = ktime_to_ns(ktime_sub(now, ps->channels[0].count_load_time));
++	if (el < 0)
++		el = 0;
++	if (s->is_periodic) {
++		first = s->period - (s64)mod_64((u64)el, (u64)s->period);
++	} else if (el < s->period) {
++		first = s->period - el;
++	} else {
++		hrtimer_cancel(&s->timer);	/* the one-shot already fired on the other side */
++		return;
++	}
++	hrtimer_cancel(&s->timer);
++	hrtimer_start(&s->timer, ktime_add_ns(now, first), HRTIMER_MODE_ABS);
++}
++
++/* OS Adapter — KVM_SET_PIT2 with KVM_PIT_FLAGS_OSA_GATE2: counter 2's GATE (port 61h bit 0,
++ * which our VMM owns) with the edge semantics above; nothing else restarts. */
++void kvm_pit_osa_set_gate2(struct kvm_pit *pit, u32 val)
++{
++	pit_set_gate(pit, 2, val ? 1 : 0);
++}
++
+ static void kvm_pit_reset(struct kvm_pit *pit)
+ {
+ 	int i;
+--- a/arch/x86/kvm/x86.c
++++ b/arch/x86/kvm/x86.c
+@@ -6463,6 +6463,7 @@
+ 	memcpy(ps->channels, &kvm->arch.vpit->pit_state.channels,
+ 		sizeof(ps->channels));
+ 	ps->flags = kvm->arch.vpit->pit_state.flags;
++	kvm_pit_osa_get_times(kvm->arch.vpit, ps);	/* OS Adapter */
+ 	mutex_unlock(&kvm->arch.vpit->pit_state.lock);
+ 	memset(&ps->reserved, 0, sizeof(ps->reserved));
+ 	return 0;
+@@ -6476,16 +6477,23 @@
+ 	struct kvm_pit *pit = kvm->arch.vpit;
+ 
+ 	mutex_lock(&pit->pit_state.lock);
++	if (ps->flags & KVM_PIT_FLAGS_OSA_GATE2) {	/* OS Adapter: counter 2's GATE only */
++		kvm_pit_osa_set_gate2(pit, ps->channels[2].gate);
++		mutex_unlock(&pit->pit_state.lock);
++		return 0;
++	}
+ 	prev_legacy = pit->pit_state.flags & KVM_PIT_FLAGS_HPET_LEGACY;
+ 	cur_legacy = ps->flags & KVM_PIT_FLAGS_HPET_LEGACY;
+ 	if (!prev_legacy && cur_legacy)
+ 		start = 1;
+ 	memcpy(&pit->pit_state.channels, &ps->channels,
+ 	       sizeof(pit->pit_state.channels));
+-	pit->pit_state.flags = ps->flags;
++	pit->pit_state.flags = ps->flags & ~(KVM_PIT_FLAGS_OSA_PHASE | KVM_PIT_FLAGS_OSA_GATE2);
+ 	for (i = 0; i < 3; i++)
+ 		kvm_pit_load_count(pit, i, pit->pit_state.channels[i].count,
+ 				   start && i == 0);
++	if (ps->flags & KVM_PIT_FLAGS_OSA_PHASE)	/* OS Adapter */
++		kvm_pit_osa_set_times(pit, ps);
+ 	mutex_unlock(&pit->pit_state.lock);
+ 	return 0;
+ }

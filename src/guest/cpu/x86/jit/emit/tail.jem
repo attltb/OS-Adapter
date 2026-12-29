@@ -1,0 +1,172 @@
+; tail.jem — 블록 꼬리의 엣지 팔 (jit_translate_body) — 판정 (같은 페이지 · 칸 · 페이서 · 뒤로 가는 엣지) 은 번역 고리, 바이트는 여기.
+use res.jem
+use guard.jem
+
+cconst RIP    = offsetof(jit_cpu_t, rip)
+cconst LEFT   = offsetof(jit_cpu_t, cyc_left)
+cconst SHADOW = offsetof(jit_cpu_t, int_shadow)
+
+;   §pacer 청구 — [left] −= cyc (RSI 스크래치)
+inline pace_add
+    bind axis:
+    bind arg:  cyc: UINT32
+{
+    mov rsi, qword ptr [rbp + ${LEFT}]
+    {disp32} lea rsi, [rsi + %imm32{(UINT32)-(INT32)cyc}]
+    mov qword ptr [rbp + ${LEFT}], rsi
+}
+;   §pacer 검사 (플래그 없음) — 청구하고 ecx = 상위 32 비트 + 1 (남음 1 · 소진 0).  호출자가 ECX 를 ESI 에 대피했다
+inline pace_probe
+    bind axis:
+    bind arg:  cyc: UINT32
+{
+    mov rcx, qword ptr [rbp + ${LEFT}]
+    {disp32} lea rcx, [rcx + %imm32{(UINT32)-(INT32)cyc}]
+    mov qword ptr [rbp + ${LEFT}], rcx
+    mov ecx, dword ptr [rbp + ${LEFT + 4}]
+    {disp8} lea ecx, [rcx + 1]
+}
+
+;   §pacer 청구 (플래그가 죽은 자리 — $fl 0) — [left] −= cyc 한 명령 (§pace-sub 12-05 · 스크래치 없음)
+inline pace_sub
+    bind axis:
+    bind arg:  cyc: UINT32
+{
+    sub qword ptr [rbp + ${LEFT}], %imm32{cyc}
+}
+
+;   §gl 칸 (jit_emit_gl) — [집 되올리기] · [§pacer 청구 · 2 면 검사] · mov edi, 칸 · call [GLCHK] · jmp [r8 + fn] · EXIT: mov esi, ninsn ; ret
+;   [소진: ecx ← esi · mov esi, ninsn ; ret]   (칸 · 사이클은 번역 고리가 고른다)
+emit gl_site
+    bind axis: pc{0,1,2}, ras{0,1}
+    bind arg:  flags_live: UINT8 *, cell: UINT32, cyc: UINT32, nins: UINT32
+{
+#if !$homes
+    @call homes_load( | )
+#endif
+#if pc == 2
+#if !$fl
+    @call pace_sub( | cyc: cyc)
+    js.8 EXD
+#else
+    {store} mov esi, ecx
+    @call pace_probe( | cyc: cyc)
+    jrcxz.8 EXH
+    {store} mov ecx, esi
+#endif
+#elif pc == 1
+#if !$fl
+    @call pace_sub( | cyc: cyc)
+#else
+    @call pace_add( | cyc: cyc)
+#endif
+#endif
+    .byte 0xBF
+    .long %imm32{cell}
+    .byte 0xFF, 0x14, 0x25
+#if ras
+    .long %imm32{(UINT32)(UINTN)&g_jit_glchk_ras}
+#else
+    .long %imm32{(UINT32)(UINTN)&g_jit_glchk}
+#endif
+    .byte 0x41, 0xFF, 0x60, %imm8{(UINT8)offsetof(jit_block_t, fn)}
+    .byte 0xBE
+    .long %imm32{nins}
+    ret
+#if pc == 2
+EXH:
+    {store} mov ecx, esi
+EXD:
+    .byte 0xBE
+    .long %imm32{nins}
+    ret
+#endif
+    !g_gl_sites++
+}
+
+;   ★§ras — near CALL 이 자기 «복귀 칸» 을 복귀 스택에 민다 (꼭대기 바이트 +1 → 256 칸이 감긴다).  RET 의 칸 출구 (gl_site ras 1) 가
+;   꺼내 그 칸으로 GLCHK 한다.  R9 스크래치 · 플래그 불변 (명령 경계 — 플래그가 살아 있을 수 있다) · 칸 0 (못 얻음) 이면 RET 은 자기 칸.
+emit ras_push
+    bind axis:
+    bind arg:  cell: UINT32
+{
+    .byte 0x44, 0x0F, 0xB6, 0x0C, 0x25
+    .long %imm32{(UINT32)(UINTN)&g_ras_top}
+    .byte 0x45, 0x8D, 0x49, 0x01
+    .byte 0x44, 0x88, 0x0C, 0x25
+    .long %imm32{(UINT32)(UINTN)&g_ras_top}
+    .byte 0x45, 0x0F, 0xB6, 0xC9
+    .byte 0x42, 0xC7, 0x04, 0x8D
+    .long %imm32{(UINT32)(UINTN)g_ras}
+    .long %imm32{cell}
+}
+
+;   엣지 팔 하나 — [플래그를 파일로] · [rip = 목표 (rk 1 · 64 비트 rip 의 상위 0) | 16 비트 직선 끝 (rk 2 · 상위 보존)] · [SMC 표지 지우기] ·
+;   [그림자 정산] · [창] · 칸 (gl) | 같은 페이지 (same): [집 · 플래그 되올리기] · [§pacer (pc · 뒤로 가는 엣지면 검사)] ·
+;   [뒤로 가는 엣지 (back): 초인종 — 울리면 STUB] · jmp rel32 → STUB (링크 자리 → *joff) · STUB (→ *soff): 플래그를 파일로 · 출구 kv
+emit tail_arm
+    bind axis: same{0,1}, gl{0,1}, rk{0,1,2}, pc{0,1,2}, back{0,1}
+    bind arg:  flags_live: UINT8 *, pre: UINT8, tgt: UINT32, ts: UINT8, set: UINT8, win: UINT8, kwin: UINT32, cell: UINT32, glcyc: UINT32, nins: UINT32, acyc: UINT32, kv: UINT32, joff: UINT32 *, soff: UINT32 *
+{
+#if pre
+    @call fl_flush_any( | )
+#endif
+#if rk == 1
+#if tgt < 0x80000000u
+    mov qword ptr [rbp + ${RIP}], %imm32{tgt}
+#else
+    mov dword ptr [rbp + ${RIP}], %imm32{tgt}
+    mov dword ptr [rbp + ${RIP + 4}], %imm32{0u}
+#endif
+#elif rk == 2
+    mov word ptr [rbp + ${RIP}], %imm16{tgt}
+#endif
+#if ts
+    movabs r11, %imm64{(UINT64)(UINTN)&g_selfmod_hit}
+    mov byte ptr [r11], 0
+#endif
+#if set
+    mov byte ptr [rbp + ${SHADOW}], 0
+#endif
+#if win
+    @call irq_window( | flags_live: flags_live, kv: kwin)
+#endif
+#if gl
+    @call gl_site(pc: pc, ras: 0 | flags_live: flags_live, cell: cell, cyc: glcyc, nins: nins)
+#else
+#if same
+#if !$homes
+    @call homes_load( | )
+#endif
+    @call fl_bridge_any( | )
+#if pc == 2 && back
+    {store} mov esi, ecx
+    @call pace_probe( | cyc: acyc)
+    jrcxz.8 PX
+    {store} mov ecx, esi
+#elif pc
+    @call pace_add( | cyc: acyc)
+#endif
+#if back
+    {store} mov esi, ecx
+    .byte 0x8B, 0x0C, 0x25
+    .long %imm32{(UINT32)(UINTN)&g_jit_exit}
+    jrcxz.8 CO
+    {store} mov ecx, esi
+    jmp.32 STUB
+CO:
+    {store} mov ecx, esi
+#endif
+    jmp.32 STUB
+    !*joff = . - 4u
+#if pc == 2 && back
+PX:
+    {store} mov ecx, esi
+#endif
+#endif
+STUB:
+    !*soff = .
+    @call fl_flush_any( | )
+    @call exit_epi( | kv: kv)
+#endif
+}

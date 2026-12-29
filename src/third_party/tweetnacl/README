@@ -1,0 +1,7 @@
+TweetNaCl 20140427 — https://tweetnacl.cr.yp.to/  (Bernstein, van Gastel, Janssen, Lange, Schwabe, Smetsers)
+Public domain.  Unmodified copies of
+  https://tweetnacl.cr.yp.to/20140427/tweetnacl.c  sha256 02e65bc3013ff2168983365e55906bc783c4c7e0a60d8100f17bb303a17175c4
+  https://tweetnacl.cr.yp.to/20140427/tweetnacl.h  sha256 43f29ad721d9927b747b0100ab4160c119e7bb180c7c98a66e4bf79d31244287
+Used by osa-install for the self-update (docs/platform/DESIGN-SELF-UPDATE.md): Ed25519 signature check of
+the release manifest (crypto_sign_open) and SHA-512 of the bundle (crypto_hash).  Signing happens at
+release time with openssl (tools/make-release.sh), never here — randombytes() is a stub that aborts.

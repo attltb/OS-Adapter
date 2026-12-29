@@ -1,0 +1,17 @@
+# Win98 copy repeated (12-14 JIT copy +35% after IDE DMA)
+log logon
+sleep 20000
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run delete 300000 command.com /c deltree /y C:\T
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run delete 300000 command.com /c deltree /y C:\T
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run delete 300000 command.com /c deltree /y C:\T
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run delete 300000 command.com /c deltree /y C:\T
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run delete 300000 command.com /c deltree /y C:\T
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run delete 300000 command.com /c deltree /y C:\T
+sleep 2000
+poweroff

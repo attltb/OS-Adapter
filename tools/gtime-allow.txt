@@ -1,0 +1,44 @@
+# tools/gtime-allow.txt — direct tsc_now()/tsc_rdtsc() reads in src/guest that are NOT guest-visible time.
+# <file> <function>   # why.  Everything else under src/guest reads guest_now() (tools/gtime-audit.py).
+# B — instrumentation · logs (measure the host, not the guest)
+src/guest/cpu/x86/jit/jit.c ea_stencil_check        # self-check timing
+src/guest/cpu/x86/jit/jit.c exact_bytes_same        # §smc-guard cost probe
+src/guest/cpu/x86/jit/jit.c jit_helper_inout        # helper cost accounting
+src/guest/cpu/x86/jit/jit.c jit_run_one             # run-time profiling
+src/guest/cpu/x86/jit/jit.c jit_stats_emit          # JIT_STATS
+src/guest/cpu/x86/jit/jit.c jit_stats_phase         # JIT_STATS
+src/guest/cpu/x86/jit/jit.c jit_stats_timer         # JIT_STATS
+src/guest/cpu/x86/jit/jit.c jit_translate_body      # translation time
+src/guest/cpu/x86/jit/run.c jit_run                 # run-loop profiling
+src/guest/cpu/x86/jit/run.c prof_timer_fire         # JIT_PROF
+src/guest/cpu/x86/jit/run.c rate_tick               # rate diagnostic
+src/guest/cpu/x86/jit/run.c rate_timer_fire         # rate diagnostic
+src/guest/cpu/x86/jit/handlers.c str_tok_port       # string-IO cost probe
+src/guest/cpu/x86/vm/vcpu.c vcpu_handle_exit        # exit handling cycles (perf)
+src/guest/debug/devlog.c devlog_rec                 # device log stamps
+src/guest/debug/guest_debug_port.c spark_edge       # debug port stamps
+src/guest/debug/guest_debug_port.c spark_write16    # debug port stamps
+src/guest/debug/irqev.c rec                         # IRQ event ring stamps
+src/guest/disk/disk.c disk_read_sectors             # disk IO timing
+src/guest/disk/disk.c disk_write_sectors            # disk IO timing
+src/guest/disk/disk.c diskio_note                   # disk IO timing
+src/guest/kbd/i8042.c i8r_rec                       # i8042 ring stamps
+src/guest/pic/pic.c pic_get_pending_vector          # IRQ0 delivery diagnostic
+src/guest/pic/pic.c pic_irq0_report                 # IRQ0 delivery diagnostic
+src/guest/pic/pic.c pic_spark_irq_impl              # IRQ0 delivery diagnostic
+src/guest/pic/pic.c pic_write_data                  # IRQ0 delivery diagnostic
+src/guest/pit/pit.c ch0_fire                        # host_us column of the rate diagnostic
+src/guest/sound/audio.c audio_diag_capture          # audio diagnostic
+src/guest/sound/mpu401.c mpurate_tick               # MPURATE diagnostic
+src/guest/sound/sb16.c sb16_selfcheck_note          # self-check stamps
+src/guest/vga/vga_regs.c vga_io_read_inner          # diagnostic print
+src/guest/vga/vga_trace.c raster_line               # VGATRACE stamps
+src/guest/vga/vga_trace.c slot                      # VGATRACE stamps
+# C — host by nature
+src/guest/cmos/cmos.c cmos_init                     # host wall clock seed
+src/guest/cmos/cmos.c host_wall_us_now              # host wall clock
+src/guest/cpu/x86/cpu_clock.c catch_up              # guest TSC = scaled host TSC (KVM's own source) — option 2 step 2/5
+src/guest/cpu/x86/jit/handlers.c jit_io_pace        # pacer spin against the host clock
+src/guest/cpu/x86/jit/run.c jit_helper_hlt          # host spin cap
+src/guest/quiesce.c guest_quiesce_begin             # host-side quiesce timing
+src/guest/sound/audio.c audio_tick                  # host audio output pacing — option 2 step 4

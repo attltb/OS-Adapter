@@ -1,0 +1,54 @@
+{
+ "name": "w95",
+ "date": "20261226-1046",
+ "kind": "win",
+ "host": {
+  "os": "bare-metal (OS Adapter)",
+  "kernel": "6.12.121 (번들)",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "governor": "performance",
+  "id": "amd-ryzen-3-2200g-baremetal"
+ },
+ "cond": {
+  "commit": "79d55eee7",
+  "disk": "SATA SSD",
+  "os": "w95",
+  "master": "c799e16fbde46c1c"
+ },
+ "note": "윈도우 설치기로 설치한 앱 (볼륨 = NTFS · SanDisk SSD PLUS SATA) 을 Manager 에서 켠 판 · Zen 1 스택 엔진 끔 (§se-off) 이 걸린 조건 · 한 판씩 · 화면 시계 대조 없음 · «첫» 창 · 복사 · 풀기 · 지우기는 저장장치 차이가 섞임",
+ "raw": "bench-results/20261226-baremetal-2200g (잰 뒤 Ryzen 7 PRO 7745 PC 에만)",
+ "axes": {
+  "ours-HV_ONLY": {
+   "runs": ["r1"],
+   "values": {
+    "wb96 ms": [736390.9],
+    "export ms": [57.3],
+    "시나리오 길이 s": [738.12],
+    "WinBench 96 CPUmark16 ↑": [3890],
+    "WinBench 96 CPUmark32 ↑": [14300]
+   }
+  },
+  "ours-HYBRID": {
+   "runs": ["r1"],
+   "values": {
+    "wb96 ms": [736136.5],
+    "export ms": [67.6],
+    "시나리오 길이 s": [737.87],
+    "WinBench 96 CPUmark16 ↑": [3920],
+    "WinBench 96 CPUmark32 ↑": [14300]
+   }
+  },
+  "ours-JIT_ONLY": {
+   "runs": ["r1"],
+   "values": {
+    "wb96 ms": [723898.7],
+    "export ms": [148.8],
+    "시나리오 길이 s": [725.62],
+    "WinBench 96 CPUmark16 ↑": [898],
+    "WinBench 96 CPUmark32 ↑": [2130]
+   }
+  }
+ }
+}

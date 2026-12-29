@@ -1,0 +1,21 @@
+# TESTCPU golden checksums — class "irq" (IRQ-delivery scenarios, real mode).
+# Source = the virtual-IRQ spark port (0x8A03): the COM raises PIC lines 3/4/5
+# now (inside masking structures) or host-delayed, and folds timing-invariant
+# delivery predicates: per-line counts, service order (where architectural:
+# PIC priority, refire-after-EOI), pushed-FLAGS IF, pushed-IP window, nesting
+# depth, the exact STI-shadow landing (sti_shadow), and the held-count under
+# CLI.  Forms imm_now/cli_hold/sti_shadow/delay_land share a checksum BY
+# DESIGN: their fold inputs are identical (one line-4 delivery, all
+# predicates green) — what distinguishes them is the structure that had to
+# hold for those inputs to come out (no delivery under CLI, landing exactly
+# one insn after STI, ...).
+# Captured under the native hypervisor; the pure-jit leg must reproduce it
+# byte-identically.
+imm_now=82d9a7e6
+cli_hold=82d9a7e6
+sti_shadow=82d9a7e6
+pile_order=4b314db8
+isr_refire=40c473c9
+isr_nest=1fd536e3
+delay_land=82d9a7e6
+delay_pair=0efa9ed1

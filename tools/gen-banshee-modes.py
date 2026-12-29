@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""tools/gen-banshee-modes.py — Voodoo3 2000 mode tables for the open VBIOS (vgasrc/banshee.c).
+
+Source of facts: docs/ref/vbios/voodoo3-vbios-regdump.log — the register file the REAL card ROM
+(2k11sd · Elpin 2.15.11-SD) leaves after each mode set, dumped by tools/tests/device/v3vdump.c
+(recipe experiments/ini/video/v3vdump.ini).  Register VALUES only — no ROM code.
+
+    tools/gen-banshee-modes.py [regdump.log] > third_party/seabios/vgasrc/bansheemodes.inc
+
+What a mode carries (DESIGN-P4-CLASS V8.2):
+  MISC · SR 00-04 · CR 00-18 + CR1A/1B (Banshee horizontal/vertical extension) · GR 00-08 ·
+  AR 00-14 · vgaInit0 b12 / vgaInit1 (the «extended» flag: 1140/100000 vs 140/0) · vidProcCfg ·
+  pllCtrl0 (only when MISC selects clock 3 — otherwise the register keeps the previous mode's
+  value, which the dump shows and the generator drops) · vidScreenSize · desktop stride.
+The native INT10 numbers are the ones whose dump equals a VESA mode's (pllCtrl0 aside — v3vdump
+native pass, 33 of 33).  The legacy modes (00-13h) are left to stdvga; their extension state is
+the switchback (one per mode: vidScreenSize · stride — the rest is the same for all).
+"""
+import re
+import sys
+
+LOG = sys.argv[1] if len(sys.argv) > 1 else "docs/ref/vbios/voodoo3-vbios-regdump.log"
+# the ROM's own 4F01 blocks (vbeinfo-voodoo3-real) — the character cell it reports per mode
+VBEINFO = sys.argv[2] if len(sys.argv) > 2 else "docs/ref/vbios/voodoo3-2k11sd-vbeinfo.log"
+
+
+def charsizes(path):
+    mi = {}
+    for l in open(path, encoding="latin1"):
+        p = l.split()
+        if len(p) == 5 and p[0] == "MI" and p[2] == "rc=004F":
+            mi.setdefault(int(p[1], 16), bytearray()).extend(bytes.fromhex(p[4]))
+    return {m: (b[22], b[23]) for m, b in mi.items()}
+
+# the I/O BAR offsets in the order v3vdump prints them
+IO_OFFS = [o for o in range(0x04, 0x100, 4) if o not in (0x50, 0x54) and not (0xB0 <= o < 0xE0)]
+
+
+def parse(path):
+    lines = open(path, encoding="latin1").read().splitlines()
+    blocks, mib, cur = {}, {}, None
+    for l in lines:
+        m = re.match(r"\[V3VD\] mib mode=(\w+) rc=004f attr=(\w+) pitch=(\w+) res=(\w+)x(\w+) bpp=(\w+) mm=(\w+)", l)
+        if m:
+            mib[int(m.group(1), 16)] = dict(attr=int(m.group(2), 16), pitch=int(m.group(3), 16),
+                                           w=int(m.group(4), 16), h=int(m.group(5), 16),
+                                           bpp=int(m.group(6), 16), mm=int(m.group(7), 16))
+            continue
+        m = re.match(r"\[V3VD\] set mode=(\w+)(?: rc=(\w+))?\s*(.*)", l)
+        if m:
+            kind = "native" if "native" in m.group(3) else "legacy" if "legacy" in m.group(3) else "vesa"
+            cur = (int(m.group(1), 16), kind)
+            blocks[cur] = {}
+            continue
+        m = re.match(r"\[V3VD\] (MISC|SR |CR |GR |AR |IO )(.*)", l)
+        if cur and m:
+            t = blocks[cur]
+            if m.group(1) == "MISC":
+                t["MISC"] = int(m.group(2)[1:], 16)
+                continue
+            base, vals = m.group(2).split(":")
+            g, b = m.group(1).strip(), int(base, 16)
+            vals = [int(x, 16) for x in vals.split()]
+            if g == "IO":
+                start = IO_OFFS.index(b)
+                for i, v in enumerate(vals):
+                    t[("IO", IO_OFFS[start + i])] = v
+            else:
+                for i, v in enumerate(vals):
+                    t[(g, b + i)] = v
+        elif cur and blocks[cur]:
+            cur = None                   # any other line ends the dump (pm / svc dumps are not modes)
+    return blocks, mib
+
+
+SEQ_IDX = list(range(0x00, 0x05))
+CRTC_IDX = [0x11] + list(range(0x00, 0x19)) + [0x1a, 0x1b, 0x11]   # CR11 first without b7 (CR0-7 protect), last as dumped
+GRDC_IDX = list(range(0x00, 0x09))
+MM = {0: "MM_TEXT", 3: "MM_PLANAR", 4: "MM_PACKED", 6: "MM_DIRECT"}
+
+
+def main():
+    blocks, mib = parse(LOG)
+    cs = charsizes(VBEINFO)
+    vesa = {m: t for (m, k), t in blocks.items() if k == "vesa"}
+    native = {m: t for (m, k), t in blocks.items() if k == "native"}
+    legacy = {m: t for (m, k), t in blocks.items() if k == "legacy"}
+    order = [m for (m, k) in blocks if k == "vesa"]
+
+    def sig(t):
+        return tuple(sorted(((str(k), v) for k, v in t.items() if k != ("IO", 0x40))))
+    nat_of = {}
+    for n, t in native.items():
+        hits = [m for m, u in vesa.items() if sig(u) == sig(t)]
+        if len(hits) != 1:
+            sys.exit(f"native {n:02x}: matches {hits} — not an alias, needs its own entry")
+        nat_of[hits[0]] = n
+
+    out = []
+    P = out.append
+    P("// 3dfx Voodoo3 2000 mode tables — GENERATED FILE, do not edit.")
+    P("//")
+    P("// Source of facts: docs/ref/vbios/voodoo3-vbios-regdump.log (register values the real")
+    P("// card ROM 2k11sd leaves after each mode set; recipe = experiments/ini/video/v3vdump.ini),")
+    P("// regenerated by tools/gen-banshee-modes.py.")
+    P("")
+    P("static u8 bnsseq_idx[] VAR16 = { %s };" % ", ".join("0x%02x" % i for i in SEQ_IDX))
+    P("static u8 bnscrtc_idx[] VAR16 = {")
+    P("    " + ", ".join("0x%02x" % i for i in CRTC_IDX))
+    P("};")
+    P("static u8 bnsgrdc_idx[] VAR16 = { %s };" % ", ".join("0x%02x" % i for i in GRDC_IDX))
+
+    arrays = {}           # (kind, values) -> name
+
+    def arr(kind, vals, hint):
+        key = (kind, tuple(vals))
+        if key not in arrays:
+            name = "bns%s_%s" % (kind, hint)
+            n = 2
+            while name in arrays.values():
+                name = "bns%s_%s_%d" % (kind, hint, n)
+                n += 1
+            arrays[key] = name
+            body = ", ".join("0x%02x" % v for v in vals)
+            P("static u8 %s[] VAR16 = { %s };" % (name, body))
+        return arrays[key]
+
+    rows = []
+    for m in order:
+        t, i = vesa[m], mib[m]
+        hint = "%dx%dx%d" % (i["w"], i["h"], i["bpp"]) if i["mm"] else "%dx%dtext" % (i["w"], i["h"])
+        seq = arr("seq", [t[("SR", x)] for x in SEQ_IDX], hint)
+        crtc = arr("crtc", [t[("CR", 0x11)] & 0x7f] + [t[("CR", x)] for x in CRTC_IDX[1:]], hint)
+        grdc = arr("grdc", [t[("GR", x)] for x in GRDC_IDX], hint)
+        attr = arr("attr", [t[("AR", x)] for x in range(0x15)], hint)
+        misc = t["MISC"]
+        ext = t[("IO", 0x28)] & 0x1000 != 0
+        if ext != (t[("IO", 0x2c)] == 0x100000):
+            sys.exit(f"mode {m:x}: vgaInit0 b12 and vgaInit1 disagree")
+        pll = t[("IO", 0x40)] if (misc & 0x0c) == 0x0c else 0
+        # the cell the ROM reports (4F01 X/YCharSize) — also the font a text mode loads
+        # (132x43: an 8-line font in a 9-line cell, CR09=48)
+        cw, ch = cs[m]
+        seg = "SEG_CTEXT" if i["mm"] == 0 else "SEG_GRAPH"
+        rows.append("    {0x%02x, 0x%03x, {%s, %d, %d, %d, %d, %d, %s}, 0x%02x, %d, 0x%05x, 0x%04x,\n"
+                    "     0x%06x, 0x%04x, %s, %s, %s, %s},"
+                    % (nat_of.get(m, 0xff), m, MM[i["mm"]], i["w"], i["h"], i["bpp"], cw, ch, seg,
+                       misc, int(ext), t[("IO", 0x5c)], pll, t[("IO", 0x98)], t[("IO", 0xe8)],
+                       seq, crtc, grdc, attr))
+    P("")
+    P("static struct bns_mode_s banshee_modes[] VAR16 = {")
+    out.extend(rows)
+    P("};")
+
+    # Legacy modes: stdvga sets them (palette · clear · font); then the ROM's register file goes over
+    # it, and the video-processor geometry the ROM leaves (the rest of the extension state is constant).
+    # (v3vdump reads a mono mode's CRTC · attributes at 3B4h / 3BAh.)
+    lrows = []
+    for m in sorted(legacy):
+        t = legacy[m]
+        if t[("IO", 0x28)] != 0x140 or t[("IO", 0x2c)] != 0 or t[("IO", 0x5c)] != 0:
+            sys.exit(f"legacy {m:x}: extension state not the plain one")
+        hint = "m%02x" % m
+        seq = arr("seq", [t[("SR", x)] for x in SEQ_IDX], hint)
+        crtc = arr("crtc", [t[("CR", 0x11)] & 0x7f] + [t[("CR", x)] for x in CRTC_IDX[1:]], hint)
+        grdc = arr("grdc", [t[("GR", x)] for x in GRDC_IDX], hint)
+        attr = arr("attr", [t[("AR", x)] for x in range(0x15)], hint)
+        lrows.append("    {0x%02x, 0x%02x, 0x%05x, 0x%03x, %s, %s, %s, %s},"
+                     % (m, t["MISC"], t[("IO", 0x98)], t[("IO", 0xe8)], seq, crtc, grdc, attr))
+    P("")
+    P("/* Legacy modes (00-13h): the ROM's register file, laid over stdvga's, and its vidScreenSize · stride. */")
+    P("static struct bns_legacy_s banshee_legacy[] VAR16 = {")
+    out.extend(lrows)
+    P("};")
+    print("\n".join(out))
+
+
+main()

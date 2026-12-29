@@ -1,0 +1,10 @@
+# Win95 OSR2 WinBench 96 Processor (CPUmark16 + CPUmark32) - the same file on every axis.  Clock check: the two markers.
+# WB96 AUTO = APROC.INI (suite PROC.WBS, ExitWindows=False, ExitBenchmark=True) -> C:\ZDBENCH\WB96\EXPORTS\PROC.TXT, copied to the scenario disk.
+log logon
+sleep 20000
+marker ff00ff 1500
+run wb96 3600000 C:\ZDBENCH\WB96\WB96.EXE AUTO C:\ZDBENCH\WB96\APROC.INI
+marker 00ffff 1500
+run export 60000 command.com /c copy C:\ZDBENCH\WB96\EXPORTS\PROC.TXT %D%\OSAB\PROC.TXT
+sleep 2000
+poweroff

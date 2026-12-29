@@ -1,0 +1,11 @@
+# XP 글꼴 폴더 첫 열기 탐침 - 글꼴 파일을 먼저 읽어 게스트 캐시에 올린 뒤 (12-14)
+log logon
+run unhide 60000 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\WebView\BarricadedFolders" /v shell:system /t REG_DWORD /d 0 /f
+sleep 20000
+marker ff00ff 1500
+run warm 60000 cmd /c copy /b C:\WINDOWS\Fonts\*.* nul
+sleep 3000
+folder fonts 120000 Fonts 78 explorer.exe C:\WINDOWS\Fonts
+folder fonts 120000 Fonts 78 explorer.exe C:\WINDOWS\Fonts
+marker 00ffff 1500
+poweroff

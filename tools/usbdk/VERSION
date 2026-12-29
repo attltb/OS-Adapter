@@ -1,0 +1,7 @@
+# UsbDk (Daynix · Apache License 2.0) — the driver that lets a Windows program take a USB device over (src/host/win/usbfs_win.c).
+# Its own signed installer, as released; the app runs it only when the user asks (Setup ▸ USB Configuration ▸ Install).
+DKVER=1.0.22
+DKURL=https://github.com/daynix/UsbDk/releases/download/v1.00-22/UsbDk_1.0.22_x64.msi
+DKSHA256=91f6f695e1e13c656024e6d3b55620bf08d8835ef05ee0496935ba6bb62466a5
+DKSRC=https://github.com/daynix/UsbDk/archive/refs/tags/v1.00-22.tar.gz
+DKSRCSHA256=8a6d4c344226887fd7c433a0eff6844945bd1daacaa93189ea810201402eb216

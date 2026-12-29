@@ -1,0 +1,137 @@
+#!/bin/bash
+# tools/import-86box-disk.sh — turn the DISK an 86Box run produced into one of our
+# experiment environments (C: master + .ini).  No snapshot involved.
+#
+#     experiments/masters/repro/<NAME>.img   ← that disk, as our C: image (a copy)
+#     experiments/<NAME>.ini                 ← cold-boots it: `tools/prun.sh start ...`
+#
+# ★WHY — it separates "installed wrong" from "runs wrong".
+#   When an OS we installed ourselves misbehaves, two very different faults look
+#   identical: our install path produced a broken system, or our runtime cannot run a
+#   correct one.  Nothing in a single axis distinguishes them.  Letting the ORACLE do
+#   the install and then booting its result on our app does: if it now runs, the
+#   install path is the suspect; if it still breaks, the runtime is.  (The live case
+#   this was written for: Win95 installed by us blue-screens.)
+#
+#   This is a lighter tool than tools/make-repro-86box.sh — no snapshot, so no CPU/
+#   device state crosses over and none of the cross-axis caveats apply.  Only sectors
+#   move, and sectors are sectors.  ★It is therefore NOT a graft (§D5): the machine
+#   cold-boots on our axis from first instruction.  Prefer this one whenever the
+#   question is about a DISK rather than about a running machine's state.
+#
+# Usage:
+#   tools/import-86box-disk.sh --session N   --from BASE.ini --name NAME
+#   tools/import-86box-disk.sh --disk IMG    --from BASE.ini --name NAME
+#
+#   --session N   Take the disk from that headless session's 86box.cfg (hdd_01_fn) —
+#                 covers the install case, where 86run made the disk itself
+#                 (build/86box-blank-<size>.img) and no master ever existed.
+#                 ★A multi-session install MUST be driven with `KEEP=1` on every
+#                 launch after the first: by default 86run.sh force-deletes the blank
+#                 target so the oracle always starts from the same input (86run.sh:207
+#                 ff.), which would throw the install away between reboots.
+#   --disk IMG    The raw MBR disk image, explicitly.
+#   --from BASE   .ini whose topology/ram/cpu the experiment should carry.  An install
+#                 .ini is fine and expected: its C: keys (size_mb/blank_style) collapse
+#                 into image=<master>.
+#   --desc TEXT   [experiment] description.
+#
+# What it does NOT do: touch the guest's disk.  The C: is an image file the guest sees
+# whole (docs/platform/DESIGN-GUEST-DISK.md), so the disk our app shows the guest is
+# byte-identical to the one 86Box showed it (docs/platform/DESIGN-86BOX-SNAPSHOT.md §D9).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. tools/osa-paths.sh && osa_env_check   # 마스터·스냅샷을 쓴다 — experiments/ 링크 확인 (osa-paths.conf)
+
+die() { echo "import-86box-disk: $*" >&2; exit 1; }
+
+DISK="" SESSION="" BASE_INI="" NAME="" DESC=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --disk)    DISK=$2; shift 2 ;;
+        --session) SESSION=$2; shift 2 ;;
+        --from)    BASE_INI=$2; shift 2 ;;
+        --name)    NAME=$2; shift 2 ;;
+        --desc)    DESC=$2; shift 2 ;;
+        *) die "unknown arg: $1" ;;
+    esac
+done
+[ -n "$BASE_INI" ] || die "--from required"
+[ -n "$NAME" ]     || die "--name required"
+[ -f "$BASE_INI" ] || die "base .ini not found: $BASE_INI"
+
+if [ -z "$DISK" ]; then
+    [ -n "$SESSION" ] || die "one of --disk IMG / --session N required"
+    CFG="build/86session/$SESSION/vm/86box.cfg"
+    [ -f "$CFG" ] || die "no session config: $CFG"
+    DISK=$(sed -n 's/^hdd_01_fn = //p' "$CFG" | head -1)
+    [ -n "$DISK" ] || die "$CFG has no hdd_01_fn"
+fi
+[ -f "$DISK" ] || die "disk not found: $DISK"
+
+# ★The guest must actually have partitioned and installed onto it.  86run hands an
+#   install scenario a VIRGIN disk, so an aborted install leaves no MBR at all —
+#   catching that here beats a master that wraps nothing.
+sig=$(dd if="$DISK" bs=1 skip=510 count=2 2>/dev/null | od -An -tx1 | tr -d ' ')
+[ "$sig" = "55aa" ] || die "$DISK has no MBR signature (0x55AA).
+       The guest never partitioned it — did the install actually complete?"
+
+MASTER="experiments/masters/repro/$NAME.img"
+INI="experiments/$NAME.ini"
+mkdir -p experiments/masters/repro
+
+echo "[import-86box] disk   : $DISK"
+echo "[import-86box] master : $MASTER  (a copy — the C: image as 86Box left it)"
+cp --sparse=always "$DISK" "$MASTER"
+cmp -s "$DISK" "$MASTER" || die "copy of $DISK does not match"
+
+# ---- emit the .ini --------------------------------------------------------------
+MAIN_SEC=$(tools/config.py instance-target "$BASE_INI" | tail -1)
+[ -n "$MAIN_SEC" ] || die "$BASE_INI does not read"
+C_SEC=$(tools/config.py get "$BASE_INI" "$MAIN_SEC.primary_master_target" 2>/dev/null || true)
+case "$C_SEC" in IMG.*) ;; *) die "$BASE_INI: primary_master is not \`hdd <a [disk.*] of the ini>\` — no C: image" ;; esac
+
+DESC=${DESC:-"86Box 가 설치한 디스크를 우리 앱에서 콜드 부팅 (설치측/실행측 분리)"}
+ORIGIN="tools/import-86box-disk.sh --disk $DISK --from $BASE_INI --name $NAME"
+
+HEADER="; experiments/$NAME.ini — generated by tools/import-86box-disk.sh
+; ★86Box 가 만든 디스크를 우리 C: 이미지로 **콜드 부팅**한다.  스냅샷은 안 쓴다 —
+; 넘어온 것은 섹터뿐이고 CPU·장치 상태는 우리 것이다.  ∴ D5 의 graft 가 아니다:
+; 판정 근거로 써도 된다.
+;
+; ★쓰임 — 「설치가 잘못됐나, 실행이 잘못됐나」를 가른다.  우리가 설치한 OS 가
+;   이상할 때 두 원인이 똑같이 보이는데, 오라클이 설치한 것을 우리가 부팅해 보면
+;   갈린다: 여기서 정상이면 설치 경로가 용의자, 여기서도 깨지면 실행 경로다.
+;
+; 게스트가 보는 디스크가 원본과 바이트 동일함을 생성 시 확인했다 (§D9).
+;
+; ORIGIN — the invocation that built this environment; replay it to rebuild:
+;   $ORIGIN
+; 마스터는 크고 버그가 닫히면 지워진다.  이 .ini 가 그보다 오래 산다 — 노트·문서는
+; 산출물이 아니라 이 파일을 인용해라.  다시 만들려면 86Box 로 같은 설치를 한 뒤
+; (tools/86run.sh --config $BASE_INI --headless --name N) 위 줄을 재생하면 된다.
+
+"
+awk -v header="$HEADER" -v name="$NAME" -v desc="$DESC" \
+    -v cdisk="disk.${C_SEC#IMG.}" \
+    -v img="$MASTER" -v snap="" -v floppy="" \
+    -f tools/repro-ini.awk "$BASE_INI" > "$INI"
+echo "[import-86box] ini    : $INI"
+
+# ★An install .ini boots the installer, not the installed system — carrying its
+#   `priority` verbatim would send the fresh master straight back into Setup.  Say so
+#   rather than rewrite it: which device should boot is the experiment's call.
+#   (/BOOT.INI is re-baked from the ini on every run, so editing $INI is enough.)
+PRIO=$(tools/config.py get "$BASE_INI" "$MAIN_SEC.priority" 2>/dev/null || true)
+case "${PRIO:-}" in
+    0x80|0x80*) ;;
+    "") echo "[import-86box] note: no priority in $BASE_INI — add \`priority = 0x80\` to boot C: first" ;;
+    *)  echo "[import-86box] ⚠ base .ini has priority='$PRIO' (install media first).  If this disk" >&2
+        echo "[import-86box]   carries a BOOTABLE installed system, set \`priority = 0x80\` in $INI." >&2
+        echo "[import-86box]   (Keep it as-is to resume an unfinished install.)" >&2 ;;
+esac
+
+echo "[import-86box] DONE"
+echo "  ini     : $INI"
+echo "  master  : $MASTER  ($(du -h "$MASTER" | cut -f1))"
+echo "  run     : tools/prun.sh start $INI"

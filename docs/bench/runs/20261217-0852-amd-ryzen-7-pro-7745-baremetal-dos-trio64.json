@@ -1,0 +1,130 @@
+{
+ "name": "20261217-0852-amd-ryzen-7-pro-7745-baremetal-dos-trio64",
+ "date": "20261217-0852",
+ "kind": "dos",
+ "host": {
+  "os": "bare-metal (OS Adapter)",
+  "kernel": "6.12.121 (번들)",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "governor": "performance",
+  "id": "amd-ryzen-7-pro-7745-baremetal"
+ },
+ "cond": {
+  "ini": "experiments/ini/msdoskr/trio64/bench.ini",
+  "commit": "22d5cb01c"
+ },
+ "note": "베어메탈 첫 벤치 · 리눅스 설치기로 설치한 앱 · 한 부팅 안에서 모든 앱을 이어 두 번 · 화면 1680x1050 실출력 (GL)",
+ "raw": "bench-results/20261217-baremetal",
+ "axes": {
+  "ours-JIT_ONLY": {
+   "runs": [
+    "r1",
+    "r2"
+   ],
+   "values": {
+    "doom2 fps ↑": [
+     355.6,
+     356.5
+    ],
+    "doom2d1 fps ↑": [
+     285.0,
+     281.2
+    ],
+    "heretic fps ↑": [
+     1548.5,
+     1548.5
+    ],
+    "quake fps ↑": [
+     417.3,
+     416.4
+    ],
+    "quaked2 fps ↑": [
+     432.5,
+     434.5
+    ],
+    "pcpb fps ↑": [
+     2482.8,
+     2479.7
+    ],
+    "dhryXL Dhrystones/s ↑": [
+     2971026.5,
+     2940329.0
+    ]
+   }
+  },
+  "ours-HYBRID": {
+   "runs": [
+    "r1",
+    "r2"
+   ],
+   "values": {
+    "doom2 fps ↑": [
+     343.9,
+     342.4
+    ],
+    "doom2d1 fps ↑": [
+     277.5,
+     275.7
+    ],
+    "heretic fps ↑": [
+     3310.5,
+     3428.8
+    ],
+    "quake fps ↑": [
+     1365.4,
+     1365.9
+    ],
+    "quaked2 fps ↑": [
+     1295.3,
+     1296.2
+    ],
+    "pcpb fps ↑": [
+     7265.4,
+     7264.3
+    ],
+    "dhryXL Dhrystones/s ↑": [
+     35420800.0,
+     35283324.0
+    ]
+   }
+  },
+  "ours-HV_ONLY": {
+   "runs": [
+    "r1",
+    "r2"
+   ],
+   "values": {
+    "doom2 fps ↑": [
+     11.6,
+     11.6
+    ],
+    "doom2d1 fps ↑": [
+     12.8,
+     12.8
+    ],
+    "heretic fps ↑": [
+     3200.2,
+     3428.8
+    ],
+    "quake fps ↑": [
+     1404.4,
+     1402.1
+    ],
+    "quaked2 fps ↑": [
+     1327.8,
+     1326.3
+    ],
+    "pcpb fps ↑": [
+     7268.4,
+     7269.8
+    ],
+    "dhryXL Dhrystones/s ↑": [
+     35285816.0,
+     35283324.0
+    ]
+   }
+  }
+ }
+}

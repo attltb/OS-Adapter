@@ -1,0 +1,4 @@
+Munt mt32emu 2.7.0 (LGPL-2.1-or-later), copied as it is from 86Box's vendored tree
+(tools/86box/src/src/sound/munt, base 4fef696).  Upstream: https://github.com/munt/munt
+Only the libsoxr / libsamplerate adapters and the CMake files are left out.
+Built into the VMM by vmm.mk; used by src/guest/sound/midi_mt32.c.  No local changes.

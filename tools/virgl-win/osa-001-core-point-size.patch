@@ -1,0 +1,17 @@
+OS Adapter: GL_ALIASED_POINT_SIZE_RANGE is not a core-profile enum (removed with the deprecated point state).  Strict
+drivers (AMD on Windows · WGL core 4.6) raise GL_INVALID_ENUM; the error stays pending and the next vrend_check_no_error
+blames the guest context, which then drops its commands.  Mesa accepts the query, so Linux hosts never saw it.
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -12394,7 +12394,10 @@
+    if (llvmpipe_string)
+       memcpy(llvmpipe_string, "LLVMPIPE", 8);
+
+-   glGetFloatv(GL_ALIASED_POINT_SIZE_RANGE, range);
++   if (vrend_state.use_core_profile)
++      glGetFloatv(GL_POINT_SIZE_RANGE, range);
++   else
++      glGetFloatv(GL_ALIASED_POINT_SIZE_RANGE, range);
+    caps->v2.min_aliased_point_size = range[0];
+    caps->v2.max_aliased_point_size = range[1];
+

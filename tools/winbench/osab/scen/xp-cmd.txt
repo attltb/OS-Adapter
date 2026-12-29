@@ -1,0 +1,49 @@
+# XP: cmd window x40 (12-11 window-latency cause: exits per launch, ours vs QEMU)
+log logon
+run unhide 60000 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\WebView\BarricadedFolders" /v shell:system /t REG_DWORD /d 0 /f
+sleep 20000
+marker ff00ff 1500
+log loop
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+launch cmd 60000 cmd.exe cmd.exe
+marker 00ffff 1500
+sleep 2000
+poweroff

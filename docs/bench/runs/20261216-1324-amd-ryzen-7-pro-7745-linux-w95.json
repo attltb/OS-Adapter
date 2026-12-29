@@ -1,0 +1,72 @@
+{
+ "name": "w95",
+ "date": "20261216-1324",
+ "kind": "win",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-48-generic",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "isolated": "7,15",
+  "governor": "performance",
+  "thp": "madvise",
+  "id": "amd-ryzen-7-pro-7745-linux",
+  "filled_later": "os kernel cores cpu ram_gb isolated governor thp id"
+ },
+ "cond": {
+  "os": "w95",
+  "qemu": "11.1.4",
+  "master": "67e4432a5b23ff25",
+  "scenario": "e029dc8844a9",
+  "machine": "pc,kernel_irqchip=split"
+ },
+ "note": "QEMU-KVM 만 · -machine pc,kernel_irqchip=split (기본값은 WB96 이 나누기 오류 · UPSTREAM-DEFECTS §2.8)",
+ "raw": "bench-results/20261216-wb96-qkvm/c3 (잰 PC 에만)",
+ "axes": {
+  "qkvm": {
+   "runs": [
+    "r1",
+    "r2",
+    "r3"
+   ],
+   "values": {
+    "wb96 ms": [
+     734464.0,
+     734642.1,
+     734944.3
+    ],
+    "export ms": [
+     85.2,
+     87.3,
+     86.2
+    ],
+    "시나리오 길이 s": [
+     736.25,
+     736.4,
+     736.7
+    ],
+    "WinBench 96 CPUmark16 ↑": [
+     5420,
+     5430,
+     5430
+    ],
+    "WinBench 96 CPUmark32 ↑": [
+     36200,
+     36200,
+     36200
+    ],
+    "부팅→첫 표식 s": [
+     35.59,
+     35.63,
+     35.57
+    ],
+    "시계 호스트/게스트": [
+     0.9997,
+     0.9992,
+     0.9998
+    ]
+   }
+  }
+ }
+}

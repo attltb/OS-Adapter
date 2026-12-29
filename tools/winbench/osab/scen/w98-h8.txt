@@ -1,0 +1,25 @@
+# H8 window launches only: logon + round1 + round2 (12-11 window-launch cause)
+log logon
+sleep 20000
+marker ff00ff 1500
+log round1
+launch notepad 60000 - notepad.exe
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch calc 60000 - calc.exe
+launch wordpad 60000 - "C:\Program Files\Accessories\WORDPAD.EXE"
+launch regedit 60000 - regedit.exe
+launch control 60000 제어판 control.exe
+folder help 120000 Help 200 explorer.exe C:\WINDOWS\HELP
+folder fonts 120000 Fonts 50 explorer.exe C:\WINDOWS\FONTS
+log round2
+launch notepad 60000 - notepad.exe
+launch mspaint 60000 - "C:\Program Files\Accessories\MSPAINT.EXE"
+launch calc 60000 - calc.exe
+launch wordpad 60000 - "C:\Program Files\Accessories\WORDPAD.EXE"
+launch regedit 60000 - regedit.exe
+launch control 60000 제어판 control.exe
+folder help 120000 Help 200 explorer.exe C:\WINDOWS\HELP
+folder fonts 120000 Fonts 50 explorer.exe C:\WINDOWS\FONTS
+sleep 3000
+marker 00ffff 1500
+poweroff

@@ -1,0 +1,1099 @@
+; fe.jem — 명령 꼴의 방출 함수 (jit_fast.inc 의 jfe_* · L_f*) — 꼴 하나 = emit 하나 · 디코드와 축 고르기는 jit_fast.inc
+;   f5 CLD/STD/CWD/CDQ · f17 ENTER · f13 IN/OUT · f23 JMP rel · LOOP/JCXZ · 흐름 proc 셸 (f11 · f15 · f16)
+use res.jem
+
+cconst RFL   = JIT_RFLAGS_DISP
+cconst RIP   = JIT_RIP_DISP
+cconst PARG0 = JIT_PARG_DISP(0)
+
+; f5 — var 0 CLD · 1 STD (파일 RFLAGS 의 DF · 위 32 비트 0) · 2 CWD (movsx esi, ax ; shr esi, 16 ; mov dx, si) · 3 CDQ (mov esi, eax ; sar esi, 31 ; mov edx, esi)
+emit flagx
+    bind axis: var{0,1,2,3}
+    bind arg:
+{
+    @call flags_merge( | )
+#if var == 3
+    {store} mov esi, eax
+    sar esi, 31
+    {store} mov edx, esi
+#elif var == 2
+    movsx esi, ax
+    shr esi, 16
+    {store} mov dx, si
+#else
+    {disp8} mov esi, dword ptr [rbp + ${RFL}]
+#if var == 0
+    and esi, %imm32{~0x400u}
+#else
+    or esi, %imm32{0x400u}
+#endif
+    {disp8} mov dword ptr [rbp + ${RFL}], esi
+    {disp8} mov dword ptr [rbp + ${RFL + 4}], %imm32{0u}
+#endif
+    @call flags_load( | )
+}
+
+; f17 — ENTER: esi = alloc (imm & 0xFFFF) · r11 = level ((imm >> 16) & 0x1F) · r10d = 폭 · edi = k → ENTER 호출 스텁 (disp = 칸 · ★disp32 — 글루가 확인)
+emit enter
+    bind axis: w4{0,1}
+    bind arg:  imm: UINT32, k: UINT32, disp: UINT32
+{
+    @call flags_merge( | )
+    mov esi, %imm32{imm}
+    {store} mov r8, rsi
+    and r8d, %imm32{0xFFFFu}
+    mov esi, %imm32{imm}
+    {store} mov r9, rsi
+    shr r9d, 16
+    and r9d, %imm32{0x1Fu}
+    {store} mov rsi, r8
+    {store} mov r11, r9
+    mov r10d, %imm32{${4 if w4 else 2}u}
+    mov edi, %imm32{k}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+    @call flags_load( | )
+}
+
+; f13 — IN/OUT: esi = 포트 (즉치 · 아니면 movzx esi, dx) · r11d = 폭 | in<<8 | ip<<9 · r10d = 다음 rip · edi = k → INOUT 호출 스텁 (disp — CS.D 가 고른다)
+emit io
+    bind axis: ip{0,1}
+    bind arg:  port: UINT32, r11v: UINT32, next: UINT32, k: UINT32, disp: UINT32
+{
+    @call flags_merge( | )
+#if ip
+    mov esi, %imm32{port}
+#else
+    movzx esi, dx
+#endif
+    mov r11d, %imm32{r11v}
+    mov r10d, %imm32{next}
+    mov edi, %imm32{k}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+    @call flags_load( | )
+}
+
+; LOOP · JCXZ/JECXZ — taken `jmp rel32` 자리 = g_xs.edge_brsite (조건 종결자의 분기 자리)
+emit loop
+    bind axis: loop{0,1}, a32{0,1}
+    bind arg:
+{
+#if a32
+    {store} mov esi, ecx
+#else
+    movzx esi, cx
+#endif
+    {store} mov rdi, rsi
+#if loop
+    {disp8} lea edi, [rdi - 1]
+#if a32
+    {store} mov ecx, edi
+    {store} mov esi, ecx
+#else
+    {store} mov cx, di
+    movzx esi, cx
+#endif
+    {store} mov rdi, rsi
+    {load} xchg rcx, rdi
+    .byte 0xE3, 0x08
+    {load} xchg rcx, rdi
+#else
+    {load} xchg rcx, rdi
+    .byte 0xE3, 0x05
+    {load} xchg rcx, rdi
+    .byte 0xEB, 0x08
+    {load} xchg rcx, rdi
+#endif
+    .byte 0xE9
+    !g_xs.edge_brsite = .
+    .long 0
+#if loop
+    {load} xchg rcx, rdi
+#endif
+}
+
+; f23 — JMP rel: 새 rip (16 비트면 0 확장) → 파일 rip (위 32 비트 0).  플래그는 안 만진다 — 명령 경계에서 산 채로 꼬리에 넘긴다
+emit jmp_rip
+    bind axis: w4{0,1}
+    bind arg:  target: UINT32
+{
+    mov esi, %imm32{target}
+#if !w4
+    movzx esi, si
+#endif
+    {disp8} mov dword ptr [rbp + ${RIP}], esi
+    {disp8} mov dword ptr [rbp + ${RIP + 4}], %imm32{0u}
+}
+
+;   흐름 proc 셸 (jfe_flow) — 값 → parg 칸 (꼴 표 JT_FLOWV 의 여섯 꼴) → call rel32 (재배치 표 한 줄) → 새 rip = 반환 ESI
+;   var 0 INT · IRET · RETF pm (v0 → 0 · v1 → 2) · 1 RETF rm · 2 RETF imm rm (v0 0 확장 → 0) · 3 CALLF rm (v0 → 0 · v1 → 2) ·
+;   4 JMPF rm (v0 → 0) · 5 CALLF · JMPF pm (v0 → 0 · v1 → 1 · v2 → 2).  리얼 판 (1–4) 은 새 IP 를 16 비트로 접는다.
+inline flow_arg
+    bind axis: zx{0,1}, pa{0,1,2}
+    bind arg:  v: UINT32
+{
+    mov esi, %imm32{v}
+#if zx
+    movzx esi, si
+#endif
+    mov qword ptr [rbp + ${PARG0 + pa * 8}], rsi
+}
+emit flow
+    bind axis: var{0,1,2,3,4,5}
+    bind arg:  v0: UINT32, v1: UINT32, v2: UINT32, to: UINT8 *, k: UINT32
+{
+#if var == 0 || var == 3
+    @call flow_arg(zx: 0, pa: 0 | v: v0)
+    @call flow_arg(zx: 0, pa: 2 | v: v1)
+#elif var == 2
+    @call flow_arg(zx: 1, pa: 0 | v: v0)
+#elif var == 4
+    @call flow_arg(zx: 0, pa: 0 | v: v0)
+#elif var == 5
+    @call flow_arg(zx: 0, pa: 0 | v: v0)
+    @call flow_arg(zx: 0, pa: 1 | v: v1)
+    @call flow_arg(zx: 0, pa: 2 | v: v2)
+#endif
+    .byte 0xE8
+    .long 0
+#if e->prc_n
+    !g_prc[*e->prc_n].off = . - 4u
+    !g_prc[*e->prc_n].to = to
+    !g_prc[*e->prc_n].k = k
+    !(*e->prc_n)++
+#endif
+    {store} mov r8, rsi
+    {store} mov rdi, r8
+#if var >= 1 && var <= 4
+    movzx edi, di
+#endif
+    {disp8} mov dword ptr [rbp + ${RIP}], edi
+    {disp8} mov dword ptr [rbp + ${RIP + 4}], %imm32{0u}
+}
+
+; ── 꼴 몸의 손 바이트 조각 (jit_fast.inc 의 L_f6 · f7 · f12 · f14 · f20 · f33–f41 · f43) — 구멍 · 재료 서술자 (jmat_*) · 셸 호출 ·
+;   플래그 내리기/올리기 · 이탈 원시 (bail · epilogue · 초인종) 는 글루가 쥔다.  REG 구멍의 REX 0x40 은 «빈» 것이라도 낸다 (.byte).
+cconst LET0    = JIT_LET_DISP(0)
+cconst SEGPROC = JIT_SEGPROC_DISP
+cconst SEGOFF  = offsetof(jit_cpu_t, seg)
+cconst SEGSZ   = sizeof(vm_seg_t)
+cconst SEGSEL  = offsetof(vm_seg_t, selector)
+cconst SEGBASE = offsetof(vm_seg_t, base)
+
+; 집 → ESI — wk 0 `movzx esi, 집8` (REX 없음) · 1 `movzx esi, 집16` · 2 `mov esi, 집` (REG 구멍 — REX 0x40|R|B 가 남는다)
+emit home_esi
+    bind axis: wk{0,1,2}
+    bind arg:  h: UINT8
+{
+#if wk == 2
+    .byte %imm8{(UINT8)(0x40u | ((h >> 3) << 2))}
+    .byte 0x89
+    .byte %imm8{(UINT8)(0xC0u | ((h & 7u) << 3) | 6u)}
+#elif wk == 1
+    .byte %imm8{(UINT8)(0x40u | (h >> 3))}
+    .byte 0x0F, 0xB7
+    .byte %imm8{(UINT8)(0xC0u | (6u << 3) | (h & 7u))}
+#else
+    .byte 0x0F, 0xB6, %imm8{(UINT8)(0xC0u | (6u << 3) | h)}
+#endif
+}
+
+; ESI|EDI → 집 (폭 2 · 4) — `mov 집, esi|edi` (REG 구멍 — REX 0x40|B)
+emit to_home
+    bind axis: src{0,1}, w2{0,1}
+    bind arg:  h: UINT8
+{
+#if w2
+    .byte 0x66
+#endif
+    .byte %imm8{(UINT8)(0x40u | (h >> 3))}
+    .byte 0x89
+    .byte %imm8{(UINT8)(0xC0u | ((${6 + src}u) << 3) | (h & 7u))}
+}
+
+; 0F 두 바이트 명령 r, r (REG 구멍 — REX 0x40|R|B) [+ imm8] — BT* r,r · BT* r,imm (reg = /sub) · SHLD/SHRD · BSF/BSR · CMOVNZ
+emit rr0f
+    bind axis: w2{0,1}, im{0,1}
+    bind arg:  o2: UINT8, reg: UINT8, rm: UINT8, imm: UINT8
+{
+#if w2
+    .byte 0x66
+#endif
+    .byte %imm8{(UINT8)(0x40u | ((reg >> 3) << 2) | (rm >> 3))}
+    .byte 0x0F
+    .byte %imm8{o2}
+    .byte %imm8{(UINT8)(0xC0u | ((reg & 7u) << 3) | (rm & 7u))}
+#if im
+    .byte %imm8{imm}
+#endif
+}
+
+; BSWAP r (폭 4) · 폭 2 는 `rol r16, 8`
+emit bswap_r
+    bind axis: w2{0,1}
+    bind arg:  h: UINT8
+{
+#if w2
+    .byte 0x66
+    .byte %imm8{(UINT8)(0x40u | (h >> 3))}
+    .byte 0xC1
+    .byte %imm8{(UINT8)(0xC0u | (h & 7u))}
+    .byte 0x08
+#else
+    .byte %imm8{(UINT8)(0x40u | (h >> 3))}
+    .byte 0x0F
+    .byte %imm8{(UINT8)(0xC8u + (h & 7u))}
+#endif
+}
+
+; MUL/IMUL r (F6/F7 /4 · /5) — wk 0 폭 1 (REX 없음) · 1 폭 2 · 2 폭 4
+emit muldiv_r
+    bind axis: wk{0,1,2}
+    bind arg:  sub: UINT8, h: UINT8
+{
+#if wk == 1
+    .byte 0x66
+#endif
+#if wk != 0
+    .byte %imm8{(UINT8)(0x40u | (h >> 3))}
+#endif
+    .byte ${0xF6 if wk == 0 else 0xF7}, %imm8{(UINT8)(0xC0u | (sub << 3) | (h & 7u))}
+}
+
+; ESI (zx: 0 그대로 · 1 바이트 · 2 워드 0 확장) → parg 0
+emit parg0_rsi
+    bind axis: zx{0,1,2}
+    bind arg:
+{
+#if zx == 1
+    movzx esi, sil
+#elif zx == 2
+    movzx esi, si
+#endif
+    mov qword ptr [rbp + ${PARG0}], rsi
+}
+
+; f39 AAM/AAD — esi = 밑수 (0 확장) → parg 0
+emit aam_arg
+    bind axis:
+    bind arg:  b: UINT32
+{
+    mov esi, %imm32{b}
+    @call parg0_rsi(zx: 1 | )
+}
+
+; f6 LEAVE (SPSET 앞) — r8 = [BP] 값 · esi = 집 EBP + w
+emit leave_a
+    bind axis:
+    bind arg:  hbp: UINT8, w: UINT8
+{
+    {store} mov r8, rsi
+    .byte %imm8{(UINT8)(0x40u | ((hbp >> 3) << 2))}
+    .byte 0x89
+    .byte %imm8{(UINT8)(0xC0u | ((hbp & 7u) << 3) | 6u)}
+    {disp8} lea esi, [rsi + %imm8{w}]
+}
+
+; f6 LEAVE (SPSET 뒤) — 집 EBP = r8
+emit leave_b
+    bind axis: w2{0,1}
+    bind arg:  hbp: UINT8
+{
+    {store} mov rdi, r8
+    @call to_home(src: 1, w2: w2 | h: hbp)
+}
+
+; f6 RET imm16 (팝 뒤) — rip ← ESI (16 비트면 0 확장) · esi = imm16 (즉치 자리 → *at) · r8 = esi
+emit ret_imm
+    bind axis: w2{0,1}
+    bind arg:  imm: UINT32, at: UINT32 *
+{
+    {store} mov rdi, rsi
+#if w2
+    movzx edi, di
+#endif
+    {disp8} mov dword ptr [rbp + ${RIP}], edi
+    {disp8} mov dword ptr [rbp + ${RIP + 4}], %imm32{0u}
+    mov esi, %imm32{imm}
+    !*at = . - 4u
+    movzx esi, si
+    {store} mov r8, rsi
+    {store} mov rsi, r8
+}
+
+; f12 LxS 셸 뒤 · f36 — r8 = rsi ; rdi = r8
+emit r8_rdi
+    bind axis:
+    bind arg:
+{
+    {store} mov r8, rsi
+    {store} mov rdi, r8
+}
+
+; f14 POP [m] · f6 — r8 = rsi
+emit r8_rsi
+    bind axis:
+    bind arg:
+{
+    {store} mov r8, rsi
+}
+
+; f20 CALL r/m — 목적지 → [rbp − 0x80] · esi = 다음 rip
+emit callrm_a
+    bind axis:
+    bind arg:  next: UINT32
+{
+    {disp8} mov qword ptr [rbp - 128], rsi
+    mov esi, %imm32{next}
+}
+
+; f20 CALL r/m (푸시 뒤) — esi = 목적지 (16 비트면 0 확장)
+emit callrm_b
+    bind axis: w2{0,1}
+    bind arg:
+{
+    {disp8} mov rsi, qword ptr [rbp - 128]
+#if w2
+    movzx esi, si
+#endif
+}
+
+; rip ← ESI (위 32 비트 0)
+emit rip_esi
+    bind axis:
+    bind arg:
+{
+    {disp8} mov dword ptr [rbp + ${RIP}], esi
+    {disp8} mov dword ptr [rbp + ${RIP + 4}], %imm32{0u}
+}
+
+; f33 CMOVcc 꼬리 — r8 = 원천 ; r9 = setcc (안 읽힌다) ; j¬cc 넘김 ; 목적 집 ← edi|di [; 메모리 원천이면 목적 칸에도 (slot)]
+emit cmov_tail
+    bind axis: cc{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}, w2{0,1}, st{0,1}
+    bind arg:  h: UINT8, slot: UINT8
+{
+    {store} mov r8, rsi
+    mov r9d, %imm32{0u}
+    .byte 0x41, 0x0F, ${0x90 + cc}, 0xC1
+    movzx r9d, r9b
+    .byte 0x0F, ${0x80 + (cc ^ 1)}
+    .rel32 L_s0
+    {store} mov rdi, r8
+    @call to_home(src: 1, w2: w2 | h: h)
+#if st && w2
+    {disp8} mov word ptr [rbp + %imm8{slot}], di
+#elif st
+    {disp8} mov qword ptr [rbp + %imm8{slot}], rdi
+#endif
+L_s0:
+}
+
+;   f35 — op 0 LAHF (플래그를 칸에 앉히고 SF·ZF·AF·PF·CF | 2 → 바이트 칸 → AH · 올린다) · 1 SAHF (호스트 `sahf` 그대로) ·
+;   2 SALC (AL ← CF ? FF : 00 — 바이트 칸을 거친다 · r8 의 setc 는 안 읽힌다)
+emit ahf
+    bind axis: op{0,1,2}
+    bind arg:  flags_live: UINT8 *
+{
+#if op == 0
+    @call fl_flush( | )
+    {disp8} mov esi, dword ptr [rbp + ${RFL}]
+    and esi, %imm32{0xD5u}
+    or esi, %imm32{0x02u}
+    mov byte ptr [rbp + ${LET0}], sil
+    mov ah, byte ptr [rbp + ${LET0}]
+    @call flags_load( | )
+    !$fl = 1u
+#elif op == 1
+    sahf
+#else
+    mov r8d, %imm32{0u}
+    .byte 0x41, 0x0F, 0x92, 0xC0
+    movzx r8d, r8b
+    jae.32 CLR
+    mov edi, %imm32{0xFFu}
+    mov byte ptr [rbp + ${LET0}], dil
+    mov al, byte ptr [rbp + ${LET0}]
+    jmp.32 DONE
+CLR:
+    mov edi, %imm32{0u}
+    mov byte ptr [rbp + ${LET0}], dil
+    mov al, byte ptr [rbp + ${LET0}]
+DONE:
+#endif
+}
+
+; ── f7 세그먼트 ── (세그 칸 변위는 늘 disp32 — 세그는 값)
+;   선택자 → ESI (0 확장) → dst 0 집 (REG 구멍 — REX 0x40|B) · 1 R8 (메모리 레시피 앞 — 값) · 2 그대로 (PUSH Sreg — 스택 레시피 앞)
+emit sreg_rd
+    bind axis: dst{0,1,2}, w2{0,1}
+    bind arg:  sg: UINT32, h: UINT8
+{
+    {disp32} mov si, word ptr [rbp + %imm32{${SEGOFF}u + sg * ${SEGSZ}u + ${SEGSEL}u}]
+    movzx esi, si
+#if dst == 0
+    @call to_home(src: 0, w2: w2 | h: h)
+#elif dst == 1
+    {store} mov r8, rsi
+#endif
+}
+;   MOV Sreg, r/m — src 0 집 (플래그를 내리고 movzx esi, 집16) · 1 메모리 (글루가 내리고 레시피로 ESI 에 실었다) →
+;   md 0 리얼 · 1 V86 — 같은 몸: 선택자 · base = sel << 4 (lea 둘 — 플래그 무관이라 집 원본이면 플래그를 안 내리고 안 올린다).
+;     V86 은 attr F3 · limit FFFF · segfb [0, FFFF] 가 V86 에 있는 동안 늘 그대로다 (진입이 여섯 다 `load_seg_realmode` · 백엔드에서 온
+;     상태는 `jit_load_cpu` 가 맞춘다) — 바뀌는 것은 선택자 · base 뿐.  리얼은 캐시된 한계 · 속성을 남긴다 (언리얼).
+;   2 PM (SS 가 아니면 seg_pm proc (캐시) · 미스 · SS 면 SEGLOAD 호출 스텁 — 선택자를 푸시) → 플래그를 올린다
+emit mov_sreg
+    bind axis: src{0,1}, md{0,1,2}
+    bind arg:  flags_live: UINT8 *, h: UINT8, sg: UINT32, k: UINT32, disp: UINT32
+{
+#if src == 0 && md == 2
+    @call fl_flush( | )
+#endif
+#if src == 0
+    @call home_esi(wk: 1 | h: h)
+#else
+    movzx esi, si
+#endif
+#if md != 2
+    {disp32} mov word ptr [rbp + %imm32{${SEGOFF}u + sg * ${SEGSZ}u + ${SEGSEL}u}], si
+    lea r11d, [rsi + rsi*1]
+    lea r11d, [r11*8]
+    {disp32} mov qword ptr [rbp + %imm32{${SEGOFF}u + sg * ${SEGSZ}u + ${SEGBASE}u}], r11
+#else
+    mov edi, %imm32{sg}
+    cmp edi, %imm32{(UINT32)VM_SEG_SS}
+    je.32 SLOW
+    call qword ptr [rbp + rdi*8 + ${SEGPROC}]
+    test esi, esi
+    jnz.32 SLOW
+    jmp.32 HIT
+SLOW:
+    movzx esi, si
+    push rsi
+    mov esi, %imm32{sg}
+    mov edi, %imm32{k}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+HIT:
+#endif
+#if src == 1 || md == 2
+    @call fl_bridge( | )
+#endif
+}
+
+;   esi 0 확장 (f33 · f36 등 — 재료 뒤)
+emit zx_esi
+    bind axis:
+    bind arg:
+{
+    movzx esi, si
+}
+
+; ── f36 CALL/JMP FAR [m] ──
+;   call rel32 (재배치 표 한 줄)
+emit e8_note
+    bind axis:
+    bind arg:  to: UINT8 *, k: UINT32
+{
+    .byte 0xE8
+    .long 0
+#if e->prc_n
+    !g_prc[*e->prc_n].off = . - 4u
+    !g_prc[*e->prc_n].to = to
+    !g_prc[*e->prc_n].k = k
+    !(*e->prc_n)++
+#endif
+}
+;   r11 ↔ rsi (플래그 내리기 앞뒤에 반환값을 맡긴다)
+emit r11_rsi
+    bind axis:
+    bind arg:
+{
+    {store} mov r11, rsi
+}
+emit rsi_r11
+    bind axis:
+    bind arg:
+{
+    {store} mov rsi, r11
+}
+;   새 rip = 반환 ESI (zx: 16 비트 IP) — r9 를 거친다
+emit far_tail
+    bind axis: zx{0,1}
+    bind arg:
+{
+    {store} mov r9, rsi
+    {store} mov rdi, r9
+#if zx
+    movzx edi, di
+#endif
+    {disp8} mov dword ptr [rbp + ${RIP}], edi
+    {disp8} mov dword ptr [rbp + ${RIP + 4}], %imm32{0u}
+}
+;   PM — [m] 의 off → parg 0 · sel | ilen<<16 → parg 1 · 다음 rip → parg 2 (w4: 셀렉터가 r11 에 따로 실렸다)
+emit far_pm
+    bind axis: w4{0,1}
+    bind arg:  ilen: UINT32, next: UINT32
+{
+#if w4
+    shl r11, 32
+    {load} or rsi, r11
+#endif
+    {store} mov r8, rsi
+    {store} mov rdi, r8
+    and edi, %imm32{w4 ? 0xFFFFFFFFu : 0xFFFFu}
+    mov qword ptr [rbp + ${PARG0}], rdi
+    {store} mov rdi, r8
+#if w4
+    shr rdi, 32
+#else
+    shr edi, 16
+#endif
+    and edi, %imm32{0xFFFFu}
+    mov qword ptr [rbp + ${LET0}], rdi
+    mov esi, %imm32{ilen}
+    mov rdi, qword ptr [rbp + ${LET0}]
+    {store} mov r11, rsi
+    shl r11d, 16
+    {load} or edi, r11d
+    mov qword ptr [rbp + ${PARG0 + 8}], rdi
+    mov esi, %imm32{next}
+    mov qword ptr [rbp + ${PARG0 + 16}], rsi
+}
+;   리얼·V86 — off | sel<<16 → parg 0 · (CALL) 다음 rip → parg 2
+emit far_rm
+    bind axis: call{0,1}
+    bind arg:  next: UINT32
+{
+    {store} mov r8, rsi
+    {store} mov rdi, r8
+    mov qword ptr [rbp + ${PARG0}], rdi
+#if call
+    mov esi, %imm32{next}
+    mov qword ptr [rbp + ${PARG0 + 16}], rsi
+#endif
+}
+
+; ── f37 BT* [m], r ──
+;   비트 색인 → esi · r8 (폭 2 는 부호 확장)
+emit bt_idx_a
+    bind axis: w2{0,1}
+    bind arg:  hi: UINT8
+{
+    @call home_esi(wk: 1 if w2 else 2 | h: hi)
+    {store} mov r8, rsi
+#if w2
+    movsx r8d, r8w
+#endif
+}
+;   r9 = (색인 & ~(w·8−1)) >> 3 (산술 — 바이트 변위 · 브래킷 안)
+emit bt_idx_b
+    bind axis: w2{0,1}
+    bind arg:
+{
+    {store} mov r9, r8
+    and r9d, %imm32{w2 ? 0xFFFFFFF0u : 0xFFFFFFE0u}
+    sar r9d, 3
+}
+;   원래 값 (재료 뒤) → rdi · 색인 → r11 · bt* rdi, r11 (게스트 CF 를 호스트가 낸다) · [쓰기: r10 = 결과]
+emit bt_tail
+    bind axis: w2{0,1}, wr{0,1}
+    bind arg:  hi: UINT8, o2: UINT8
+{
+#if w2
+    movzx esi, si
+#endif
+    {store} mov rdi, rsi
+    @call home_esi(wk: 1 if w2 else 2 | h: hi)
+    {store} mov r11, rsi
+#if w2
+    .byte 0x66
+#endif
+    .byte 0x44, 0x0F
+    .byte %imm8{o2}
+    .byte 0xDF
+#if wr
+    {store} mov r10, rdi
+#endif
+}
+
+; ── f40 LOOPE (E1, ne 0) · LOOPNE (E0, ne 1) ── (E)CX −= 1 · ZF 판정 · jrcxz · taken = BRANCH_SITE (g_xs.edge_brsite)
+emit loopz
+    bind axis: ne{0,1}, a32{0,1}
+    bind arg:
+{
+    mov r8d, %imm32{0u}
+    .byte 0x41, 0x0F, ${0x95 if ne else 0x94}, 0xC0
+    movzx r8d, r8b
+#if a32
+    {store} mov esi, ecx
+#else
+    movzx esi, cx
+#endif
+    {store} mov rdi, rsi
+    {disp8} lea edi, [rdi - 1]
+#if a32
+    {store} mov ecx, edi
+#else
+    {store} mov cx, di
+#endif
+    .byte 0x0F, ${0x84 if ne else 0x85}
+    .rel32 L_s0
+#if a32
+    {store} mov esi, ecx
+#else
+    movzx esi, cx
+#endif
+    {store} mov rdi, rsi
+    {load} xchg rcx, rdi
+    .byte 0xE3, 0x08
+    {load} xchg rcx, rdi
+    .byte 0xE9
+    .long 0
+    !g_xs.edge_brsite = . - 4u
+    {load} xchg rcx, rdi
+L_s0:
+}
+
+; ── f43 INS/OUTS (REP 없음 · 플래그 내리기 뒤) — 원소 겹 · DF 로 (E)DI|(E)SI ±= 폭 (집 R15|R14 · 칸에도 — slot) ──
+emit strio
+    bind axis: ins{0,1}, a2{0,1}
+    bind arg:  arg: UINT32, sg: UINT32, k: UINT32, disp: UINT32, sw: UINT32, slot: UINT8
+{
+    mov esi, %imm32{arg}
+#if !ins
+    mov r11d, %imm32{sg}
+#endif
+    mov edi, %imm32{k}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+    {disp8} mov edi, dword ptr [rbp + ${RFL}]
+    shr edi, 10
+    and edi, %imm32{1u}
+    test edi, edi
+    .byte 0x0F, 0x84
+    .rel32 L_s0
+#if ins && a2
+    add r15w, %imm16{(UINT16)(0u - sw)}
+    {disp8} mov word ptr [rbp + %imm8{slot}], r15w
+#elif ins
+    add r15d, %imm32{0u - sw}
+    {disp8} mov dword ptr [rbp + %imm8{slot}], r15d
+    {disp8} mov dword ptr [rbp + %imm8{(UINT8)(slot + 4u)}], %imm32{0u}
+#elif a2
+    add r14w, %imm16{(UINT16)(0u - sw)}
+    {disp8} mov word ptr [rbp + %imm8{slot}], r14w
+#else
+    add r14d, %imm32{0u - sw}
+    {disp8} mov dword ptr [rbp + %imm8{slot}], r14d
+    {disp8} mov dword ptr [rbp + %imm8{(UINT8)(slot + 4u)}], %imm32{0u}
+#endif
+    .byte 0xE9
+    .rel32 L_s1
+L_s0:
+#if ins && a2
+    add r15w, %imm16{(UINT16)sw}
+    {disp8} mov word ptr [rbp + %imm8{slot}], r15w
+#elif ins
+    add r15d, %imm32{sw}
+    {disp8} mov dword ptr [rbp + %imm8{slot}], r15d
+    {disp8} mov dword ptr [rbp + %imm8{(UINT8)(slot + 4u)}], %imm32{0u}
+#elif a2
+    add r14w, %imm16{(UINT16)sw}
+    {disp8} mov word ptr [rbp + %imm8{slot}], r14w
+#else
+    add r14d, %imm32{sw}
+    {disp8} mov dword ptr [rbp + %imm8{slot}], r14d
+    {disp8} mov dword ptr [rbp + %imm8{(UINT8)(slot + 4u)}], %imm32{0u}
+#endif
+L_s1:
+}
+
+; ── jit_fast.inc 의 잎 헬퍼 (jf_rd/wr_*_e?i · jf_sp_undo · jf_cpl0_gate · jf_bail_call · jf_ea_shell) 의 바이트 ──
+cconst CPL    = offsetof(jit_cpu_t, cpl)
+
+;   EDI → 바이트 레지스터 (jf_wr_edi 폭 1) — 바이트 칸을 거친다: mov [let0], dil ; mov r8, [let0] (r = jf_hr 의 하위 3 비트)
+emit wr_edi_b
+    bind axis:
+    bind arg:  r: UINT8
+{
+    mov byte ptr [rbp + ${LET0}], dil
+    .byte 0x8A
+    .byte %imm8{(UINT8)(0x45u | ((r & 7u) << 3))}
+    .byte %imm8{(UINT8)(INT8)JIT_LET_DISP(0)}
+}
+
+;   누산기 → ESI (jf_rd_acc_esi) — wk 0 폭 1 · 1 폭 2 · 2 폭 4
+emit rd_acc_esi
+    bind axis: wk{0,1,2}
+    bind arg:
+{
+#if wk == 2
+    {store} mov esi, eax
+#elif wk == 1
+    movzx esi, ax
+#else
+    movzx esi, al
+#endif
+}
+
+;   EDI → 누산기 (jf_wr_acc_edi) — wk 0 폭 1 (바이트 칸을 거친다) · 1 폭 2 · 2 폭 4
+emit wr_acc_edi
+    bind axis: wk{0,1,2}
+    bind arg:
+{
+#if wk == 2
+    {store} mov eax, edi
+#elif wk == 1
+    {store} mov ax, di
+#else
+    mov byte ptr [rbp + ${LET0}], dil
+    mov al, byte ptr [rbp + ${LET0}]
+#endif
+}
+
+;   §sp-undo 기록 (jf_sp_undo — 칸 변위는 jit.c 의 jit_sp_undo_t · 모두 disp8) — g_jit_sp_undo = { valid 1, k, sp = 집 ESP (R12) }  (k 칸은 64 비트로 — 위 32 비트 0 을 먼저 쓴다)
+emit sp_undo
+    bind axis:
+    bind arg:  k: UINT32
+{
+    movabs rdi, %imm64{(UINT64)(UINTN)&g_jit_sp_undo}
+    {disp8} mov dword ptr [rdi + %imm8{(UINT8)offsetof(jit_sp_undo_t, k)}], %imm32{k}
+    {disp8} mov dword ptr [rdi + %imm8{(UINT8)(offsetof(jit_sp_undo_t, k) + 4u)}], %imm32{0u}
+    {disp8} mov qword ptr [rdi + %imm8{(UINT8)offsetof(jit_sp_undo_t, sp)}], r12
+    {disp8} mov byte ptr [rdi + %imm8{(UINT8)offsetof(jit_sp_undo_t, valid)}], 1
+}
+
+;   CPL0 게이트 앞 (jf_cpl0_gate) — r8d = CPL & 3 ; rdi = r8 ; cmp edi, 0 ; je → 통과 (자리 → *at · 폴트 갈래는 글루)
+emit cpl0_test
+    bind axis:
+    bind arg:  at: UINT32 *
+{
+    mov r8b, byte ptr [rbp + ${CPL}]
+    and r8d, %imm32{3u}
+    {store} mov rdi, r8
+    cmp edi, %imm32{0u}
+    .byte 0x0F, 0x84
+    .long 0
+    !*at = . - 4u
+}
+
+;   바일 호출 스텁 (jf_bail_call) — mov esi, 0 ; mov edi, k ; call [rbp + 호출 칸]
+emit bail_call
+    bind axis:
+    bind arg:  k: UINT32, disp: UINT32
+{
+    mov esi, %imm32{0u}
+    mov edi, %imm32{k}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+}
+
+;   EA 셸 즉치 (jf_ea_shell) — mov r9d, imm32 (자리 → *at)
+emit r9_imm
+    bind axis:
+    bind arg:  v: UINT32, at: UINT32 *
+{
+    mov r9d, %imm32{v}
+    !*at = . - 4u
+}
+
+;   EA 셸 상수 주소 (jf_ea_shell — base · index 없음) — mov esi, disp [; movzx esi, si]
+emit ea_const
+    bind axis: a32{0,1}
+    bind arg:  disp: UINT32
+{
+    mov esi, %imm32{disp}
+#if !a32
+    movzx esi, si
+#endif
+}
+
+; ── 그 자리에서 내는 접근 (jfd_acc) — 5 EA 오프셋 · 12 x87 되쓰기 · 13 선형 주소 (INVLPG) 의 바이트 ──
+;   EA → RSI|RDI (t) — 집에서 lea [+ movzx] · 상수 주소면 mov (a16 이면 0 확장 — 상수도)
+emit ea_lea_to
+    bind axis: t{0,1}, hb{0,1}, hi{0,1}, d8{0,1}, rex{0,1}, a32{0,1}
+    bind arg:  base: UINT8, index: UINT8, scale: UINT8, disp: INT32
+{
+#if !hb && !hi && t
+    mov edi, %imm32{(UINT32)disp}
+#elif !hb && !hi
+    mov esi, %imm32{(UINT32)disp}
+#elif t
+    lea edi, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#else
+    lea esi, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#endif
+#if !a32 && t
+    movzx edi, di
+#elif !a32
+    movzx esi, si
+#endif
+}
+
+;   x87 되쓰기 예약 (recipe 12) — 게스트 ECX 를 RDI 에 · ecx = g_x87_wb_len · 0 이면 skip (자리 → *skip) · call 공용 스텁 ·
+;   ecx = g_selfmod_hit · 0 이면 ok (자리 → *ok) · ECX 복원 (떠나는 갈래의 플래그·이탈은 글루)
+emit x87wb_head
+    bind axis:
+    bind arg:  len: UINT64, stub: UINT64, smc: UINT64, skip: UINT32 *, ok: UINT32 *
+{
+    {store} mov rdi, rcx
+    movabs rcx, %imm64{len}
+    {disp8} mov ecx, dword ptr [rcx + 0]
+    .byte 0xE3, 0x00
+    !*skip = . - 1u
+    movabs r11, %imm64{stub}
+    call r11
+    movabs rcx, %imm64{smc}
+    movzx ecx, byte ptr [rcx]
+    .byte 0xE3, 0x00
+    !*ok = . - 1u
+    {store} mov rcx, rdi
+}
+emit rcx_rdi
+    bind axis:
+    bind arg:
+{
+    {store} mov rcx, rdi
+}
+
+;   INVLPG 선형 주소 (recipe 13) — hr = seg.base + sc (sc: 0 RAX · 1 RDI) · hr 는 호스트 레지스터 (REX 는 hr ≥ 8 일 때만)
+emit lin_seg
+    bind axis: s{0,1}
+    bind arg:  hr: UINT8, sbase: INT32
+{
+#if hr >= 8
+    .byte 0x44
+#endif
+    .byte 0x8B
+#if sbase >= -128 && sbase <= 127
+    .byte %imm8{(UINT8)(0x45u | ((hr & 7u) << 3))}
+    .byte %imm8{(UINT8)sbase}
+#else
+    .byte %imm8{(UINT8)(0x85u | ((hr & 7u) << 3))}
+    .long %imm32{(UINT32)sbase}
+#endif
+#if hr >= 8
+    .byte 0x45
+#endif
+    .byte 0x8D
+#if (hr & 7) == 5
+    .byte %imm8{(UINT8)(0x44u | ((hr & 7u) << 3))}
+    .byte %imm8{(UINT8)(((s ? 7u : 0u) << 3) | (hr & 7u))}
+    .byte 0x00
+#else
+    .byte %imm8{(UINT8)(0x04u | ((hr & 7u) << 3))}
+    .byte %imm8{(UINT8)(((s ? 7u : 0u) << 3) | (hr & 7u))}
+#endif
+}
+
+; ── 꼴 몸의 손 바이트 조각 둘째 묶음 (jit_fast.inc 의 L_f9 · f23 · f42 · f44 · f45) — 이탈 원시 · 초인종 · 재료는 글루 ──
+cconst CR0OFF = JIT_CR0_OFF
+cconst CR4OFF = JIT_CR4_OFF
+cconst BUDGET = JIT_BUDGET_OFF
+;   레지스터 이름 표 — 색인은 jit_fast.inc 의 JM_* (RSI 0 · RDI 1 · R8 2 · R9 3 · R10 4 · R11 5)
+const Q64 = ['rsi', 'rdi', 'r8', 'r9', 'r10', 'r11']
+const D32 = ['esi', 'edi', 'r8d', 'r9d', 'r10d', 'r11d']
+const W16 = ['si', 'di', 'r8w', 'r9w', 'r10w', 'r11w']
+const B8  = ['sil', 'dil', 'r8b', 'r9b', 'r10b', 'r11b']
+const ALU = ['add', 'sub', 'cmp', 'or']
+
+;   mov d, s (64 비트 · 89 /r)
+emit mov64
+    bind axis: d{0,1,2,3,4,5}, s{0,1,2,3,4,5}
+    bind arg:
+{
+    {store} mov ${Q64[d]}, ${Q64[s]}
+}
+
+;   op rdi|edi|di|dil, s (폭 wk 0 = 1 · 1 = 2 · 2 = 4 — `op r, r/m` 꼴)
+emit alu_rdi
+    bind axis: op{0,1,2,3}, wk{0,1,2}, s{0,1,2,3,4,5}
+    bind arg:
+{
+#if wk == 2
+    {load} ${ALU[op]} edi, ${D32[s]}
+#elif wk == 1
+    {load} ${ALU[op]} di, ${W16[s]}
+#else
+    {load} ${ALU[op]} dil, ${B8[s]}
+#endif
+}
+
+;   and r32, imm32
+emit and_ri
+    bind axis: r{0,1,2,3,4,5}
+    bind arg:  imm: UINT32
+{
+    and ${D32[r]}, %imm32{imm}
+}
+
+;   r 0 확장 (b: 바이트 · 아니면 워드) — 32 비트로
+emit zx32
+    bind axis: r{0,1,2,3,4,5}, b{0,1}
+    bind arg:
+{
+#if b
+    movzx ${D32[r]}, ${B8[r]}
+#else
+    movzx ${D32[r]}, ${W16[r]}
+#endif
+}
+
+;   jcc rel32 전방 (자리 → *at)
+emit jcc_fwd
+    bind axis: cc{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}
+    bind arg:  at: UINT32 *
+{
+    .byte 0x0F, ${0x80 + cc}
+    .long 0
+    !*at = . - 4u
+}
+
+;   RDI → 칸 (폭 wk 0 = 1 · 1 = 2 · 2 = 8 · 변위는 disp8) — write-through
+emit st_rdi
+    bind axis: wk{0,1,2}
+    bind arg:  d: UINT8
+{
+#if wk == 2
+    {disp8} mov qword ptr [rbp + %imm8{d}], rdi
+#elif wk == 1
+    {disp8} mov word ptr [rbp + %imm8{d}], di
+#else
+    {disp8} mov byte ptr [rbp + %imm8{d}], dil
+#endif
+}
+
+;   f44 ARPL — 칸 RFLAGS 의 ZF 를 세우거나 (set) 지운다 (위 32 비트 0)
+emit zf_set
+    bind axis: set{0,1}
+    bind arg:
+{
+    {disp8} mov esi, dword ptr [rbp + ${RFL}]
+    {store} mov rdi, rsi
+#if set
+    or edi, %imm32{0x40u}
+#else
+    and edi, %imm32{0xFFFFFFBFu}
+#endif
+    {disp8} mov dword ptr [rbp + ${RFL}], edi
+    {disp8} mov dword ptr [rbp + ${RFL + 4}], %imm32{0u}
+}
+
+;   f23 CALL · RET — [esi = v] [; movzx esi, si] ; rip ← esi
+emit rip_set
+    bind axis: imm{0,1}, w2{0,1}
+    bind arg:  v: UINT32
+{
+#if imm
+    mov esi, %imm32{v}
+#endif
+#if w2
+    movzx esi, si
+#endif
+    @call rip_esi( | )
+}
+
+;   esi = imm32
+emit esi_imm
+    bind axis:
+    bind arg:  v: UINT32
+{
+    mov esi, %imm32{v}
+}
+
+;   f45 RDTSC (PE) — CR4.TSD 가 0 이면 통과 (자리 → *s0) · CPL 0 이면 통과 (자리 → *s1) · 폴트 갈래는 글루
+emit tsd_test
+    bind axis:
+    bind arg:  s0: UINT32 *, s1: UINT32 *
+{
+    mov r8d, dword ptr [rbp + ${CR4OFF}]
+    {store} mov rdi, r8
+    test edi, %imm32{4u}
+    .byte 0x0F, 0x84
+    .long 0
+    !*s0 = . - 4u
+    mov r9b, byte ptr [rbp + ${CPL}]
+    and r9d, %imm32{3u}
+    {store} mov rdi, r9
+    cmp edi, %imm32{0u}
+    .byte 0x0F, 0x84
+    .long 0
+    !*s1 = . - 4u
+}
+
+;   f45 CLTS — esi = 0 ; cr = CR0 ; r11 = cr & ~TS ; r10d = 0 ; call [rbp + WRCR 호출 칸] (cr: 0 = r8 · 1 = r9)
+emit clts
+    bind axis: r9{0,1}
+    bind arg:  disp: UINT32
+{
+    mov esi, %imm32{0u}
+#if r9
+    mov r9d, dword ptr [rbp + ${CR0OFF}]
+    {store} mov r11, r9
+#else
+    mov r8d, dword ptr [rbp + ${CR0OFF}]
+    {store} mov r11, r8
+#endif
+    and r11d, %imm32{0xFFFFFFF7u}
+    mov r10d, %imm32{0u}
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+}
+
+;   f9 §loop-self 머리 — (E)CX 를 겹 (spin_loop_value) 이 줄인다 · 0 이 아니면 s0 (초인종으로) · 0 이면 s1 (끝)
+emit spin_head
+    bind axis: cw2{0,1}
+    bind arg:  disp: UINT32, s0: UINT32 *, s1: UINT32 *
+{
+#if cw2
+    movzx esi, cx
+    mov r11d, %imm32{2u}
+#else
+    {store} mov esi, ecx
+    mov r11d, %imm32{4u}
+#endif
+    {disp32} call qword ptr [rbp + %imm32{disp}]
+    {store} mov rdi, rsi
+#if cw2
+    {store} mov cx, di
+    movzx esi, cx
+#else
+    {store} mov ecx, edi
+    {store} mov esi, ecx
+#endif
+    {store} mov rdi, rsi
+#if cw2
+    cmp di, %imm16{0u}
+#else
+    cmp edi, %imm32{0u}
+#endif
+    .byte 0x0F, 0x85
+    .long 0
+    !*s0 = . - 4u
+    .byte 0xE9
+    .long 0
+    !*s1 = . - 4u
+}
+
+;   f9 — 칸 RFLAGS.TF 가 서 있으면 나간다 (자리 → *at)
+emit tf_test
+    bind axis:
+    bind arg:  at: UINT32 *
+{
+    {disp8} mov esi, dword ptr [rbp + ${RFL}]
+    shr esi, 8
+    and esi, %imm32{1u}
+    test esi, esi
+    .byte 0x0F, 0x85
+    .long 0
+    !*at = . - 4u
+}
+
+;   f9 — 예산 (budget_left) 이 0 이 아니면 하나 센다 · 0 이면 jrcxz (자리 → *xz · ECX 는 ESI 에)
+emit spin_budget
+    bind axis:
+    bind arg:  xz: UINT32 *
+{
+    {store} mov esi, ecx
+    mov rcx, qword ptr [rbp + ${BUDGET}]
+    .byte 0xE3, 0x00
+    !*xz = . - 1u
+    {disp8} lea rcx, [rcx - 1]
+    mov qword ptr [rbp + ${BUDGET}], rcx
+    {store} mov ecx, esi
+}

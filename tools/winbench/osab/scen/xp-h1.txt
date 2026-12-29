@@ -1,0 +1,17 @@
+# XP probe scenario H1 J1 Y1 (12-10): file and CPU stages of xp.txt only (copy, 7-Zip a, 7-Zip b). Use with osab-probe.py.
+log logon
+sleep 20000
+marker ff00ff 1500
+log files
+run copy 900000 cmd /c xcopy C:\WINDOWS\Help C:\T\Help /e /i /q /y
+sleep 5000
+log zip
+run zip 1800000 C:\BENCH\7za\7za.exe a -mx5 -mmt1 C:\T\h.7z C:\T\Help
+sleep 5000
+log cpu
+run 7zb 2400000 cmd /c C:\BENCH\7za\7za.exe b -mmt1 > %D%\OSAB\7ZB.TXT
+sleep 5000
+log end
+marker 00ffff 1500
+sleep 2000
+poweroff

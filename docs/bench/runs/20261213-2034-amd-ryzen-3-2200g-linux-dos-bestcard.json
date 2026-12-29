@@ -1,0 +1,98 @@
+{
+ "name": "dos-bestcard",
+ "date": "20261213-2034",
+ "kind": "dos",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-44-generic",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "isolated": "3",
+  "governor": "performance",
+  "thp": "madvise",
+  "id": "amd-ryzen-3-2200g-linux",
+  "filled_later": "cores ram_gb thp"
+ },
+ "cond": {
+  "commit": "ef62797af",
+  "ini": "experiments/ini/msdoskr/trio64/bench.ini",
+  "qemu": "11.1.4",
+  "vmm_sha": "c2087defb188654c"
+ },
+ "raw": "bench-results/20261213-full/dos-bestcard (잰 PC 에만)",
+ "axes": {
+  "dosbox": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [591.8, 586.7, 581.1],
+    "doom2 fps ↑": [210.9, 210.6, 211.5],
+    "doom2d1 fps ↑": [178.7, 180.2, 178.7],
+    "heretic fps ↑": [370.7, 428.6, 428.6],
+    "pcpb fps ↑": [281.9, 283.9, 283.5],
+    "quake fps ↑": [154.8, 148.5, 150.7],
+    "quaked2 fps ↑": [160.6, 161.0, 159.8]
+   }
+  },
+  "ours-HV_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [587.2, 587.2, 587.2],
+    "doom2 fps ↑": [10.3, 10.3, 10.3],
+    "doom2d1 fps ↑": [11.2, 11.3, 11.2],
+    "heretic fps ↑": [2823.7, 2823.7, 2909.2],
+    "pcpb fps ↑": [2838.8, 2844.0, 2834.8],
+    "quake fps ↑": [1005.2, 1003.4, 949.6],
+    "quaked2 fps ↑": [977.3, 976.8, 976.4]
+   }
+  },
+  "ours-HYBRID": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [587.2, 587.2, 587.2],
+    "doom2 fps ↑": [312.3, 309.9, 312.3],
+    "doom2d1 fps ↑": [257.2, 258.7, 252.5],
+    "heretic fps ↑": [2743.0, 2666.8, 2743.0],
+    "pcpb fps ↑": [2847.9, 2843.3, 2847.0],
+    "quake fps ↑": [594.7, 616.9, 595.0],
+    "quaked2 fps ↑": [812.4, 746.8, 747.0]
+   }
+  },
+  "ours-JIT_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [965.7, 977.5, 969.6],
+    "doom2 fps ↑": [311.7, 313.0, 313.0],
+    "doom2d1 fps ↑": [255.6, 255.6, 255.6],
+    "heretic fps ↑": [1116.3, 1103.5, 1129.5],
+    "pcpb fps ↑": [1167.4, 1162.8, 1159.1],
+    "quake fps ↑": [232.3, 234.8, 235.7],
+    "quaked2 fps ↑": [237.1, 235.7, 236.3]
+   }
+  },
+  "qkvm": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [587.2, 587.2, 587.2],
+    "doom2 fps ↑": [8.8, 8.9, 8.9],
+    "doom2d1 fps ↑": [9.6, 9.5, 9.5],
+    "heretic fps ↑": [3428.8, 3428.8, 3555.7],
+    "pcpb fps ↑": [2856.8, 2859.4, 2857.9],
+    "quake fps ↑": [491.3, 491.1, 521.0],
+    "quaked2 fps ↑": [461.8, 448.6, 460.0]
+   }
+  },
+  "qtcg": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [98.3, 98.3, 103.4],
+    "doom2 fps ↑": [11.9, 11.8, 11.9],
+    "doom2d1 fps ↑": [12.8, 12.6, 12.9],
+    "heretic fps ↑": [62.7, 62.9, 61.7],
+    "pcpb fps ↑": [591.1, 592.8, 591.7],
+    "quake fps ↑": [63.6, 61.0, 63.7],
+    "quaked2 fps ↑": [68.2, 68.4, 68.3]
+   }
+  }
+ }
+}

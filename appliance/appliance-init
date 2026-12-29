@@ -1,0 +1,942 @@
+#!/bin/busybox sh
+# appliance-init — custom PID 1 for the thin-Linux appliance (DESIGN §2.1, 5b.1).
+#
+# The kernel execs this as PID 1.  It brings up the bare minimum, loads the KVM
+# modules the VMM needs (kvm/kvm-amd are =m in the host kernel), then runs the
+# VMM.  No systemd / service manager (§2.2) — just what's needed to hand off to
+# the VMM.  /dev is auto-populated (CONFIG_DEVTMPFS_MOUNT); evdev + i8042 are
+# builtin, so input works with no module load.  DRM display drivers (bochs/
+# virtio-gpu) are modules — loaded best-effort below; host_drm falls back to
+# headless if none.
+BB=/bin/busybox
+
+$BB mount -t proc     proc /proc 2>/dev/null
+$BB mount -t sysfs    sys  /sys  2>/dev/null
+$BB mount -t devtmpfs dev  /dev  2>/dev/null   # usually already auto-mounted (DEVTMPFS_MOUNT)
+$BB mkdir -p /dev/pts && $BB mount -t devpts devpts /dev/pts 2>/dev/null   # §mgr-term: the Manager's terminal (ui/ui_term.c)
+
+# Boot-timing instrumentation.  Every stamp also goes to /dev/kmsg so it lands on
+# the SAME axis as the kernel's own drm/fb messages, and the VMM's drm_dump_kmsg()
+# pulls it back into the exportable Host Log — on real HW make-install-dir --bare-metal strips
+# console=ttyS0 (no UART), so kmsg is the only channel that survives the handoff.
+# The value is /proc/uptime = seconds since KERNEL start, which is what makes
+# "kernel -> init -> VMM -> GPU probe" readable as one timeline: it decides
+# whether time-to-first-pixel is dominated by this script or by the GPU driver.
+stamp() {
+    read _up _ < /proc/uptime 2>/dev/null
+    echo "osa-init t=${_up}s $*" > /dev/kmsg 2>/dev/null
+    echo "[init] t=${_up}s $*"
+}
+stamp "pid1 start"
+# §no-linux-screen: which consoles the kernel prints to — on the screen there must be none
+# (console=ttynull on real hardware · ttyS0 on test images).
+echo "[init] consoles: $($BB cat /proc/consoles 2>/dev/null | $BB tr -s ' ' | $BB tr '\n' ';')"
+
+# Our appliance kernel (appliance/kernel) has KVM / DRM core / simpledrm / bochs /
+# virtio-gpu / evdev / storage builtin, so nothing on the path to the first pixel
+# needs a module.  (Any flat *.ko here — e.g. a host-kernel build — is still
+# loaded, in numbered dep order, so this /init works either way.)
+#
+# The GPU drivers are modules (their firmware is far too big for an initramfs), but
+# the MODULES themselves are in here — see gpu_probe_early below for why.
+for m in /lib/modules/*.ko; do
+    [ -f "$m" ] || continue
+    echo "[init] insmod $m"; $BB insmod "$m" 2>/dev/null
+done
+stamp "modules loaded"
+
+# §sata-bg (2026-12-17 user): start as soon as the INSTALL disk is there; the other disks are found in
+# the background.  $SATA_SCAN exists while the scan runs — whoever lists all disks (the VMM's
+# host-disk scan, host/disk_enum.c) waits for it to go.  insmod returns when every port was probed.
+# ignore_sss: probe the ports at once even where the firmware asks for staggered spin-up — else the
+# install disk waits behind the empty ports before it (0.31 s each).
+export SATA_SCAN=/run/osa-sata-scan
+$BB mkdir -p /run
+: > "$SATA_SCAN"
+(
+    $BB modprobe libahci ignore_sss=1 2>/dev/null
+    for m in ahci ata_piix pata_amd pata_oldpiix pata_sch; do $BB modprobe "$m" 2>/dev/null; done
+    # §ide-chips — a storage controller still without a driver: the IDE chips' own, then for any IDE controller left the
+    # generic one, as the firmware set it up.
+    no_driver() {       # no_driver <class glob>: is there one?
+        for d in /sys/bus/pci/devices/*; do
+            [ -e "$d/driver" ] && continue
+            case "$($BB cat "$d/class")" in $1) return 0 ;; esac
+        done
+        return 1
+    }
+    if no_driver '0x0101*' || no_driver '0x0104*' || no_driver '0x0106*' || no_driver '0x018*'; then
+        for m in /lib/modules/*/kernel/drivers/ata/pata_*.ko; do m=${m##*/}; $BB modprobe "${m%.ko}" 2>/dev/null; done
+        # Marvell 88SE61xx: with pata_marvell built, ahci leaves them to it — and it hands back a 6145 whose IDE port is unused
+        for d in /sys/bus/pci/devices/*; do
+            [ -e "$d/driver" ] || [ "$($BB cat "$d/vendor")" != 0x11ab ] && continue
+            echo 1 > /sys/module/ahci/parameters/marvell_enable
+            echo "${d##*/}" > /sys/bus/pci/drivers_probe
+        done 2>/dev/null
+        no_driver '0x0101*' && $BB modprobe ata_generic all_generic_ide=1 2>/dev/null
+        stamp "ide: $(for d in /sys/bus/pci/drivers/pata_*/0* /sys/bus/pci/drivers/ata_generic/0*; do [ -e "$d" ] && echo "$d"; done | $BB tr '\n' ' ')"
+    fi
+    $BB rm -f "$SATA_SCAN"
+    stamp "sata: every port probed"
+) &
+
+# ---- GPU, phase A: probe what needs nothing from the disk, right now ----------
+#
+# The display cannot be ours until a GPU driver has finished probing, and that
+# probe is slow: 1.4 s for i915 on Coffee Lake, of which 0.75 s is spent after it
+# has already destroyed the firmware framebuffer.  WHERE that window falls decides
+# what the user sees, and it is decided here.
+#
+# Builtin drivers probed during kernel init, finished around 1.7 s, and the VMM did
+# not start until 2.36 s — the boot-disk poll saw to that — so the display was
+# always ready before the first POST line was drawn.  Making the drivers modules on
+# META moved the probe behind that same poll, so it started 1.4 s LATER than the
+# VMM instead of earlier, and the POST ran to its third step before anything could
+# be shown.  The fix is not to make the probe faster; it is to put it back in front
+# of the poll, where it overlaps the wait instead of queueing behind it.
+#
+# Only drivers that need nothing from META may go here — the disk is not up yet.
+# That is i915 and only i915: its DMC firmware is 1.2 MB so it ships in this
+# initramfs, and it tolerates the file being absent anyway (verified in 6.12.93:
+# intel_dmc_init returns void and intel_display_driver_probe ignores it).  amdgpu,
+# nouveau and radeon each need tens of MB of blobs that only exist on META, and
+# they remove the firmware framebuffer BEFORE loading firmware
+# (amdgpu_device.c:4314, i915_driver.c:488, nouveau_drm.c:854) — probing one of
+# them early would kill the display and then fail, with nothing left to fall back
+# to.  They wait for gpu_bringup() after the mount.
+#
+# Backgrounded so the boot-disk poll below runs at the same time; that overlap is
+# the entire point.
+export GPU_PENDING=/run/osa-gpu-probed
+$BB mkdir -p /run
+$BB rm -f "$GPU_PENDING"
+. /etc/osa-gpu.sh          # osa_gpu_phase_a · gpu_bringup (appliance/osa-gpu.sh)
+# §mgr-no-gpu (2026-11-24 user): booting the OS Adapter Manager (osa.vol= without
+# osa.machine=) leaves the GPU alone — the Manager draws on the firmware's screen, so it
+# appears on the monitor the firmware and GRUB were on with no blank in between, and
+# the amdgpu firmware (OSAGPU.SQF) is not even read.  A machine it starts brings the
+# GPU up then (the VMM runs osa_gpu_all — OSA_GPU_DEFERRED); so does opening Settings ▸ This
+# Computer Only, which lists the monitors (§mgr-gpu-list).
+MGR_GPU_DEFER=
+_cl=" $($BB cat /proc/cmdline) "
+case "$_cl" in *" osa.vol="*) case "$_cl" in *"osa.machine="*) ;; *) MGR_GPU_DEFER=1 ;; esac ;; esac
+unset _cl
+if [ -n "$MGR_GPU_DEFER" ]; then
+    stamp "gpu: deferred (the Manager stays on the firmware screen)"
+else
+    osa_gpu_phase_a
+fi
+
+# Environment passthrough: `osaenv.NAME=VALUE` on the kernel cmdline becomes an
+# exported NAME=VALUE for the VMM.
+#
+# The VMM has a number of diagnostic switches that are plain getenv() reads --
+# POSTFX_GL=0 (turn OFF the GBM/EGL renderer and fall back to dumb-buffer + CPU
+# postfx; GL is the default since 2026-08-20),
+# POSTFX_VERIFY, DBG_CLASSES=DRM.  On the dev box those are trivial to set
+# (`prun start <ini> POSTFX_GL=0`); on the appliance there is no shell
+# between PID 1 and the VMM, so reaching them meant editing a source file and
+# re-flashing the media.  That round trip is the expensive one -- writing the
+# USB, walking to the machine, booting, reading the screen -- and it is the
+# reason several A/B tests during the GPU bring-up were proposed and then
+# abandoned as too costly.  A cmdline token costs one GRUB edit instead.
+#
+# Restricted to KVM_* and OSA_* names on purpose: the cmdline is not a
+# privilege boundary here, but silently letting it set PATH or LD_PRELOAD would
+# turn a diagnostic aid into a way to make the appliance behave in ways nothing
+# in the tree describes.
+for _tok in $($BB cat /proc/cmdline); do
+    case "$_tok" in
+        osaenv.*=*)
+            _kv=${_tok#osaenv.}
+            _k=${_kv%%=*}
+            _v=${_kv#*=}
+            # ★2차 필터를 두지 않는다 (통일, 2026-08-19).  전에는 여기서
+            # KVM_*/OSA_* 만 통과시켰는데, 그러면 «양쪽이 각자 아는 목록» 이
+            # 두 개가 되고 JIT_*·VGA_VR_*·TIMER_GRID 같은 접두어 없는 노브가
+            # Makefile 을 통과하고도 여기서 죽는다.  무엇을 실을지는 Makefile
+            # 의 DEV_RUN_ENV(= VMM 소스의 getenv 목록) 한 곳이 정한다.
+            #
+            # 남기는 것은 셸/로더 자체를 갈아엎는 이름뿐 — 이건 노브 목록이
+            # 아니라 안전장치다.
+            case "$_k" in
+                PATH|HOME|IFS|LD_*)
+                    echo "[init] cmdline env '$_k' refused (셸 환경 자체)"
+                    ;;
+                *)
+                    export "$_k=$_v"
+                    echo "[init] cmdline env: $_k=$_v"
+                    ;;
+            esac
+            ;;
+    esac
+done
+unset _tok _kv _k _v
+
+# ---- Install-folder boot (docs/platform/DESIGN-INSTALL-LAYOUT.md) -------------
+#
+# GRUB found the install folder on a HOST volume (NTFS · ext4 · exFAT · FAT —
+# whatever the computer already has) and loaded our kernel + initramfs from its
+# boot/ as plain files.  It tells us where that was:
+#   osa.vol=<fs UUID>  osa.dir=<install folder path on it>  osa.machine=<name>
+# and we mount that volume, bind the machine folder at /meta (META_MOUNT — the VMM
+# contract is unchanged) and point the shared assets (MESA · MIDI · GPU firmware)
+# at the install folder's boot/.  No partition of ours is involved.
+#
+# GRUB quotes an argument that contains a space ("osa.dir=/OS Adapter"), so a
+# value may arrive as "k=v", k="v" or k=v.
+cmdline_val() {
+    _c=" $($BB cat /proc/cmdline) "
+    _v=$(echo "$_c" | $BB sed -n "s/.* \"$1=\([^\"]*\)\" .*/\1/p")
+    [ -n "$_v" ] || _v=$(echo "$_c" | $BB sed -n "s/.* $1=\"\([^\"]*\)\" .*/\1/p")
+    [ -n "$_v" ] || _v=$(echo "$_c" | $BB sed -n "s/.* $1=\([^ \"]*\) .*/\1/p")
+    echo "$_v"
+}
+# fs_probe <dev> → "TYPE UUID" in the form blkid / GRUB `search --fs-uuid` print it
+# (ntfs: 16 hex · ext4: 8-4-4-4-12 · exfat/vfat: XXXX-XXXX), or nothing.
+_hex() { $BB dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null | $BB od -An -v -tx1 | $BB tr -d ' \n'; }
+_rev() { _r=; _s=$1; while [ -n "$_s" ]; do _t=${_s#??}; _r="${_s%"$_t"}$_r"; _s=$_t; done; echo "$_r"; }
+fs_probe() {
+    _oem=$($BB dd if="$1" bs=1 skip=3 count=8 2>/dev/null)
+    case "$_oem" in
+        "NTFS    ") echo "ntfs $(_rev "$(_hex "$1" 72 8)" | $BB tr a-f A-F)"; return ;;
+        "EXFAT   ") _u=$(_rev "$(_hex "$1" 100 4)" | $BB tr a-f A-F); echo "exfat ${_u%????}-${_u#????}"; return ;;
+    esac
+    if [ "$(_hex "$1" 1080 2)" = "53ef" ]; then
+        _u=$(_hex "$1" 1128 16)
+        echo "ext4 $(echo "$_u" | $BB sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/')"; return
+    fi
+    # btrfs: the superblock at 64 KiB — magic «_BHRfS_M» at +0x40, the fsid (GRUB's uuid) at +0x20
+    if [ "$($BB dd if="$1" bs=1 skip=65600 count=8 2>/dev/null)" = "_BHRfS_M" ]; then
+        _u=$(_hex "$1" 65568 16)
+        echo "btrfs $(echo "$_u" | $BB sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/')"; return
+    fi
+    if [ "$($BB dd if="$1" bs=1 skip=82 count=5 2>/dev/null)" = "FAT32" ]; then
+        _u=$(_rev "$(_hex "$1" 67 4)" | $BB tr a-f A-F); echo "vfat ${_u%????}-${_u#????}"; return
+    fi
+    case "$($BB dd if="$1" bs=1 skip=54 count=5 2>/dev/null)" in FAT1*)
+        _u=$(_rev "$(_hex "$1" 39 4)" | $BB tr a-f A-F); echo "vfat ${_u%????}-${_u#????}"; return ;;
+    esac
+}
+
+DISK=
+INSTALL_MODE=
+OSA_VOL=$(cmdline_val osa.vol)
+if [ -n "$OSA_VOL" ]; then
+    INSTALL_MODE=1
+    OSA_DIR=$(cmdline_val osa.dir)
+    OSA_MACHINE=$(cmdline_val osa.machine)
+    _want=$(echo "$OSA_VOL" | $BB tr a-f A-F)
+    echo "[init] install-folder boot: vol=$OSA_VOL dir='$OSA_DIR' machine='${OSA_MACHINE:-<Manager>}'"
+    # Same poll shape as the GUID search below (USB storage lands asynchronously).
+    VDEV= VTYPE= tries=0 waited_us=0
+    while [ -z "$VDEV" ] && [ "$waited_us" -lt 15000000 ]; do
+        for sb in /sys/class/block/*; do
+            name=${sb##*/}
+            case "$name" in loop*|ram*|zram*|dm-*|md*|sr*|fd*) continue ;; esac
+            [ -b "/dev/$name" ] || continue
+            set -- $(fs_probe "/dev/$name")
+            [ $# -eq 2 ] || continue
+            if [ "$(echo "$2" | $BB tr a-f A-F)" = "$_want" ]; then VDEV=/dev/$name; VTYPE=$1; break; fi
+        done
+        [ -n "$VDEV" ] && break
+        if [ "$waited_us" -lt 1000000 ]; then step=20000; else step=250000; fi
+        $BB usleep "$step"
+        waited_us=$((waited_us + step)); tries=$((tries + 1))
+    done
+    if [ -n "$VDEV" ]; then
+        # The whole disk that holds it is the host disk — hidden from the guest
+        # (vmm_attach_storage_host marks OS_ADAPTER_DISK when OSA_INSTALL_VOLUME is set).
+        _p=$($BB readlink -f "/sys/class/block/${VDEV#/dev/}")
+        _parent=${_p%/*}; _parent=${_parent##*/}
+        if [ -f "/sys/class/block/${VDEV#/dev/}/partition" ] && [ -b "/dev/$_parent" ]; then DISK=/dev/$_parent; else DISK=$VDEV; fi
+        export OSA_INSTALL_VOLUME=$VDEV
+        # §bm-install: started from a USB drive — its Manager can install onto the computer
+        case "$_p" in */usb*) export OSA_FROM_USB=1 ;; esac
+        echo "[init] install volume $VDEV ($VTYPE) on disk $DISK (tries=$tries)"
+    else
+        echo "[init] ★install volume UUID=$OSA_VOL not found after $((waited_us / 1000)) ms — no META, VMM runs degraded"
+    fi
+fi
+
+# Mount the install volume and bind the machine folder at /meta.  rw when we may:
+# a volume Windows left hibernated (Fast Startup · hibernate) must NOT be written —
+# Windows resumes from hiberfil.sys with its own idea of the volume and the two
+# views corrupt each other — and ntfs3 refuses rw on a dirty (unclean) volume.  So:
+# read-only first, look, then remount rw only if it is safe.  OSA_HOST_RO tells the
+# VMM (POST-screen notice) when we stayed read-only.
+install_mount() {
+    case "$VTYPE" in ntfs) _ft=ntfs3 ;; ext4) _ft=ext4 ;; exfat) _ft=exfat ;; vfat) _ft=vfat ;; btrfs) _ft=btrfs ;; *) _ft=auto ;; esac
+    $BB mkdir -p /host
+    # btrfs: the top-level subvolume (5) — GRUB's paths start there («/root/var/lib/…» on Fedora)
+    _mo=ro; [ "$_ft" = btrfs ] && _mo=ro,subvolid=5
+    if ! $BB mount -t "$_ft" -o "$_mo" "$VDEV" /host 2>/dev/null; then
+        echo "[init] ★cannot mount $VDEV ($_ft) even read-only"; return 1
+    fi
+    _ro=
+    if [ "$VTYPE" = ntfs ] && [ -f /host/hiberfil.sys ]; then
+        case "$($BB dd if=/host/hiberfil.sys bs=4 count=1 2>/dev/null | $BB tr A-Z a-z)" in
+            hibr|rstr) _ro="Windows is hibernated (Fast Startup) — in Windows, hold Shift and click Shut down" ;;
+        esac
+    fi
+    if [ -z "$_ro" ]; then
+        if ! $BB mount -o remount,rw /host 2>/dev/null; then
+            _why=$($BB dmesg 2>/dev/null | $BB grep -iE 'ntfs3|ext4|exfat|fat' | $BB tail -1 | $BB sed 's/^\[[^]]*\] *//' | $BB cut -c1-100)
+            case "$_why" in
+                *[Dd]irty*) _ro="the volume was not shut down cleanly (dirty) — let Windows check it (chkdsk), then hold Shift and click Shut down" ;;
+                *)          _ro="the volume refused read-write: $_why" ;;
+            esac
+        fi
+    fi
+    if [ -n "$_ro" ]; then
+        export OSA_HOST_RO="$_ro"
+        stamp "install volume $VDEV mounted READ-ONLY: $_ro"
+    else
+        stamp "install volume $VDEV mounted rw ($_ft) -> /host"
+    fi
+    INSTALL="/host${OSA_DIR}"
+    if [ ! -d "$INSTALL/machines" ]; then
+        echo "[init] ★no machines/ in the install folder '$INSTALL'"; return 1
+    fi
+    # §self-update: «OS Adapter Manager (previous version)» boots boot.old/ — its assets too
+    _bd=$(cmdline_val osa.bootdir)
+    case "$_bd" in boot.old) BOOTD="$INSTALL/boot.old" ;; *) BOOTD="$INSTALL/boot" ;; esac
+    # a 2026-12-17 install: the kernel + initramfs came off the ESP and the folder is another volume, so an update cut by a
+    # power loss can leave the two out of step: the version that names this very initramfs is the one to run
+    _k=$(cmdline_val osa.initrd)
+    case "$_k" in initramfs-*)
+        for _bd in "$BOOTD" "$INSTALL/boot" "$INSTALL/boot.old" "$INSTALL/boot.new"; do
+            $BB grep -qxF "$_k" "$_bd/KERNEL" 2>/dev/null || continue
+            [ "$_bd" = "$BOOTD" ] || stamp "boot-place: $_k belongs to ${_bd##*/}/"
+            BOOTD=$_bd; break
+        done ;;
+    esac
+    export OSA_ASSETS="$BOOTD"
+    $BB mkdir -p /meta
+    if [ -n "$OSA_MACHINE" ] && [ ! -d "$INSTALL/machines/$OSA_MACHINE" ]; then
+        # deleted on the host OS: the boot menu keeps the name until the Manager writes it anew, and its first
+        # entry starts by itself — a VMM without a machine would be a black screen for good
+        stamp "machine '$OSA_MACHINE' is not there any more: the Manager"
+        OSA_MACHINE=
+    fi
+    if [ -z "$OSA_MACHINE" ]; then
+        # No machine named = OS Adapter Manager (GRUB's first entry — a fresh install has
+        # nothing else).  Its own folder is manager/ (bound at /meta like a machine folder,
+        # so OSAENV · TRAP work the same); a machine it starts re-execs the VMM with that
+        # machine folder as META_MOUNT (ui_manager.c).  A read-only volume that has no
+        # manager/ yet: /meta stays the empty RAM directory.
+        $BB mkdir -p "$INSTALL/manager" 2>/dev/null
+        [ -d "$INSTALL/manager" ] && $BB mount --bind "$INSTALL/manager" /meta
+        export OSA_MANAGER=1
+        export OSA_INSTALL="$INSTALL"
+        export OSA_INSTALL_LABEL="${OSA_DIR:-/} on ${VDEV#/dev/} ($VTYPE)"
+        export META_MOUNT=/meta
+        stamp "OS Adapter Manager (install folder $INSTALL)"
+        return 0
+    fi
+    _md="$INSTALL/machines/$OSA_MACHINE"
+    [ -n "$OSA_MACHINE" ] && [ -d "$_md" ] || { echo "[init] ★machine '$OSA_MACHINE' not found in $INSTALL/machines"; return 1; }
+    $BB mount --bind "$_md" /meta || { echo "[init] ★bind $_md -> /meta failed"; return 1; }
+    export META_MOUNT=/meta
+    # The shared disk pool (DESIGN-INSTALL-LAYOUT.md §머신 = 설정 · 디스크 = 공유 풀): every
+    # machine's hard disk images live in the install folder's disks/, not in its own folder.
+    export OSA_POOL="$INSTALL/disks"
+    # The computer layer (config/host_cfg.h · DESIGN-SETUP-LAYOUT.md §4.1): this computer's
+    # file is in the install folder's manager/hosts/ — a machine's (auto) monitor / sound
+    # device and the app policies come from it.
+    export OSA_INSTALL="$INSTALL"
+    export OSA_MACHINE
+    stamp "machine folder '$OSA_MACHINE' -> /meta (disk pool: $OSA_POOL · assets: $BOOTD)"
+    return 0
+}
+
+# (Until 2026-11-13 the boot disk was picked by a GPT disk-GUID baked into grub.cfg and
+# carried our META + Data partitions.  There is no partition of ours any more — the
+# install volume, found by its filesystem UUID above, is the whole story.)
+[ -n "$INSTALL_MODE" ] || echo "[init] ★no osa.vol= on the kernel cmdline — not booted through an install folder's machines.cfg; the VMM runs without a machine"
+echo "[init] boot disk = ${DISK:-<none>}"
+export OS_ADAPTER_DISK="$DISK"
+
+# Guest ACPI S3 really suspends this box (reset.c host_enter_s3).  Only the
+# appliance sets it — a dev run must never put the developer's workstation to sleep.
+export OS_ADAPTER_REAL_HOST_SLEEP=1
+
+# The VMM runs on a host it owns (not a box runner on someone's OS): host-wide tuning that needs
+# root and would be wrong on a shared workstation is gated on this (cpu_pin.c §se-off).
+export OSA_APPLIANCE=1
+
+# Media overlay (docs/platform/DESIGN-MEDIA-LIBRARY.md §붙이는 규칙 Ⓓ): guest writes into an
+# image inserted from a picker-only library disk (new-qemu: virtio serial OSADAPTER_DISCARD +
+# readonly drive) land here, never in the disk.  RAM (the initramfs root): it outlives a guest
+# reset — that is a VMM re-exec, same kernel, environ kept — and is gone when the appliance
+# stops, which is exactly the dev-box's «reset at open».  No KEEP across appliance runs.
+# On real hardware nothing is tagged discard, so nothing ever writes here.
+export OSA_MEDIA_OVERLAY_DIR=/run/osa-overlay
+$BB mkdir -p "$OSA_MEDIA_OVERLAY_DIR"
+
+# The machine folder (install_mount below, /meta = META_MOUNT): the VMM reaches its
+# config / CMOS / snapshots / screenshots, and the guest's disk images in the install
+# folder's pool (disks/ = $OSA_POOL, docs/platform/DESIGN-INSTALL-LAYOUT.md) through the kernel's own driver for
+# the host volume + POSIX (DESIGN-META-KERNEL-FS.md).  PID 1 = root, so these are
+# plain mounts — no auto-mounter, no privilege dance.  The ESP stays unmounted.
+# The volume poll above can carry most of the pre-VMM time on a slow USB.
+stamp "boot disk resolved: ${DISK:-<none>} (tries=${tries:-0}, waited=${waited_us:-0}us)"
+
+# ---- Block readahead on the boot disk (OSA_READ_AHEAD_KB) --------------------
+#
+# Measured on hardware 2026-08-20: the GL prepare worker's Mesa dlopen reads
+# 79.3 MB from disk in ~3.0 s = 26 MB/s, a fifth of what this SATA spindle does
+# sequentially.  It is not throughput-bound — it is mmap demand paging, 4 KB at a
+# time, across /meta/MESA (libgallium + the touched parts of libLLVM), and the
+# head keeps moving.  `rchar=352 KB` next to `read_bytes=81 MB` in that same log
+# line is the signature: almost nothing came through read(2), it is all faults.
+#
+# The mmap fault path uses the block device's readahead window, so widening it
+# makes one fault pull a larger contiguous run.  ★It reads no extra bytes of
+# file data we did not want — it just asks for them in fewer, bigger requests.
+# (fadvise(WILLNEED) is the other lever and it is NOT free: it would pull whole
+# files, and only 79 MB of that 217 MB closure is ever touched.)
+#
+# Boot disk only.  The other disks carry the guest's passthrough volumes and the
+# host-disk enumeration's small metadata reads, where a wide window buys nothing
+# and wastes bandwidth.
+#
+# Off unless asked: set it from GRUB (ESC -> `e`) as
+# `osaenv.OSA_READ_AHEAD_KB=1024`, the same cmdline channel OSA_NO_GPU uses.
+# Leaving it unset keeps the kernel default (128 KB), so one burn gives both A/B
+# arms -- which is the point, since a bare-metal round trip is the expensive part.
+if [ -n "$DISK" ] && [ -n "${OSA_READ_AHEAD_KB:-}" ]; then
+    _rq="/sys/block/${DISK#/dev/}/queue/read_ahead_kb"
+    if [ -w "$_rq" ]; then
+        read _ra_old < "$_rq" 2>/dev/null || _ra_old="?"
+        echo "$OSA_READ_AHEAD_KB" > "$_rq" 2>/dev/null
+        read _ra_new < "$_rq" 2>/dev/null || _ra_new="?"
+        stamp "readahead ${DISK#/dev/}: ${_ra_old} KB -> ${_ra_new} KB"
+    else
+        stamp "readahead: $_rq not writable — left at kernel default"
+    fi
+fi
+
+# The shared assets (MESA · MIDI · OSAGPU.SQF) live in the install folder's boot/
+# (install_mount sets BOOTD); the machine's own files (OSAENV · TRAP · …) under /meta.
+BOOTD=
+META_OK=
+if [ -n "$INSTALL_MODE" ] && [ -n "$VDEV" ] && install_mount; then META_OK=1; fi
+
+# §owner (2026-11-25 user) — the install folder belongs to the user who installed it (osa-install gives
+# it to them), so OS Adapter Manager on their desktop (§remote) may edit it.  We run as root: what we
+# wrote (CMOS · snapshots · a new machine · its disk) goes back to the folder's owner — before the power
+# goes, and at start for a session that never got there (power cut).  A root-owned folder (an install
+# from before) and volumes with no Unix owners (NTFS · exFAT · FAT) are left alone.
+give_back() {
+    [ -n "$META_OK" ] && [ -z "$OSA_HOST_RO" ] && [ -d "$INSTALL" ] || return 0
+    _own=$($BB stat -c '%u:%g' "$INSTALL" 2>/dev/null)
+    case "$_own" in ""|0:*) return 0 ;; esac
+    $BB find "$INSTALL" -xdev -user 0 -exec $BB chown -h "$_own" {} + 2>/dev/null
+    stamp "install folder: root-written files back to $_own"
+}
+give_back
+[ -n "$META_OK" ] && stamp "OS Adapter $($BB cat "$BOOTD/VERSION" 2>/dev/null || echo '(no VERSION)') (install folder ${BOOTD##*/}/)"
+
+# §win-boot-order — a «GRUB first» install from Windows (our ESP grub.cfg has the Windows entry: OS Adapter's GRUB
+# starts Windows) on a computer whose Windows drive got BitLocker AFTER the install (the installer refuses it before):
+# Windows then seals its key to the path through GRUB, and asks for the recovery key whenever the firmware starts it
+# directly instead (a Windows update reordering the boot entries) — measured 2026-11-25 (DESIGN-INSTALL-LAYOUT.md).
+# The Manager says so (OSA_NOTICE).  Only looks: the ESP is mounted read-only for one file; a BitLocker volume = its
+# first sector's «-FVE-FS-», on the ESP's disk (Windows' own drive — a data drive's key is not sealed to the boot).
+esp_find() {
+    _esp=; _first=
+    $BB mkdir -p /esp
+    for sb in /sys/class/block/*; do
+        name=${sb##*/}
+        case "$name" in loop*|ram*|zram*|sr*|fd*) continue ;; esac
+        [ -f "$sb/partition" ] || continue
+        set -- $(fs_probe "/dev/$name")
+        [ "$1" = vfat ] || continue
+        $BB mount -t vfat -o ro "/dev/$name" /esp 2>/dev/null || continue
+        [ -f /esp/EFI/OSAdapter/grub.cfg ] && { _esp=$name; $BB grep -q '^menuentry "Windows"' /esp/EFI/OSAdapter/grub.cfg && _first=1; }
+        $BB umount /esp
+        [ -n "$_esp" ] && break
+    done
+}
+bitlocker_behind_grub() {
+    esp_find
+    # not on a disk that is here yet: look once more when the SATA scan is over (§sata-bg) — only where
+    # Windows can have installed us: not a Linux volume, not a USB stick
+    _w=1
+    case "$VTYPE" in ext4|btrfs) _w= ;; esac
+    case "$($BB readlink -f "/sys/class/block/${VDEV#/dev/}")" in */usb*) _w= ;; esac
+    if [ -n "$_w" ] && [ -z "$_esp" ] && [ -e "$SATA_SCAN" ]; then
+        _n=0; while [ -e "$SATA_SCAN" ] && [ "$_n" -lt 250 ]; do $BB usleep 20000; _n=$((_n + 1)); done
+        esp_find
+    fi
+    [ -n "$_first" ] || return 1
+    _disk=$($BB basename "$($BB dirname "$($BB readlink -f "/sys/class/block/$_esp")")")
+    for sb in /sys/class/block/$_disk/$_disk*; do
+        [ -f "$sb/partition" ] || continue
+        [ "$($BB dd if="/dev/${sb##*/}" bs=1 skip=3 count=8 2>/dev/null)" = "-FVE-FS-" ] && { BL_DEV=${sb##*/}; return 0; }
+    done
+    return 1
+}
+if [ -z "$OSA_NOTICE" ] && bitlocker_behind_grub; then
+    stamp "win-boot-order: ★BitLocker on $BL_DEV behind a GRUB-first Windows entry"
+    export OSA_NOTICE="Windows' drive is now BitLocker-encrypted and starts through OS Adapter's GRUB: if the boot order changes, Windows will ask for its recovery key.  Reinstall OS Adapter with \"Keep the boot order\" to avoid it."
+fi
+# §mok: the installer set MokTimeout to -1 so the enrolment screen waits for the user (a whole-computer
+# setting) and noted the value it had — put it back once the enrolment is done (DESIGN-SELF-UPDATE.md)
+if [ -n "$META_OK" ] && [ -z "$OSA_HOST_RO" ] && [ -f "$INSTALL/manager/MOKTIMEOUT.TXT" ]; then
+    $BB mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+    stamp "mok-timeout: $(/usr/bin/osa-install mok-timeout-restore --dir "$INSTALL" 2>&1)"
+fi
+if [ -n "$META_OK" ]; then
+        # Name the class-trace port nodes that actually exist.  LOG_FILE
+        # points at one of these, and devtmpfs is writable — so a wrong path is
+        # not an error, it silently becomes a regular file in RAM and the trace
+        # goes nowhere the host can see it (measured 2026-08-13, exactly that).
+        stamp "virtio-serial ports: $($BB ls -d /dev/vport* /dev/hvc* 2>/dev/null | tr '\n' ' ')"
+
+        # Diagnostic env handed in through META, one NAME=VALUE per line.
+        #
+        # The cmdline channel above (osaenv.*) cannot be reached by a harness:
+        # it is baked into machines.cfg at image build time, so setting a knob for
+        # one run meant a rebuild.  tools/qrun.sh writes this file into the
+        # machine folder on the image instead (tools/vol-file.sh), which is why `qrun start <ini> VAR=val` now
+        # reaches the VMM.  It used to hand those to `env` in front of
+        # run-disk-qemu.sh, which set them on the OUTER QEMU process — the VMM
+        # runs inside the guest and never saw them, so documented A/B switches
+        # (POSTFX_GL, POST_WARMUP_MS) silently did nothing.
+        #
+        # Same KVM_*/OSA_* allowlist as the cmdline, and the cmdline wins on a
+        # collision: it is the more deliberate channel of the two.
+        if [ -f /meta/OSAENV ]; then
+            while IFS= read -r _line || [ -n "$_line" ]; do
+                case "$_line" in ''|\#*) continue ;; esac
+                case "$_line" in *=*) ;; *) continue ;; esac
+                _k=${_line%%=*}; _v=${_line#*=}
+                # 위 cmdline 채널과 «같은» 규칙이어야 한다.  두 채널이 각자
+                # 필터를 들고 있으면 노브가 한쪽으로만 닿는다 (통일 2026-08-19).
+                case "$_k" in
+                    PATH|HOME|IFS|LD_*)
+                        echo "[init] meta env '$_k' refused (셸 환경 자체)" ;;
+                    *)
+                        eval "_cur=\${$_k:-}"
+                        if [ -n "$_cur" ]; then
+                            echo "[init] meta env: $_k already set from cmdline — keeping"
+                        else
+                            export "$_k=$_v"
+                            echo "[init] meta env: $_k=$_v"
+                        fi
+                        ;;
+                esac
+            done < /meta/OSAENV
+            unset _line _k _v _cur
+        fi
+
+        # ★Must come AFTER the OSAENV loop — that is where OSA_TRACE_FILE
+        # arrives.  (It was above it once, and the block simply never fired.)
+        #
+        # OSA_TRACE_FILE (host side, run-disk-qemu.sh) means "a class-trace port
+        # was attached".  Resolve the GUEST node here rather than making the
+        # caller name it: the index is the virtio bus number and it is NOT
+        # stable — the appliance's virtio-blk disks take the low ones, so the
+        # port came up as /dev/vport2p1 where /dev/vport0p1 is the obvious guess.
+        # Guessing wrong is silent: devtmpfs is writable, so the VMM's fopen
+        # creates a regular file in RAM and the host sees an empty trace.
+        # An explicit LOG_FILE still wins.
+        if [ -n "$OSA_TRACE_FILE" ] && [ -z "$LOG_FILE" ]; then
+            for _p in /dev/vport*p1; do
+                [ -c "$_p" ] || continue
+                export LOG_FILE="$_p"
+                stamp "class-trace port -> $_p (host file $OSA_TRACE_FILE)"
+                break
+            done
+            [ -n "$LOG_FILE" ] || stamp "WARN: OSA_TRACE_FILE set but no /dev/vport*p1 — trace stays on the console"
+            unset _p
+        fi
+
+        # Real-HW GPU drivers + their firmware (tools/stage-gpu.sh), attached
+        # from META now that it is mounted.
+        #
+        # This is the whole reason the drivers are =m.  amdgpu will not initialise
+        # without its blobs, nouveau needs per-chipset ones, and the set covering
+        # every GPU family we claim to support is ~145 MB — an initramfs carries
+        # that in RAM for the entire session to use one machine's worth of it.
+        #
+        # None of this is on the path to the first pixel: that is the builtin
+        # simpledrm/bochs device the VMM acquires in phase 1, and the promote to
+        # the real GPU is asynchronous (host_drm waits, then gives up to CPU
+        # postfx after 4 s).  So a failure anywhere below costs the accelerated
+        # path, never the screen — every step is best-effort on purpose.
+        # OSA_NO_GPU=1 (kernel cmdline osaenv.OSA_NO_GPU=1, or a line in
+        # /meta/OSAENV) skips all of this and leaves the machine on the firmware
+        # framebuffer.
+        #
+        # It exists for the one failure this script cannot undo.  A driver that
+        # loads claims the GPU's PCI aperture, and the kernel then removes the
+        # firmware's simpledrm device — so if that driver turns out not to be able
+        # to drive the display, the fallback the VMM would use is already gone and
+        # there is no screen at all.  A driver that fails to LOAD (no firmware,
+        # unsupported part) never claims the aperture and is harmless; it is only
+        # the load-then-fail case that hurts, and it hurts on hardware we cannot
+        # test in advance.  Without a knob the only way out would be re-writing the
+        # install media on another machine.
+        # ---- GPU, phase B: the drivers that needed the disk ----------------------
+        # i915 already went in phase A, before the boot-disk poll.  These three could
+        # not: their firmware is tens of MB and only exists on META, and each removes
+        # the firmware framebuffer before it loads any of it, so probing one without
+        # its blobs would take the screen and then fail with nothing to fall back to.
+        #
+        # Every exit here must release the VMM's wait (gpu_probed_done), or it sits
+        # on a dark screen for the full 10 s bound waiting for drivers that are never
+        # coming.
+        # (phase B — gpu_bringup — lives in /etc/osa-gpu.sh with phase A.)
+        if [ -n "$MGR_GPU_DEFER" ]; then
+            export OSA_GPU_DEFERRED=1
+            : > "$GPU_PENDING" 2>/dev/null      # no driver is coming: the firmware device is final
+            echo "[init] gpu: deferred — a machine started from the Manager brings the GPU up"
+        else
+            gpu_bringup
+        fi
+
+        # Mesa's dlopen half lives on META (tools/stage-mesa.sh), not in the
+        # initramfs, so it costs disk instead of RAM.  Both variables must be set
+        # BEFORE exec: glibc parses LD_LIBRARY_PATH once at process start, so the
+        # VMM cannot add it later and have dlopen honour it.
+        #
+        #   LD_LIBRARY_PATH   libgallium / libEGL_mesa — resolved by ld.so when
+        #                     a dlopen'd module names them
+        #   LIBGL_DRIVERS_PATH  where Mesa looks for <driver>_dri.so
+        #   GBM_BACKENDS_PATH   where libgbm looks for its backend.  Without it
+        #                     gbm_create_device() fails outright, which is
+        #                     exactly what real hardware reported the first time
+        #                     ("[drmgl] gbm_create_device failed") — libgbm
+        #                     defaults to a compiled-in /usr/lib path we do not
+        #                     have here.
+        #   __EGL_VENDOR_LIBRARY_DIRS  libEGL.so.1 is glvnd's dispatcher, not
+        #                     Mesa; it reads the vendor JSON from here and then
+        #                     dlopens the libEGL_mesa.so.0 the JSON names.
+        #
+        # These last three are read by the libraries themselves, but
+        # LD_LIBRARY_PATH is read by glibc ONCE at process start — which is why
+        # all of this has to happen before exec and cannot be done by the VMM.
+        #
+        # Absent or incomplete = GL init fails = CPU postfx.  That is a
+        # supported configuration, so this is deliberately not fatal.
+        # §avlib: the video-capture libraries (FFmpeg · x264 · libFLAC) are dlopened when a
+        # recording starts — staged in boot/FFMPEG (tools/stage-ffmpeg.sh), not in this
+        # initramfs.  Absent = no video capture, nothing else.
+        if [ -d "$BOOTD/FFMPEG" ]; then
+            export LD_LIBRARY_PATH="$BOOTD/FFMPEG${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            echo "[init] FFmpeg: $BOOTD/FFMPEG (video capture available)"
+        fi
+        # X2: the Glide pass-through host library (OpenGLide · tools/stage-glide.sh) — glidept.c dlopens
+        # libglide2x.so by soname.  Draws through boot/MESA's EGL.  Absent = no Glide pass-through, nothing else.
+        if [ -d "$BOOTD/GLIDE" ]; then
+            export LD_LIBRARY_PATH="$BOOTD/GLIDE${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            echo "[init] Glide pass-through: $BOOTD/GLIDE"
+        fi
+        if [ -d "$BOOTD/MESA" ]; then
+            export LD_LIBRARY_PATH="$BOOTD/MESA${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            export LIBGL_DRIVERS_PATH="$BOOTD/MESA/dri"
+            export GBM_BACKENDS_PATH="$BOOTD/MESA/gbm"
+            export __EGL_VENDOR_LIBRARY_DIRS="$BOOTD/MESA/glvnd/egl_vendor.d"
+            export DRIRC_CONFIGDIR="$BOOTD/MESA/drirc.d"
+            echo "[init] Mesa: $BOOTD/MESA (GPU postfx available)"
+        else
+            echo "[init] no $BOOTD/MESA — GPU postfx unavailable, CPU postfx"
+        fi
+
+        # The MPU-401's GM synthesiser (tools/stage-midi.sh).  Same split and
+        # the same reason as Mesa above: the VMM dlopens libfluidsynth by
+        # SONAME, so it is not in the initramfs ldd closure, and the ~39 MB
+        # SoundFont beside it must not be RAM-resident either.
+        #
+        # LD_LIBRARY_PATH is what makes the dlopen resolve, and glibc reads it
+        # ONCE at process start — so like Mesa's, this has to be exported
+        # before exec and cannot be done by the VMM itself.  The SoundFont
+        # needs no variable: midi_fluid.c already looks in $META_MOUNT/MIDI.
+        #
+        # Absent = the MIDI port answers every probe and stays silent, which is
+        # what an SB16 with nothing on its MIDI socket does.  Not fatal.
+        if [ -d "$BOOTD/MIDI" ]; then
+            export LD_LIBRARY_PATH="$BOOTD/MIDI${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            echo "[init] MIDI synth: $BOOTD/MIDI"
+        else
+            echo "[init] no $BOOTD/MIDI — MPU-401 port present but silent"
+        fi
+
+        # §lib-ram (2026-12-17): the libraries in this initramfs come first.  The folders above carry their
+        # own copies of some the VMM itself is linked with (libdrm · libfreetype · …) and LD_LIBRARY_PATH
+        # goes before the default path, so the VMM's start read them off the disk: 0.4 s on a hard disk.
+        [ -z "$LD_LIBRARY_PATH" ] || export LD_LIBRARY_PATH="/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH"
+fi
+
+# No META (no disk found, or the mount failed) means phase B never ran and its
+# firmware never arrived.  Say so now: the VMM is waiting on this marker before it
+# will touch the firmware framebuffer, and without it that wait runs out its full
+# bound on a dark screen for drivers that are not coming.  Whatever phase A bound
+# is still there and still preferred; this only ends the waiting.
+if [ ! -e "$GPU_PENDING" ] && [ -z "${DISK:-}" -o ! -d /gpu ]; then
+    : > "$GPU_PENDING" 2>/dev/null
+    echo "[init] gpu: no META-backed drivers to wait for — releasing the display wait"
+fi
+
+# Host disks: nothing to pass.  KVM_HOST_DISKS stays unset here, and the VMM
+# reads that as «this is the machine» and registers every block device under
+# /sys/block (host_disk_enumerate_kernel) — the boot disk is skipped (already
+# registered).  Which of them reach the guest is META's TOPOLOGY/SETUP, not this.
+# Under new-qemu the ini's extra disks arrive as virtio-blk; virtio has no USB
+# transport, so the ini's ":usb" intent rides the virtio serial OSADAPTER_USB
+# (/sys/block/<dev>/serial) that run-disk-qemu sets and host_disk_enum.c reads.
+
+# Real appliance runs unbounded (KVM_RUN_SECS=0 = no watchdog); the headless
+# bring-up test passes kvm_run_secs=N on the kernel cmdline to bound it.
+secs=$($BB sed -n 's/.*kvm_run_secs=\([0-9]*\).*/\1/p' /proc/cmdline)
+# A META/OSAENV value (qrun `KVM_RUN_SECS=N`) was exported above — keep it when
+# the cmdline has none: a self-timed exit is how a run powers off cleanly, so
+# files the VMM wrote to /meta (JIT_RECORD) reach the image.
+export KVM_RUN_SECS="${secs:-${KVM_RUN_SECS:-0}}"
+
+# JIT-budget bisection (JIT_BUDGET): run N guest instructions on the
+# JIT, then switch PERMANENTLY to the hypervisor.  Binary-search N to localize a
+# silent corrupting instruction the oracle can't catch — completes => corruptor is
+# AFTER N, stays broken => AT/before N.  Accept it from the cmdline (direct-kernel
+# boots) OR /meta/JITBUDGET (GRUB boots can't vary the cmdline, so the bisection
+# driver rewrites this META file between runs).
+bud=$($BB sed -n 's/.*jit_budget=\([0-9]*\).*/\1/p' /proc/cmdline)
+[ -z "$bud" ] && [ -f /meta/JITBUDGET ] && bud="$($BB cat /meta/JITBUDGET 2>/dev/null)"
+[ -n "$bud" ] && export JIT_BUDGET="$bud" && echo "[init] jit budget = $bud"
+
+# /meta/TRAP => unified trap spec (docs/debug/DESIGN-TRAP.md); appliance-init exports TRAP.
+# e.g. resume/con holds the guest at the debug console right after a snapshot load
+# (deterministic profiling time origin — the former BREAK_AT_RESUME).
+# eip:<cs>:<ip>[:<after>]/irq<N> replaces the former /meta/INJECT* files.
+[ -f /meta/TRAP ] && export TRAP="$($BB cat /meta/TRAP 2>/dev/null)" && echo "[init] TRAP=$TRAP"
+
+# ---- host networking: bring the wired link up, in the background -------------
+#
+# ★이것이 «우리 앱에 대한 인터넷 제공» 의 전부다.  게스트가 보는 카드는 백엔드가
+# 무엇이든 항상 NE2000 이고(호스트 NIC 과 게스트 NIC 은 독립 — USB 마우스를 PS/2 로
+# 보여주는 것과 같다), 그 NE2000 의 백엔드인 libslirp 은 **이 호스트의 소켓**으로
+# 나간다.  그러니 여기서 인터페이스가 안 올라오면 게스트는 DHCP·ARP 까지 완벽하게
+# 되고(libslirp 이 자기가 답한다) 바깥으로 나가는 것만 전부 죽는다 — 2026-08-22 에
+# 실제로 그 모양으로 나왔다: Win95 가 10.0.2.15 를 받고 `ping 10.0.2.2` 는 4/4 인데
+# `ping example.com` 은 이름조차 못 푼다.
+#
+# ★**백그라운드다.**  GPU 프로브와 같은 이유 — 링크를 기다리느라 부팅을 붙잡으면
+# 랜선이 안 꽂힌 기계에서 그대로 time-to-first-pixel 비용이 된다(§불변: 전원 켜면
+# 즉시 POST).  같은 이유로 커널의 `ip=dhcp`(IP_PNP)를 쓰지 않는다 — 그건 init 이
+# 돌기도 전에 부팅을 세운다.  드라이버는 빌트인이라 META 마운트에 의존하지 않으므로
+# 이 블록은 디스크 탐색 성공 여부와 **무관하게** 돈다.
+net_bringup() {
+    (
+        # ★기록은 **세 채널 모두**로 간다.  실기에서 이게 왜 중요한지는 비싸게 배웠다
+        #   (2026-08-22): 콘솔은 fbcon unbind 로 사라지고, kmsg 는 VMM 이 «첫 디스플레이
+        #   획득 시점에 한 번» 만 덤프하는데 그건 t≈2.5 s 라 DHCP 가 끝나기 전이다.
+        #   그래서 실기 로그(LOG001.TXT)에 이 블록의 결과가 **한 줄도 없었다** —
+        #   실패했는지 성공했는지조차 알 수 없었다.  META 파일만이 전원을 내린 뒤에도
+        #   남고, 사용자가 USB 를 꽂아 읽을 수 있다.
+        NETLOG=/meta/NETINIT.TXT
+        [ -d /meta ] || NETLOG=/dev/null
+        : > "$NETLOG" 2>/dev/null
+        nl() {
+            read _u _ < /proc/uptime 2>/dev/null
+            echo "t=${_u}s $*" >> "$NETLOG" 2>/dev/null
+            echo "osa-init net: $*" > /dev/kmsg 2>/dev/null
+            echo "[init] net: $*"
+        }
+        ifs_now() {
+            _l=
+            for _i in /sys/class/net/*; do
+                _n=${_i##*/}
+                [ -e "$_i" ] || continue
+                # ★**실제 장치만** 고른다.  `$_i/device` 심볼릭 링크는 PCI/USB 노드를
+                #   가리키므로 진짜 카드에만 있다.  이름으로 `lo` 만 걸러내면 안 된다 —
+                #   커널이 `sit0`(IPv6-in-IPv4 터널) 같은 의사 인터페이스를 만들고,
+                #   그것들은 가상이라 **캐리어를 즉시 1 로 보고한다**.  그러면 아래
+                #   캐리어 대기가 첫 판에 «성공» 하고 DHCP 가 진짜 카드가 아니라 터널로
+                #   나가서 조용히 실패한다 (2026-08-22 QEMU 축에서 실측: `carrier up on
+                #   sit0 after 0s`).  이 줄이 없었으면 실기에서도 같은 자리에서 물렸다.
+                [ -e "$_i/device" ] || continue
+                _l="$_l $_n"
+            done
+            echo "$_l"
+        }
+
+        nl "start"
+
+        # ── OSA_NET_DELAY=<초> — 링크가 «늦게» 올라오는 기계를 재현한다 ─────────
+        # ★실기와 QEMU 의 순서가 다르다: QEMU 는 가상 링크가 즉시 서서 resolv.conf 가
+        #   VMM 보다 **먼저** 생기지만(t≈1.8s vs 2.1s), 실기는 PHY autoneg 6 초 때문에
+        #   VMM 이 뜨고 **6 초 뒤에** 생긴다(t=8.4s vs 2.1s).  그러면 libslirp 은 리졸버가
+        #   없는 상태에서 만들어지고, 「나중에 생긴 resolv.conf 를 집어 가는가」가 QEMU
+        #   축에서 한 번도 안 태워진 경로로 남는다.  이 노브가 그 순서를 QEMU 에서
+        #   재현한다 — 캐리어 지연 자체는 못 만들어도 «늦게 붙는다» 는 같게 만든다.
+        case "${OSA_NET_DELAY:-}" in
+            ''|0) ;;
+            *[!0-9]*) nl "OSA_NET_DELAY='$OSA_NET_DELAY' 은 정수가 아니다 — 무시" ;;
+            *) nl "OSA_NET_DELAY=$OSA_NET_DELAY — 일부러 늦게 올린다"
+               $BB sleep "$OSA_NET_DELAY" ;;
+        esac
+
+        # ── 1) 인터페이스가 나타나기를 기다린다 ─────────────────────────────
+        # 한 번만 훑고 «없다» 로 끝내면 안 된다: 빌트인 드라이버라도 probe 가 밀릴
+        # 수 있고, 그 경우 증상이 「NIC 드라이버 없음」과 구별되지 않는다.
+        _cands=$(ifs_now)
+        _w=0
+        while [ -z "$_cands" ] && [ "$_w" -lt 10 ]; do
+            $BB sleep 1; _w=$((_w+1)); _cands=$(ifs_now)
+        done
+        if [ -z "$_cands" ]; then
+            nl "FAIL no interface after ${_w}s — NIC 드라이버가 이 칩을 안 잡는다"
+            # ★busybox 에 lspci 가 없으므로 sysfs 를 직접 읽는다.  이 줄이 「칩은
+            #   꽂혀 있는데 아무 드라이버도 안 물었다」와 「칩 자체가 없다」를 가른다 —
+            #   그 구분이 다음 왕복 한 번을 통째로 아낀다.
+            for _d in /sys/bus/pci/devices/*; do
+                _c=$($BB cat "$_d/class" 2>/dev/null)
+                case "$_c" in 0x0200*)
+                    _dr=$($BB readlink "$_d/driver" 2>/dev/null)
+                    _dr=${_dr##*/}
+                    [ -n "$_dr" ] || _dr="<none>"
+                    nl "  pci ${_d##*/} $($BB cat "$_d/vendor" 2>/dev/null):$($BB cat "$_d/device" 2>/dev/null) driver=$_dr"
+                    ;;
+                esac
+            done
+            $BB dmesg 2>/dev/null | $BB grep -iE "r8169|e1000|igb|igc|8139" >> "$NETLOG" 2>/dev/null
+            $BB sync 2>/dev/null
+            return 0
+        fi
+        for _n in $_cands; do
+            _drv=$($BB readlink "/sys/class/net/$_n/device/driver" 2>/dev/null)
+            nl "iface $_n driver=${_drv##*/} mac=$($BB cat /sys/class/net/$_n/address 2>/dev/null)"
+            $BB ip link set "$_n" up 2>/dev/null
+        done
+
+        # ── 2) 캐리어를 기다린다 ────────────────────────────────────────────
+        # ★**QEMU 축이 절대 보여주지 못하는 자리다.**  가상 링크는 즉시 UP 이지만 실제
+        #   기가비트 PHY 는 autonegotiation 에 수 초가 걸린다.  링크가 서기 전에 쏜
+        #   DHCP DISCOVER 는 전부 허공으로 나가고, 재시도 횟수를 다 쓰면 «DHCP 실패» 로
+        #   끝난다 — 케이블도 서버도 멀쩡한데.  그래서 캐리어를 먼저 본다.
+        _got=
+        _w=0
+        while [ "$_w" -lt 20 ]; do
+            for _n in $_cands; do
+                [ "$($BB cat /sys/class/net/$_n/carrier 2>/dev/null)" = "1" ] || continue
+                _got=$_n; break
+            done
+            [ -n "$_got" ] && break
+            $BB sleep 1; _w=$((_w+1))
+        done
+        if [ -z "$_got" ]; then
+            nl "FAIL no carrier after ${_w}s on:$_cands (케이블/스위치?)"
+            for _n in $_cands; do
+                nl "  $_n operstate=$($BB cat /sys/class/net/$_n/operstate 2>/dev/null) carrier=$($BB cat /sys/class/net/$_n/carrier 2>/dev/null)"
+            done
+            $BB dmesg 2>/dev/null | $BB grep -iE "r8169|e1000|igb|igc|link|firmware" >> "$NETLOG" 2>/dev/null
+            $BB sync 2>/dev/null
+            return 0
+        fi
+        nl "carrier up on $_got after ${_w}s"
+
+        # ── 3) DHCP ────────────────────────────────────────────────────────
+        if $BB udhcpc -i "$_got" -s /etc/udhcpc.script -n -q -t 6 -T 3 >/dev/null 2>&1; then
+            _ip=$($BB ip -4 addr show "$_got" 2>/dev/null | $BB sed -n 's|.*inet \([0-9.]*\)/.*|\1|p' | $BB head -1)
+            nl "OK $_got ip=$_ip gw=$($BB ip route 2>/dev/null | $BB sed -n 's/^default via \([0-9.]*\).*/\1/p' | $BB head -1)"
+            nl "dns: $($BB tr '\n' ' ' < /etc/resolv.conf 2>/dev/null)"
+            # the time from an internet time server — only with a time zone chosen and «Internet Time» on (it checks)
+            [ -n "$META_OK" ] && nl "clock-net: $(/usr/bin/osa-install clock-net --dir "$INSTALL" --out "$OSA_CLOCK" 2>&1)"
+            # 임대 갱신용 상주 (위 호출은 -q 라 주소만 받고 끝난다)
+            $BB udhcpc -i "$_got" -s /etc/udhcpc.script -b -t 3 -T 2 >/dev/null 2>&1
+            # §self-update (docs/platform/DESIGN-SELF-UPDATE.md): online → is a newer release out?  Only a
+            # note (manager/UPDATE.INI — the Manager / Setup ask the user); applied at power-off below.
+            # Not on a read-only volume, not in a one-time setup start, OSA_UPDATE_CHECK=0 = off.
+            # OSA_UPDATE_URL (OSAENV) = another release place (tests).  OSA_UPDATE_TEST_FETCH=1 (tests
+            # only) also fetches it — what the user's «yes» does — so a run can reach the swap headless.
+            if [ -n "$META_OK" ] && [ -z "$OSA_HOST_RO" ] && [ "${OSA_UPDATE_CHECK:-1}" != 0 ]; then
+                _uc=$(PATH=/bin:/usr/bin:$PATH /usr/bin/osa-install update-check --dir "$INSTALL" 2>&1)
+                nl "update-check: $(echo "$_uc" | $BB tr '\n' ' ')"
+                if [ "${OSA_UPDATE_TEST_FETCH:-0}" = 1 ] && [ -n "$_uc" ] && [ "$_uc" != none ] && ! echo "$_uc" | $BB grep -q osa-install:; then
+                    _uf=$(PATH=/bin:/usr/bin:$PATH /usr/bin/osa-install update-fetch --dir "$INSTALL" 2>&1)
+                    nl "update-fetch (OSA_UPDATE_TEST_FETCH): $(echo "$_uf" | $BB tr '\n' ' ')"
+                fi
+            fi
+        else
+            nl "FAIL DHCP on $_got (캐리어는 있는데 임대를 못 받았다)"
+        fi
+        # ★성공/실패 무관하게 드라이버가 한 말을 남긴다.  실기 왕복 한 번에 다 담아야
+        #   한다 — 「펌웨어 없음」 같은 것은 여기 말고 나올 데가 없다.
+        echo "--- dmesg (nic) ---" >> "$NETLOG" 2>/dev/null
+        $BB dmesg 2>/dev/null | $BB grep -iE "r8169|e1000|igb|igc|8139|link is|firmware" >> "$NETLOG" 2>/dev/null
+        $BB sync 2>/dev/null
+    ) &
+}
+export OSA_CLOCK=/run/osa-clock             # config/host_clock.h: clock-net's answer goes here
+$BB mkdir -p /run
+net_bringup
+
+# §own-grub: the ESP after the folder — the machines' names (made or deleted from the host OS) · this version's GRUB
+boot_place_sync() {
+    [ -n "$META_OK" ] && [ -z "$OSA_HOST_RO" ] && { [ -f "$INSTALL/manager/BOOTESP.INI" ] || [ -f "$INSTALL/manager/BOOTPLACE.INI" ]; } || return 0
+    echo "[init] boot-place: $(/usr/bin/osa-install boot-place-sync --dir "$INSTALL" 2>&1)"
+}
+( $BB sleep 3; while [ -e "$SATA_SCAN" ]; do $BB usleep 100000; done; boot_place_sync ) &
+
+# §host-drivers: the user's own drivers (osa-drivers.sh).  Next to the Manager's screen, not before it; a machine that starts
+# straight from the boot menu opens its devices once, so it waits for them (5 s at most).
+if [ -n "$META_OK" ] && [ -d "$INSTALL/drivers" ]; then
+    OSA_INSTALL="$INSTALL" /usr/bin/osa-drivers boot &
+    _dp=$!
+    if [ -z "$OSA_MANAGER" ]; then
+        _w=0
+        while [ "$_w" -lt 100 ] && $BB kill -0 "$_dp" 2>/dev/null; do $BB usleep 50000; _w=$((_w+1)); done
+        stamp "host drivers: waited $((_w * 50)) ms"
+    fi
+fi
+
+stamp "starting VMM (PID 1 -> VMM)"
+/usr/bin/kvm-vmm-drm
+_rc=$?
+# §vmm-died (2026-12-29 user): only a program that ended by itself (0: Power Off) turns the computer off.  One that died
+# — a crash (128 + signal; CRASH.TXT in the machine's folder) or a machine that could not go on (vmm_main.c DIED_RC) —
+# opens the Manager, which says so.  The Manager itself dying three times in a row = give up, power off.
+_mgr_died=0
+while [ "$_rc" != 0 ] && [ ! -e /run/osa-reboot ] && [ -n "$META_OK" ]; do
+    _dead=$($BB cat /run/osa-machine 2>/dev/null)
+    stamp "VMM died: rc=$_rc machine='${_dead:-<Manager>}'"
+    [ "$_rc" -ge 128 ] && $BB cat "$INSTALL/${_dead:+machines/}${_dead:-manager}/CRASH.TXT" 2>/dev/null
+    if [ -n "$_dead" ]; then
+        _mgr_died=0
+        _why="\"$_dead\" stopped because of an error in OS Adapter (code $_rc).  HOSTLOG.TXT and CRASH.TXT in its folder have the details."
+    else
+        _mgr_died=$((_mgr_died + 1)); [ "$_mgr_died" -ge 3 ] && break
+        _why="OS Adapter Manager started again after an error (code $_rc)."
+    fi
+    $BB mkdir -p "$INSTALL/manager" 2>/dev/null
+    (
+        unset OSA_MACHINE OSA_POOL OSA_FROM_MANAGER OSA_MANAGER_META OSA_SETUP_ONLY OSA_SETUP_NOVM REEXEC
+        export OSA_MANAGER=1 OSA_INSTALL="$INSTALL" OSA_NOTICE="$_why"
+        export OSA_INSTALL_LABEL="${OSA_DIR:-/} on ${VDEV#/dev/} ($VTYPE)"
+        export META_MOUNT="$INSTALL/manager"
+        [ -n "$_dead" ] && export OSA_MANAGER_LAST="$_dead"
+        exec /usr/bin/kvm-vmm-drm
+    )
+    _rc=$?
+done
+echo "[init] VMM exited (rc $_rc); $([ -e /run/osa-reboot ] && echo restarting || echo powering off)"
+# §self-update: a release the user accepted (boot.new, verified when fetched) takes the place of
+# boot/ now — GRUB reads boot/ before any of our code runs, so «the next start» is the only moment
+# (boot → boot.old: the «previous version» entry).  Never on a read-only volume.
+if [ -n "$META_OK" ] && [ -z "$OSA_HOST_RO" ] && [ -d "$INSTALL/boot.new" ]; then
+    echo "[init] update-swap: $(PATH=/bin:/usr/bin:$PATH /usr/bin/osa-install update-swap --dir "$INSTALL" 2>&1)"
+fi
+boot_place_sync
+give_back
+# Unmount what we wrote to before the power goes: a host volume (install-folder boot)
+# is the user's NTFS / ext4 — leave it clean for the OS that mounts it next.
+$BB sync
+for _m in /meta /data /host; do
+    $BB grep -q " $_m " /proc/mounts 2>/dev/null || continue
+    $BB umount "$_m" 2>/dev/null || $BB mount -o remount,ro "$_m" 2>/dev/null
+done
+[ -e /run/osa-reboot ] && $BB reboot -f    # §ro-run: «Restart PC» (host/ro_volume.c)
+$BB poweroff -f

@@ -1,0 +1,78 @@
+diff --git a/src/device/unittester.c b/src/device/unittester.c
+index 48486ef..1c159e5 100644
+--- a/src/device/unittester.c
++++ b/src/device/unittester.c
+@@ -323,8 +323,19 @@ unittester_write(uint16_t port, uint8_t val, UNUSED(void *priv))
+                         unittester.snap_img_height      = m->mon_ysize;
+                         unittester.snap_overscan_width  = m->mon_xsize + m->mon_overscan_x;
+                         unittester.snap_overscan_height = m->mon_ysize + m->mon_overscan_y;
+-                        unittester.snap_img_xoffs       = (m->mon_overscan_x >> 1);
+-                        unittester.snap_img_yoffs       = (m->mon_overscan_y >> 1);
++                        /* Where the image starts inside the buffer.  Halving the
++                           overscan total assumes a symmetric border; the CRTC
++                           does not have to give one, and a Cirrus 640x480 puts
++                           all 8 border rows on top, so the halved value lands 4
++                           rows above the picture and every rectangle a guest
++                           asks for comes back shifted — against 86Box's OWN
++                           screen, which blits from svga->y_add.  Use the origin
++                           the video code published, and keep the old halving
++                           only for cards that publish nothing. */
++                        unittester.snap_img_xoffs       = (m->mon_img_xoffs >= 0)
++                                                        ? m->mon_img_xoffs : (m->mon_overscan_x >> 1);
++                        unittester.snap_img_yoffs       = (m->mon_img_yoffs >= 0)
++                                                        ? m->mon_img_yoffs : (m->mon_overscan_y >> 1);
+                         /* Take snapshot */
+                         for (size_t y = 0; y < unittester.snap_overscan_height; y++) {
+                             for (size_t x = 0; x < unittester.snap_overscan_width; x++) {
+diff --git a/src/include/86box/video.h b/src/include/86box/video.h
+index 77f3d4c..ac18b5e 100644
+--- a/src/include/86box/video.h
++++ b/src/include/86box/video.h
+@@ -139,6 +139,15 @@ typedef struct monitor_t {
+     int                      mon_video_timing_write_l;
+     int                      mon_overscan_x;
+     int                      mon_overscan_y;
++    /* Where the ACTIVE IMAGE starts inside target_buffer.  This is NOT
++       (mon_overscan_[xy] >> 1): that halving assumes the top border equals the
++       bottom one, and a CRTC is free to program them differently (a Cirrus
++       640x480 gives 8 rows on top and 0 below).  svga_doblit draws the border
++       at rows 0..y_add-1 and blits from y_add, so y_add is the origin; the
++       halved value is a leftover of USE_OLD_CALCULATION.  -1 = the card did not
++       publish one, fall back to the old halving. */
++    int                      mon_img_xoffs;
++    int                      mon_img_yoffs;
+     int                      mon_force_resize;
+     int                      mon_fullchange;
+     int                      mon_changeframecount;
+diff --git a/src/video/video.c b/src/video/video.c
+index 600e597..475a698 100644
+--- a/src/video/video.c
++++ b/src/video/video.c
+@@ -810,6 +810,8 @@ video_monitor_init(int index)
+     monitors[index].mon_blit_data_ptr->monitor_index     = index;
+     monitors[index].mon_pal_lookup                       = calloc(sizeof(uint32_t), 256);
+     monitors[index].mon_cga_palette                      = calloc(1, sizeof(int));
++    monitors[index].mon_img_xoffs                        = -1;
++    monitors[index].mon_img_yoffs                        = -1;
+     monitors[index].mon_force_resize                     = 1;
+     monitors[index].mon_vid_type                         = VIDEO_FLAG_TYPE_NONE;
+     monitors[index].mon_dpms                             = 0;
+diff --git a/src/video/vid_svga.c b/src/video/vid_svga.c
+index 31596a2..dca7c6a 100644
+--- a/src/video/vid_svga.c
++++ b/src/video/vid_svga.c
+@@ -2215,6 +2234,14 @@ svga_doblit(int wx, int wy, svga_t *svga)
+         }
+     }
+ 
++    /* Publish where the image actually begins in target_buffer — the same
++       origin the border loops above used, after the line-doubling adjustment.
++       A consumer that reads the buffer directly (the unit tester) would
++       otherwise have to guess it from the overscan total, and that guess is
++       wrong whenever the top and bottom borders differ. */
++    svga->monitor->mon_img_xoffs = svga->left_overscan;
++    svga->monitor->mon_img_yoffs = svga->y_add;
++
+     video_blit_memtoscreen_monitor(x_start, y_start, svga->monitor->mon_xsize + x_add, svga->monitor->mon_ysize + y_add, svga->monitor_index);
+ 
+     if (svga->vertical_linedbl)

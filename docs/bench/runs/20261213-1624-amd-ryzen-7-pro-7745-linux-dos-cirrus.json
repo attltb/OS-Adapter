@@ -1,0 +1,124 @@
+{
+ "name": "dos-cirrus",
+ "date": "20261213-1624",
+ "kind": "dos",
+ "host": {
+  "os": "Linux",
+  "kernel": "7.0.0-48-generic",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "isolated": "7,15",
+  "governor": "performance",
+  "thp": "madvise",
+  "id": "amd-ryzen-7-pro-7745-linux",
+  "filled_later": "cores ram_gb thp"
+ },
+ "cond": {
+  "commit": "ef62797af",
+  "ini": "experiments/ini/msdoskr/cirrus/bench.ini",
+  "qemu": "11.1.4",
+  "vmm_sha": "1878180fbd46bbbb"
+ },
+ "raw": "bench-results/20261213-xcmp-newpc/dos (잰 PC 에만)",
+ "axes": {
+  "86box": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [124.4, 124.4, 124.4],
+    "dhry Dhrystones/s ↑": [645577.8, 645661.2, 645661.2],
+    "doom2 fps ↑": [78.0, 78.0, 78.0],
+    "doom2d1 fps ↑": [77.7, 77.5, 77.7],
+    "heretic fps ↑": [136.0, 136.0, 136.0],
+    "pcpb fps ↑": [70.7, 70.8, 71.0],
+    "quake fps ↑": [59.9, 59.9, 59.9],
+    "quaked2 fps ↑": [60.6, 60.7, 60.5],
+    "whet MIPS ↑": [275.9, 275.9, 275.9]
+   }
+  },
+  "dosbox": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [85.9, 95.8, 111.1],
+    "dhry Dhrystones/s ↑": [1542733.8, 1516990.3, 1516990.3],
+    "doom2 fps ↑": [293.6, 294.7, 294.7],
+    "doom2d1 fps ↑": [242.4, 242.4, 242.4],
+    "heretic fps ↑": [969.7, 969.7, 969.7],
+    "pcpb fps ↑": [666.4, 668.3, 665.8],
+    "quake fps ↑": [364.6, 366.0, 366.0],
+    "quaked2 fps ↑": [371.3, 372.6, 375.1],
+    "whet MIPS ↑": [700.3, 728.3, 700.3]
+   }
+  },
+  "ours-HV_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "dropped": ["dhry r1: 점수 못 읽음", "dhry r2: 점수 못 읽음", "dhry r3: 점수 못 읽음"],
+   "values": {
+    "3dbench fps ↑": [75.3, 75.4, 75.4],
+    "doom2 fps ↑": [8.6, 8.5, 8.6],
+    "doom2d1 fps ↑": [9.3, 9.3, 9.3],
+    "heretic fps ↑": [169.6, 169.9, 169.6],
+    "pcpb fps ↑": [118.3, 118.3, 118.2],
+    "quake fps ↑": [82.2, 82.1, 81.7],
+    "quaked2 fps ↑": [82.4, 82.4, 81.7],
+    "whet MIPS ↑": [6060.6, 6060.6, 6060.6]
+   }
+  },
+  "ours-HYBRID": {
+   "runs": ["r1", "r2", "r3"],
+   "dropped": ["dhry r1: 점수 못 읽음", "dhry r2: 점수 못 읽음", "dhry r3: 점수 못 읽음"],
+   "values": {
+    "3dbench fps ↑": [666.6, 672.4, 660.8],
+    "doom2 fps ↑": [335.1, 336.5, 335.8],
+    "doom2d1 fps ↑": [277.5, 277.5, 275.7],
+    "heretic fps ↑": [1500.1, 1454.6, 1477.0],
+    "pcpb fps ↑": [1878.6, 1869.3, 1881.4],
+    "quake fps ↑": [408.7, 409.6, 408.6],
+    "quaked2 fps ↑": [415.3, 382.5, 416.3],
+    "whet MIPS ↑": [4545.5, 4566.2, 4545.5]
+   }
+  },
+  "ours-JIT_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [363.6, 367.5, 371.4],
+    "dhry Dhrystones/s ↑": [2395783.5, 2395783.5, 2395783.5],
+    "doom2 fps ↑": [356.5, 357.3, 356.5],
+    "doom2d1 fps ↑": [285.0, 285.0, 286.9],
+    "heretic fps ↑": [1391.4, 1391.4, 1391.4],
+    "pcpb fps ↑": [1750.5, 1761.2, 1752.2],
+    "quake fps ↑": [400.4, 400.6, 400.1],
+    "quaked2 fps ↑": [407.5, 407.4, 391.4],
+    "whet MIPS ↑": [2020.2, 2024.3, 2024.3]
+   }
+  },
+  "qkvm": {
+   "runs": ["r1", "r2", "r3"],
+   "dropped": ["dhry r1: 점수 못 읽음", "dhry r2: 점수 못 읽음", "dhry r3: 점수 못 읽음"],
+   "values": {
+    "3dbench fps ↑": [71.2, 71.3, 71.3],
+    "doom2 fps ↑": [8.7, 8.7, 8.7],
+    "doom2d1 fps ↑": [9.5, 9.4, 9.5],
+    "heretic fps ↑": [158.7, 158.9, 158.7],
+    "pcpb fps ↑": [108.3, 108.3, 108.3],
+    "quake fps ↑": [75.1, 74.1, 74.7],
+    "quaked2 fps ↑": [71.8, 74.5, 74.2],
+    "whet MIPS ↑": [4545.5, 4566.2, 4545.5]
+   }
+  },
+  "qtcg": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "3dbench fps ↑": [566.0, 564.0, 567.3],
+    "dhry Dhrystones/s ↑": [272553.8, 275027.5, 280096.3],
+    "doom2 fps ↑": [31.6, 30.6, 30.7],
+    "doom2d1 fps ↑": [32.6, 32.6, 33.3],
+    "heretic fps ↑": [140.8, 141.0, 140.2],
+    "pcpb fps ↑": [469.3, 470.4, 471.8],
+    "quake fps ↑": [113.9, 112.2, 111.6],
+    "quaked2 fps ↑": [117.3, 121.9, 120.9],
+    "whet MIPS ↑": [387.3, 387.4, 387.3]
+   }
+  }
+ }
+}

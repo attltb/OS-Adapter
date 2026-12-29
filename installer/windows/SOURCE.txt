@@ -1,0 +1,20 @@
+OS Adapter is free software: you may use, share and change it under the terms of the GNU General Public License, version 2
+(LICENSE.txt).  It comes with no warranty.
+
+The complete source code of every release is beside it on the download page, in the osa-source files:
+
+    https://github.com/attltb/OS-Adapter/releases
+
+This folder also holds free software by others, whose source code is there too:
+
+    FFmpeg (av*.dll)              GNU Lesser General Public License 2.1 or later (COPYING.LGPLv2.1.txt)
+    x264 (libx264-*.dll)          GNU General Public License 2 or later
+    OpenGLide (libglide2x.dll)    GNU Lesser General Public License 2.1
+    FLAC, Ogg (libFLAC, libogg)   BSD licences
+    SDL (SDL2.dll)                zlib licence
+    virglrenderer, libepoxy       MIT licence
+    UsbDk (UsbDk_*.msi)           Apache License 2.0 (a driver; installed only when you ask for it in Setup)
+    GLib, libslirp, FreeType, HarfBuzz, PCRE2, zlib and others, inside osa-vmm.exe
+    payload\                      what the computer starts: Linux, BusyBox, GRUB, FreeDOS, Mesa and more
+
+SOURCES-*.txt on the download page says which file is built from what.

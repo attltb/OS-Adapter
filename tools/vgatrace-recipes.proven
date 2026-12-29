@@ -1,0 +1,8 @@
+# Recipes that reproduce their committed scen_a_<name>.h TODAY, byte for byte.
+# Written by tools/vgatrace-rerecord.sh --verify.  One name per line.
+#
+# EMPTY ON PURPOSE (2026-07-30).  Seven names were listed here after the first
+# sweep; every one was a false pass from the stale-stage bug (the recording never
+# landed and the generator rebuilt the committed header from the untouched
+# original).  Re-running npaint with the bug fixed gives 2 streams against 6.
+# A name belongs here only after a run whose trace demonstrably changed.

@@ -1,0 +1,4 @@
+#include <winuser.h>
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "osa-vmm.manifest"
+/* the window · the taskbar: SDL takes the program's first icon */
+1 ICON "../../../resources/icons/os-adapter-manager.ico"

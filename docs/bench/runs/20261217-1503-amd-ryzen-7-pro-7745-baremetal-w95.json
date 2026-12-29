@@ -1,0 +1,54 @@
+{
+ "name": "w95",
+ "date": "20261217-1503",
+ "kind": "win",
+ "host": {
+  "os": "bare-metal (OS Adapter)",
+  "kernel": "6.12.121 (번들)",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "governor": "performance",
+  "id": "amd-ryzen-7-pro-7745-baremetal"
+ },
+ "cond": {
+  "commit": "c33eb1b8d",
+  "disk": "HDD",
+  "os": "w95",
+  "master": "c799e16fbde46c1c"
+ },
+ "note": "ours-HYBRID-old = 12-17 전 기본값 · ours-HYBRID-gain1 = 새 규칙에서 HYB_FX_EAGER_GAIN 만 1 (지금 기본은 8) — 지금 기본값 그대로는 Win95 에서 안 쟀다 · 이미지가 회전식 하드디스크라 «첫» · 복사 · 압축 · 풀기 · 지우기는 흔들림이 크고 NVMe 기록과 비교하지 않는다 · 화면 시계 대조 없음",
+ "raw": "bench-results/20261217-bmpolicy (Ryzen 3 2200G PC 에 있음)",
+ "axes": {
+  "ours-HYBRID-gain1": {
+   "runs": ["r1"],
+   "values": {
+    "wb96 ms": [733667.3],
+    "export ms": [62.3],
+    "시나리오 길이 s": [735.38],
+    "WinBench 96 CPUmark16 ↑": [5430],
+    "WinBench 96 CPUmark32 ↑": [36300]
+   }
+  },
+  "ours-HYBRID-old": {
+   "runs": ["r1"],
+   "values": {
+    "wb96 ms": [733819.6],
+    "export ms": [57.1],
+    "시나리오 길이 s": [735.54],
+    "WinBench 96 CPUmark16 ↑": [5440],
+    "WinBench 96 CPUmark32 ↑": [36300]
+   }
+  },
+  "ours-JIT_ONLY": {
+   "runs": ["r1"],
+   "values": {
+    "wb96 ms": [719517.0],
+    "export ms": [68.4],
+    "시나리오 길이 s": [721.23],
+    "WinBench 96 CPUmark16 ↑": [1830],
+    "WinBench 96 CPUmark32 ↑": [3990]
+   }
+  }
+ }
+}

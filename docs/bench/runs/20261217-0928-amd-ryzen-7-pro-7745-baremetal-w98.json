@@ -1,0 +1,176 @@
+{
+ "name": "20261217-0928-amd-ryzen-7-pro-7745-baremetal-w98",
+ "date": "20261217-0928",
+ "kind": "win",
+ "host": {
+  "os": "bare-metal (OS Adapter)",
+  "kernel": "6.12.121 (번들)",
+  "cores": 16,
+  "cpu": "AMD Ryzen 7 PRO 7745 8-Core Processor",
+  "ram_gb": 14.3,
+  "governor": "performance",
+  "id": "amd-ryzen-7-pro-7745-baremetal"
+ },
+ "cond": {
+  "os": "w98",
+  "master": "60fe6b3a7c541ed6",
+  "disk": "HDD",
+  "commit": "22d5cb01c"
+ },
+ "note": "베어메탈 첫 벤치 · 한 판 · 이미지가 회전식 하드디스크 (호스트 캐시에 미리 안 올림) 라 «첫» · 복사 · 압축 · 풀기는 NVMe 기록과 비교하지 않는다 · 화면 시계 대조 없음",
+ "raw": "bench-results/20261217-baremetal",
+ "axes": {
+  "ours-HYBRID": {
+   "runs": [
+    "r1"
+   ],
+   "values": {
+    "창 notepad 첫 ms": [
+     110.5
+    ],
+    "창 mspaint 첫 ms": [
+     155.9
+    ],
+    "창 calc 첫 ms": [
+     67.6
+    ],
+    "창 wordpad 첫 ms": [
+     140.8
+    ],
+    "창 regedit 첫 ms": [
+     64.5
+    ],
+    "창 control 첫 ms": [
+     445.1
+    ],
+    "창 help 첫 ms": [
+     227.0
+    ],
+    "창 fonts 첫 ms": [
+     86.0
+    ],
+    "창 notepad 데운 ms": [
+     25.65
+    ],
+    "창 mspaint 데운 ms": [
+     58.900000000000006
+    ],
+    "창 calc 데운 ms": [
+     25.65
+    ],
+    "창 wordpad 데운 ms": [
+     69.85
+    ],
+    "창 regedit 데운 ms": [
+     32.3
+    ],
+    "창 control 데운 ms": [
+     72.25
+    ],
+    "창 help 데운 ms": [
+     137.55
+    ],
+    "창 fonts 데운 ms": [
+     33.650000000000006
+    ],
+    "7-Zip b 평점 MIPS ↑": [
+     6364
+    ],
+    "Quake 2 fps ↑": [
+     770.1
+    ],
+    "7-Zip 압축 ms": [
+     1928.6
+    ],
+    "7-Zip 풀기 ms": [
+     566.7
+    ],
+    "복사 ms": [
+     2372.7
+    ],
+    "지우기 ms": [
+     36.2
+    ],
+    "7-Zip b 전체 ms": [
+     6226.2
+    ]
+   }
+  },
+  "ours-HV_ONLY": {
+   "runs": [
+    "r1"
+   ],
+   "values": {
+    "창 notepad 첫 ms": [
+     101.5
+    ],
+    "창 mspaint 첫 ms": [
+     139.8
+    ],
+    "창 calc 첫 ms": [
+     59.4
+    ],
+    "창 wordpad 첫 ms": [
+     136.5
+    ],
+    "창 regedit 첫 ms": [
+     66.2
+    ],
+    "창 control 첫 ms": [
+     434.8
+    ],
+    "창 help 첫 ms": [
+     281.2
+    ],
+    "창 fonts 첫 ms": [
+     83.9
+    ],
+    "창 notepad 데운 ms": [
+     25.700000000000003
+    ],
+    "창 mspaint 데운 ms": [
+     70.4
+    ],
+    "창 calc 데운 ms": [
+     39.650000000000006
+    ],
+    "창 wordpad 데운 ms": [
+     70.19999999999999
+    ],
+    "창 regedit 데운 ms": [
+     52.7
+    ],
+    "창 control 데운 ms": [
+     71.15
+    ],
+    "창 help 데운 ms": [
+     205.55
+    ],
+    "창 fonts 데운 ms": [
+     114.19999999999999
+    ],
+    "7-Zip b 평점 MIPS ↑": [
+     6557
+    ],
+    "Quake 2 fps ↑": [
+     778.6
+    ],
+    "7-Zip 압축 ms": [
+     2093.7
+    ],
+    "7-Zip 풀기 ms": [
+     1286.1
+    ],
+    "복사 ms": [
+     2398.1
+    ],
+    "지우기 ms": [
+     48.8
+    ],
+    "7-Zip b 전체 ms": [
+     6121.9
+    ]
+   }
+  }
+ }
+}

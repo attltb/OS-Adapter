@@ -1,0 +1,184 @@
+; reg.jem — 레지스터만 쓰는 꼴들 (메모리 꼴은 재료 경로)
+;   f21 INC/DEC/NOT/NEG r · f25 시프트·회전 r (imm8 · CL) · f26 SETcc r8 · f27 XCHG r,r · f28 CBW/CWDE · f29 CLC/STC/CMC
+;   폭 ≥ 2 는 REX 를 늘 낸다 (`{rex}`) · 폭 1 은 AL..BH 그대로.
+const W   = [1, 2, 4]
+const UN  = ['inc', 'dec', 'not', 'neg']
+const SH  = ['rol', 'ror', 'rcl', 'rcr', 'shl', 'shr', 'sal', 'sar']
+const CC  = ['o', 'no', 'b', 'ae', 'e', 'ne', 'be', 'a', 's', 'ns', 'p', 'np', 'l', 'ge', 'le', 'g']
+const REX = ['', '{rex} ', '{rex} ']
+const FL  = ['clc', 'stc', 'cmc']
+
+; f21 — `[66][REX] FE|FF|F6|F7 /un r`
+emit un_r
+    bind axis: un{0,1,2,3}, wi{0,1,2}
+    bind arg:  dst: greg
+{
+    ${REX[wi]}${UN[un]} %dst:${W[wi]}
+}
+
+; f25 — `[66][REX] C0|C1 /sub r, imm8` · `D2|D3 /sub r, cl` (개수는 부르는 쪽이 & 0x1F · 0 이면 안 부른다 · /6 은 안 온다)
+emit shift_r
+    bind axis: sub{0,1,2,3,4,5,6,7}, cl{0,1}, wi{0,1,2}   ; /6 (sal) 벌도 생기지만 번역기가 안 부른다 (위임)
+    bind arg:  dst: greg, cnt: UINT8
+{
+#if cl
+    ${REX[wi]}${SH[sub]} %dst:${W[wi]}, cl
+#else
+    ${REX[wi]}${SH[sub]} %dst:${W[wi]}, %imm8{cnt}
+#endif
+}
+
+; f26 — `0F 9x C0|r8`
+emit setcc_r
+    bind axis: cc{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}
+    bind arg:  dst: greg
+{
+    set${CC[cc]} %dst:1
+}
+
+; f27 — `[66][REX R=목적 B=원천] 86|87 modrm(11, 목적, 원천)` (`{load}` — reg = 목적 · 91–97 짧은 꼴을 막는다)
+emit xchg_rr
+    bind axis: wi{0,1,2}
+    bind arg:  dst: greg, src: greg
+{
+    {load} ${REX[wi]}xchg %dst:${W[wi]}, %src:${W[wi]}
+}
+
+; f28 — CBW (16 비트: movsx esi, al ; mov ax, si) · CWDE (movsx eax, ax) — 집이 고정이라 바이트도 고정
+emit cbw
+    bind axis: o32{0,1}
+    bind arg:
+{
+#if o32
+    movsx eax, ax
+#else
+    movsx esi, al
+    {store} mov ax, si
+#endif
+}
+
+; f29 — CLC/STC/CMC 그대로 (잔류 플래그 위에서)
+emit flagop
+    bind axis: f{0,1,2}
+    bind arg:
+{
+    ${FL[f]}
+}
+
+; f22 PUSH r 의 앞 — 값 → ESI (`{store}` = 89 /r · reg = 집) · 16 비트는 0 확장
+emit push_src
+    bind axis: o32{0,1}
+    bind arg:  r: greg
+{
+#if o32
+    {store} {rex} mov esi, %r:4
+#else
+    {rex} movzx esi, %r:2
+#endif
+}
+
+; f22 POP r 의 뒤 — ESI|SI → 집
+emit pop_dst
+    bind axis: o32{0,1}
+    bind arg:  r: greg
+{
+#if o32
+    {store} {rex} mov %r:4, esi
+#else
+    {store} {rex} mov %r:2, si
+#endif
+}
+
+; f31 IMUL r, r (0F AF) · IMUL r, r, imm (69 — 6B 의 부호 확장도 w 바이트로) — REX 는 늘 (폭 2 에도)
+const W24  = [2, 4]
+const IMMW = ['imm16', 'imm32']
+emit imul_rr
+    bind axis: imm{0,1}, w4{0,1}
+    bind arg:  dst: greg, src: greg, v: UINT32
+{
+#if imm
+    {rex} imul %dst:${W24[w4]}, %src:${W24[w4]}, %${IMMW[w4]}{v}
+#else
+    {rex} imul %dst:${W24[w4]}, %src:${W24[w4]}
+#endif
+}
+
+; f32 MOVZX/MOVSX r — 원천 바이트: `0F op2 esi, r8` (REX 없음 — AH..BH) ; `[66] REX mov 목적, esi|si`
+;                     원천 워드: `[66] REX(R=목적 B=원천) 0F op2 목적, 원천16`
+const MX = ['movzx', 'movsx']
+emit movx_rr
+    bind axis: sx{0,1}, b8{0,1}, o32{0,1}
+    bind arg:  dst: greg, src: greg
+{
+#if b8
+    ${MX[sx]} esi, %src:1
+#if o32
+    {store} {rex} mov %dst:4, esi
+#else
+    {store} {rex} mov %dst:2, si
+#endif
+#else
+#if o32
+    {rex} ${MX[sx]} %dst:4, %src:2
+#else
+    {rex} ${MX[sx]} %dst:2, %src:2
+#endif
+#endif
+}
+
+; f19 PUSH imm 의 앞 — `mov esi, imm32` (부호 확장한 값 · 즉치 자리는 부르는 쪽 — 마지막 4 바이트)
+emit push_imm
+    bind axis:
+    bind arg:  v: UINT32
+{
+    mov esi, %imm32{v}
+}
+
+; f30 LEA r,[m] — 집에서 집으로.  base·index 가 없으면 `mov 집, disp(w)`.  16 비트 주소 + 32 비트 목적이면 `movzx 집, 집16`.
+;   REX 는 필요할 때만 (je_rex_x · je_rex_b · je_movx_rr) — 그래서 «목적 집이 R12~R15 인가» (dhi) 와 «REX 가 서나» (rex = dhi ∨ base·index 가 높다) 가 축.
+;   EA 는 생성기가 낸다 (SIB 늘 · mod 01/10).
+emit lea_r
+    bind axis: o32{0,1}, a32{0,1}, hb{0,1}, hi{0,1}, d8{0,1}, rex{0,1}, dhi{0,1}
+    bind arg:  dst: greg, base: UINT8, index: UINT8, scale: UINT8, disp: INT32
+{
+#if !hb && !hi
+#if o32
+#if dhi
+    mov %dst:4/hi, %imm32{(UINT32)disp}
+#else
+    mov %dst:4/lo, %imm32{(UINT32)disp}
+#endif
+#else
+#if dhi
+    mov %dst:2/hi, %imm16{(UINT32)disp}
+#else
+    mov %dst:2/lo, %imm16{(UINT32)disp}
+#endif
+#endif
+#else
+#if o32
+#if dhi
+    lea %dst:4/hi, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#elif rex
+    {rex} lea %dst:4/lo, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#else
+    lea %dst:4/lo, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#endif
+#else
+#if dhi
+    lea %dst:2/hi, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#elif rex
+    {rex} lea %dst:2/lo, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#else
+    lea %dst:2/lo, [@ea(hb, hi, d8, rex | base, index, scale, disp)]
+#endif
+#endif
+#endif
+#if !a32 && o32
+#if dhi
+    movzx %dst:4/hi, %dst:2/hi
+#else
+    movzx %dst:4/lo, %dst:2/lo
+#endif
+#endif
+}

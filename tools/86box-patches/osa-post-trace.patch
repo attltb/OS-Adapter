@@ -1,0 +1,67 @@
+diff --git a/src/video/vid_s3.c b/src/video/vid_s3.c
+index 3adc64c..6463c9c 100644
+--- a/src/video/vid_s3.c
++++ b/src/video/vid_s3.c
+@@ -3044,6 +3044,8 @@ s3_io_set(s3_t *s3)
+     s3_io_set_alt(s3);
+ }
+ 
++static void osa_pt(const char *what, unsigned idx, unsigned val);
++
+ static void
+ s3_out(uint16_t addr, uint8_t val, void *priv)
+ {
+@@ -3057,6 +3059,13 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
+         addr ^= 0x60;
+ 
+     s3_log("%04X:%08X: %03X: s3_out: val=%02x.\n", CS, cpu_state.pc, addr, val);
++    {
++        unsigned i_ = addr == 0x3c5 ? svga->seqaddr
++                    : addr == 0x3d5 ? svga->crtcreg
++                    : addr == 0x3cf ? svga->gdcaddr : (addr & 0xff);
++        osa_pt(addr == 0x3c5 ? "SEQw" : addr == 0x3d5 ? "CRTw"
++             : addr == 0x3cf ? "GRw " : "portw", i_, val);
++    }
+ 
+     switch (addr) {
+         case 0x3c2:
+@@ -3428,8 +3437,39 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
+     svga_out(addr, val, svga);
+ }
+ 
++/* OSA probe — ordered POST register trace, same format as our axis's [PT]
++ * lines, so the two read/write streams can be diffed line by line.  Gated on
++ * OSA_POSTTRACE: unset costs one predicate and prints nothing. */
++static int osa_pt_budget = 4000;
++static void
++osa_pt(const char *what, unsigned idx, unsigned val)
++{
++    static int en = -1;
++    if (en < 0) { const char *e = getenv("OSA_POSTTRACE"); en = (e && *e && *e != '0') ? 1 : 0; }
++    if (!en || osa_pt_budget <= 0) return;
++    osa_pt_budget--;
++    fprintf(stderr, "[PT] %s %02x %02x\n", what, idx, val);
++}
++static uint8_t s3_in_body(uint16_t addr, void *priv);
++
+ static uint8_t
+ s3_in(uint16_t addr, void *priv)
++{
++    s3_t   *s3   = (s3_t *) priv;
++    svga_t *svga = &s3->svga;
++    if (addr == 0x3da || addr == 0x3ba)
++        return s3_in_body(addr, priv);
++    unsigned i_ = addr == 0x3c5 ? svga->seqaddr
++                : addr == 0x3d5 ? svga->crtcreg
++                : addr == 0x3cf ? svga->gdcaddr : (addr & 0xff);
++    uint8_t v_ = s3_in_body(addr, priv);
++    osa_pt(addr == 0x3c5 ? "SEQr" : addr == 0x3d5 ? "CRTr"
++         : addr == 0x3cf ? "GRr " : "portr", i_, v_);
++    return v_;
++}
++
++static uint8_t
++s3_in_body(uint16_t addr, void *priv)
+ {
+     s3_t   *s3   = (s3_t *) priv;
+     svga_t *svga = &s3->svga;

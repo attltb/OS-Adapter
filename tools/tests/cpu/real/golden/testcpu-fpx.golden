@@ -1,0 +1,29 @@
+# TESTCPU golden checksums — class "fpx" (x87 integer-bridge ops).
+# FILD/FIST(P), FLDCW/FNSTCW (via [bx] integer scratch), FCMOVcc and the FCOMI
+# family (gated by / writing the integer EFLAGS).  The engine adds an integer
+# scratch window, a per-round FLDCW (rounding variation), a SAHF flag input and
+# a PUSHF EFLAGS capture to the FPU-stack seed + FNSAVE capture; the fold takes
+# FCW + FSW(C-codes) + ST area + integer scratch + EFLAGS(CF/PF/ZF) + fault vec.
+# Captured under the native hypervisor.
+fild_m16=ab51368a
+fild_m32=f143cb98
+fild_m64=c001f85d
+fist_m16=83e3f220
+fist_m32=4af30a02
+fistp_m16=19c3fc7c
+fistp_m32=410c2dc7
+fistp_m64=d2f3cb5f
+fldcw=a3819ab5
+fnstcw=f9a6007a
+fcmovb=7cf026c0
+fcmove=09cbd43a
+fcmovbe=7735b235
+fcmovu=7e887c74
+fcmovnb=4787591a
+fcmovne=2357d8d9
+fcmovnbe=afa5e037
+fcmovnu=b9810581
+fcomi=906fb988
+fcomip=42a8f23b
+fucomi=37333d24
+fucomip=77d29a3a

@@ -1,0 +1,33 @@
+# TESTCPU golden checksums — class "stk" (real-mode stack ops, scratch stack).
+# Captured under the native hypervisor from tcpustk.com.
+push_r16=c182cbca
+push_r32=ecd88fb6
+pop_r16=fd4c631c
+pop_r32=13974650
+pusha=f2b18a11
+popa=4216c26f
+pushad=499d6868
+popad=d7abf97f
+push_i16=988cf539
+push_i8=58a43c3e
+push_sp=68d1ca73
+pop_sp=500bda49
+push_m16=ff103dd0
+pop_m16=c105f314
+push_ds=4e6391b1
+push_cs=ae7fbb39
+push_fs=8a858975
+pop_fs=8b2ec263
+push_fs32=1d7bb2b1
+pop_fs32=6fedbf54
+push_ds32=6b6de3f1
+enter_lvl3=02fdf00e
+enter_lvl8=f8ac79e0
+pushf=2f29a5d1
+popf=67f885f5
+pushfd=3709904a
+popfd=0f81049d
+enter=6fb070ab
+leave=22c4ee0f
+enter32=86b886fa
+leave32=6b6a970a

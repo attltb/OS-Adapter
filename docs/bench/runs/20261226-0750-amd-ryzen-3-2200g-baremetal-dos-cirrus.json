@@ -1,0 +1,59 @@
+{
+ "name": "dos-cirrus",
+ "date": "20261226-0750",
+ "kind": "dos",
+ "host": {
+  "os": "bare-metal (OS Adapter)",
+  "kernel": "6.12.121 (번들)",
+  "cores": 4,
+  "cpu": "AMD Ryzen 3 2200G with Radeon Vega Graphics",
+  "ram_gb": 5.7,
+  "governor": "performance",
+  "id": "amd-ryzen-3-2200g-baremetal"
+ },
+ "cond": {
+  "commit": "79d55eee7",
+  "disk": "SATA SSD",
+  "ini": "experiments/ini/msdoskr/cirrus/bench.ini"
+ },
+ "note": "윈도우 설치기로 설치한 앱 (볼륨 = NTFS · SanDisk SSD PLUS SATA) 을 Manager 에서 켠 판 · Zen 1 스택 엔진 끔 (§se-off) 이 걸린 조건 · 게스트 BIOS 틱 ↔ TSC 300 MHz 일치 · Whetstone 은 너무 짧아 뺌 (틱 해상도)",
+ "raw": "bench-results/20261226-baremetal-2200g (잰 뒤 Ryzen 7 PRO 7745 PC 에만)",
+ "axes": {
+  "ours-HYBRID": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [18206314.0, 18062278.0, 17919862.0],
+    "doom1 fps ↑": [303.62, 307.37, 306.11],
+    "doom2 fps ↑": [305.63, 305.63, 306.23],
+    "heretic fps ↑": [2823.68, 2909.24, 2823.68],
+    "pcpb fps ↑": [2849.7, 2830.8, 2822.2],
+    "quake fps ↑": [1004.0, 993.6, 996.1],
+    "quaked2 fps ↑": [961.4, 979.0, 975.1]
+   }
+  },
+  "ours-JIT_ONLY": {
+   "runs": ["r1", "r2", "r3"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [1910044.5, 1661781.0, 1830536.3],
+    "doom1 fps ↑": [313.82, 312.51, 312.51],
+    "doom2 fps ↑": [312.35, 312.35, 307.44],
+    "heretic fps ↑": [950.54, 932.09, 914.33],
+    "pcpb fps ↑": [817.6, 811.9, 809.5],
+    "quake fps ↑": [210.3, 209.6, 206.5],
+    "quaked2 fps ↑": [216.4, 214.5, 215.4]
+   }
+  },
+  "ours-HV_ONLY": {
+   "runs": ["r1"],
+   "values": {
+    "dhryXL Dhrystones/s ↑": [17849494.0],
+    "doom1 fps ↑": [10.51],
+    "doom2 fps ↑": [9.86],
+    "heretic fps ↑": [2909.24],
+    "pcpb fps ↑": [2789.5],
+    "quake fps ↑": [1021.9],
+    "quaked2 fps ↑": [997.7]
+   }
+  }
+ }
+}

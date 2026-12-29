@@ -1,0 +1,12 @@
+# Compression only, three times (box runner check) - same command as the files section of w98.txt.
+log logon
+sleep 20000
+marker ff00ff 1500
+log files
+run copy 900000 command.com /c xcopy C:\WINDOWS\HELP C:\T\HELP /e /i /q /y
+run zip1 1800000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h1.7z C:\T\HELP
+run zip2 1800000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h2.7z C:\T\HELP
+run zip3 1800000 C:\BENCH\7ZA\7ZA.EXE a -bd -mx5 -mmt1 C:\T\h3.7z C:\T\HELP
+marker 00ffff 1500
+sleep 2000
+poweroff

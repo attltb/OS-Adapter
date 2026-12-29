@@ -1,0 +1,13 @@
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Winlogon]
+"AutoAdminLogon"="1"
+"DefaultUserName"="user"
+"DefaultPassword"=""
+
+[HKEY_CURRENT_USER\Control Panel\Desktop]
+"ScreenSaveActive"="0"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Setup]
+"SourcePath"="C:\\WINDOWS\\OPTIONS\\CABS\\"
+

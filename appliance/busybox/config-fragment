@@ -1,0 +1,31 @@
+# BusyBox for the appliance: its defconfig with these on top (build.sh).
+# One file, no libraries: PID 1's shell must not depend on anything else of the initramfs.
+CONFIG_STATIC=y
+# The shell knows every command by itself — the initramfs has /bin/busybox and /bin/sh, no links for the others.
+CONFIG_FEATURE_PREFER_APPLETS=y
+CONFIG_FEATURE_SH_STANDALONE=y
+# The full module tools, not the small ones: appliance-init's modprobe reads modules.dep · osa-drivers asks `modinfo -F` and
+# needs insmod's reason when one does not go in.
+# CONFIG_MODPROBE_SMALL is not set
+CONFIG_DEPMOD=y
+CONFIG_INSMOD=y
+CONFIG_LSMOD=y
+CONFIG_FEATURE_LSMOD_PRETTY_2_6_OUTPUT=y
+CONFIG_MODINFO=y
+CONFIG_MODPROBE=y
+CONFIG_FEATURE_MODPROBE_BLACKLIST=y
+CONFIG_RMMOD=y
+CONFIG_FEATURE_CHECK_TAINTED_MODULE=y
+# tar · unzip never write outside the folder they unpack into (Debian's builds have it on too)
+CONFIG_FEATURE_PATH_TRAVERSAL_PROTECTION=y
+# file names in any script (the terminal)
+CONFIG_UNICODE_SUPPORT=y
+# CONFIG_UNICODE_USING_LOCALE is not set
+CONFIG_LAST_SUPPORTED_WCHAR=0
+CONFIG_UNICODE_WIDE_WCHARS=y
+CONFIG_FEATURE_VI_8BIT=y
+# traffic control: does not build against today's kernel headers (CBQ is gone from them), and nothing here uses it
+# CONFIG_TC is not set
+# The shell takes its own command before a program of the same name: this one (new in 1.38) would hide util-linux's lsblk,
+# which osa-install reads the disks with (`lsblk -P -o …`)
+# CONFIG_LSBLK is not set
