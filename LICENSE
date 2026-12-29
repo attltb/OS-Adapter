@@ -1,14 +1,3 @@
-OS Adapter is licensed under the GNU General Public License, version 2.
-
-It contains code from other projects - 86Box, QEMU, qemu-3dfx, Bochs and
-others - under licenses compatible with version 2 of the GPL.  Those parts
-keep their authors' copyright and their own notices.  THIRD-PARTY.md lists
-them, and what lies in this repository without being part of the program.
-
-The full text of the GNU General Public License version 2 follows.
-
------------------------------------------------------------------
-
 		    GNU GENERAL PUBLIC LICENSE
 		       Version 2, June 1991
 

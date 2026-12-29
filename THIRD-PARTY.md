@@ -1,7 +1,7 @@
 # Third-party code
 
 OS Adapter itself is under the GNU GPL, version 2 ([LICENSE](LICENSE)).  This page lists the work of others in this repository.
-Each keeps its authors' copyright; the full notices are in the files and folders named here.
+Each keeps its authors' copyright, under a license compatible with version 2 of the GPL where it is built into the program; the full notices are in the files and folders named here.
 
 ## Built into the program
 
