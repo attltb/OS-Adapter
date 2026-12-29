@@ -289,6 +289,11 @@ VM 없는 Manager/Setup 은 /dev/kvm · WHPX 탐지).
   - §prd-bytes (piix3_ide.c) — PRD 를 바이트 흐름으로 (512 배수 아닌 항목에서 남의 메모리를 덮었다).
   - §vio-bulk · §dma-bulk — virtio · IDE BM DMA · EHCI · UHCI 의 게스트 메모리 복사를 페이지 조각마다 memcpy (바이트마다 `mem_write8` 이면
     JIT 을 한 번 다녀온 뒤 SMC 가드 비트 검사가 붙어 HV 의 virtio-blk 가 0.66 → 1.0 s/MB).
+- **§cl-shadow-jit** (12-30 · `cirrus_gd54xx.c` · `CL_SHADOW_JIT=0` = 예전) — Cirrus 13h 의 그림자 RAM (§cl-shadow) 이 HV 의 exit 자리에서만 켜져서,
+  13h 로 들어간 순간의 엔진이 그 뒤를 정했다: DOS Heretic timedemo 가 한 판 안에서 28 ↔ 62 틱으로 갈렸다.  이제 JIT 구간에서도 덫 쓰기가
+  16 KB 쌓이면 켠다.  박스 러너 · 한가함 · 정품 커널 · 잇달아 16 번씩 (번갈아): 고침 28.2 · 28.2 (28–30) ↔ 예전 42.4 · 52.6 (28–66).
+  PCPBench · Quake 둘 · Doom 둘은 그대로 (각 1 판).  JIT_ONLY 는 전처럼 그림자를 안 쓴다.
+  번들 커널용 규칙 넷 (`HYB_RT_NET=2` · `OPENJ` · `EAGER` 둘) 을 정품 커널의 이 장면에 켜 보면 이득이 없었다 (고침 전 · 끔 46.2 · 47.3 ↔ 켬 51.6 · 51.4).
 - 해 보고 안 넣은 것: §ptw 사본 비교 (감시 PT 프레임의 4 KB 사본으로 바뀐 칸만 처리) — 통째 알림 한 번이 ~2 → ~3 µs 로 늘고 XP 작업
   차이 없음.
 

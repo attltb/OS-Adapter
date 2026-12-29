@@ -43,7 +43,7 @@
 static volatile int g_sh_on;             /* 그림자가 A0000-AFFFF 에 사상돼 있다 */
 static BOOLEAN g_sh_arm;                 /* 모양 · 엔진이 그림자를 허락한다 (classify 가 정함) — 덫 쓰기가 켜 본다 */
 static UINT8  *g_sh_buf;
-static void sh_try_on(void);
+static void sh_try_on(UINT32 n);
 static BOOLEAN sh_allowed(void);
 
 UINT8 g_cirrus_chip_id = CIRRUS_ID_CLGD5446;
@@ -563,7 +563,7 @@ JIT_ABI static void cirrus_mmio_write(void *ctx, UINT32 w, UINT32 value, UINT32 
     if (g_fw_shape != FW_NONE) {                                 /* §vga-fastwrite */
         for (UINT32 i = 0; i < size; i++)
             if (cirrus_decodes(w + i)) gd54xx_fw_put(w + i, (UINT8)(value >> (i * 8)));
-        if (__builtin_expect(g_sh_arm, 0)) sh_try_on();          /* §cl-shadow */
+        if (__builtin_expect(g_sh_arm, 0)) sh_try_on(size);          /* §cl-shadow */
         return;
     }
     for (UINT32 i = 0; i < size; i++) {
@@ -593,7 +593,7 @@ static BOOLEAN cirrus_mmio_write_bulk(void *ctx, UINT32 w, const UINT8 *src, UIN
     if (g_fw_shape != FW_NONE) {                                 /* §vga-fastwrite */
         for (UINT32 i = 0; i < len; i++)
             gd54xx_fw_put(w + i, src[i]);
-        if (__builtin_expect(g_sh_arm, 0)) sh_try_on();          /* §cl-shadow */
+        if (__builtin_expect(g_sh_arm, 0)) sh_try_on(len);          /* §cl-shadow */
     } else {
         for (UINT32 i = 0; i < len; i++)
             gd54xx_write(&vs.gd54xx, w + i, src[i]);
@@ -617,7 +617,7 @@ JIT_ABI static void cirrus_mmio_write_fast(void *ctx, UINT32 w, UINT32 value, UI
         return;
     }
     for (UINT32 i = 0; i < size; i++) gd54xx_fw_put(w + i, (UINT8)(value >> (i * 8)));
-    if (__builtin_expect(g_sh_arm, 0)) sh_try_on();              /* §cl-shadow */
+    if (__builtin_expect(g_sh_arm, 0)) sh_try_on(size);              /* §cl-shadow */
 }
 
 static int g_cirrus_mmio_handle = -1;
@@ -1302,7 +1302,7 @@ BOOLEAN cirrus_mem_mapping_update(void)
  *   내보냄 (그림자 → VRAM): 마지막 내보냄의 사본 (g_sh_clean) 과 다른 바이트만 — 그래서 LFB 로 쓴 바이트를 덮지 않는다.
  *     렌더 띠마다 (vga_render · 작업 스레드) · 귀선 얼림 복사 직전 · 꺼질 때.
  *   꺼짐 (내보낸 뒤 덫으로): 모양·은행이 바뀌는 포트 쓰기 (vga_io_write 뒤 재판정) · 사상 갱신 · BLT 시작 · 스냅샷 저장.
- *   켜짐: 위 모양에서 덫에 걸린 쓰기 하나 뒤 (그 쓰기까지 VRAM 에 든 뒤 VRAM → 그림자).
+ *   켜짐: 위 모양에서 덫에 걸린 쓰기 하나 뒤 (JIT 구간은 16 KB 쌓인 뒤 · §cl-shadow-jit · 그 쓰기까지 VRAM 에 든 뒤 VRAM → 그림자).
  * 대가 (사용자 12-19 승인): ① 그림자 동안의 읽기는 래치를 안 채운다 — 13h 에서 읽고 다른 읽기 없이 쓰기 모드 1 로 바꿔 그 래치를
  *   쓰면 마지막 «덫» 읽기의 래치가 쓰인다.  ② 그 사이 LFB 로 VRAM 을 읽으면 아직 안 내보낸 바이트 (≤ 띠 하나) 는 옛 값.
  *   ③ VGATRACE · VRAM 감시 · 자가 검사 (VGA_FASTWRITE=2) 판에선 안 켠다.  ④ JIT_ONLY 판에선 안 켠다 (HV · HYBRID 만 — 페이서 청구도
@@ -1411,10 +1411,23 @@ static void sh_map(BOOLEAN on)
         else    vm_remap_page(vcpu, gpa, (UINT64)(UINTN)(g_sh_old[i] ? g_sh_old[i] : vs.memory + i * GUEST_PAGE_SIZE), FALSE, FALSE, FALSE);
     }
 }
-static void sh_try_on(void)                                       /* vCPU — 덫 쓰기 뒤 */
+/* §cl-shadow-jit (12-30) — HYBRID 의 JIT 구간에서도 켠다.  전엔 HV 의 exit 자리에서만 켜서, 13h 로 들어간 순간의 엔진이 그 뒤를 정했다:
+ *   DOS Heretic timedemo 가 HV 에서 시작하면 그림자 (28 틱) · JIT 에서 시작하면 데모 내내 바이트마다 덫 (62 틱) — 한 판 안에서 갈렸다.
+ *   재사상은 끄는 쪽 (sh_off · 포트 쓰기) 이 이미 JIT 위에서 하던 것과 같다: 그 쪽의 TLB · 번역만 비우고, 옛 길로 늦게 온 접근은 처리기가
+ *   그림자로 보낸다.  JIT 의 덫 쓰기는 exit 이 아니라 싸므로 (~0.1 µs) 켜기 값 (64 KB 두 벌 옮기기) 만큼 덫 쓰기가 쌓인 뒤에만 —
+ *   모양을 자주 바꾸는 프로그램이 켜고 끄기만 되풀이하지 않게.  `CL_SHADOW_JIT=0` = 예전. */
+#define SH_JIT_BYTES 16384u
+static UINT32 g_sh_jit_n;                                         /* 마지막으로 꺼진 뒤 JIT 이 덫으로 쓴 바이트 */
+static void sh_try_on(UINT32 n)                                   /* vCPU — 덫 쓰기 (n 바이트) 뒤 */
 {
-    if (g_sh_on || vcpu_cpu() != VCPU_CPU_HV_ONLY) return;       /* JIT 엔진 위에서는 켜지 않는다 (HV 의 exit 자리에서) */
+    if (g_sh_on) return;
+    if (vcpu_cpu() != VCPU_CPU_HV_ONLY) {
+        static int jit = -1;
+        if (jit < 0) { const char *e = getenv("CL_SHADOW_JIT"); jit = !(e && e[0] == '0'); }
+        if (!jit || (g_sh_jit_n += n) < SH_JIT_BYTES) return;
+    }
     if (!sh_allowed() || !sh_regs_ok()) { g_sh_arm = FALSE; return; }
+    g_sh_jit_n = 0;
     sh_lock();
     sh_key(g_sh_key);
     for (UINT32 o = 0; o < 0x10000u; o += 4u) {                   /* VRAM → 그림자 · 사본 */
@@ -1426,8 +1439,8 @@ static void sh_try_on(void)                                       /* vCPU — �
     for (UINT32 i = 0; i < 16; i++) g_sh_old[i] = guest_pages[(0xA0000u >> GUEST_PAGE_SHIFT) + i];
     sh_map(TRUE);
     if (g_sh_n_on++ < 4 || (g_sh_n_on & 0x3FF) == 0)
-        serial_printf("[cirrus] §cl-shadow 켬 #%lu (은행 %x/%x · 꺼짐 %lu · 내보냄 %lu 번 %lu 바이트)\n",
-                      g_sh_n_on, (UINT64)g_sh_key[0], (UINT64)g_sh_key[1], g_sh_n_off, g_sh_n_flush, g_sh_n_bytes);
+        serial_printf("[cirrus] §cl-shadow 켬 #%lu (%a · 은행 %x/%x · 꺼짐 %lu · 내보냄 %lu 번 %lu 바이트)\n",
+                      g_sh_n_on, vcpu_cpu() == VCPU_CPU_HV_ONLY ? "HV" : "JIT", (UINT64)g_sh_key[0], (UINT64)g_sh_key[1], g_sh_n_off, g_sh_n_flush, g_sh_n_bytes);
 }
 static void sh_off(BOOLEAN flush)
 {
@@ -1437,6 +1450,7 @@ static void sh_off(BOOLEAN flush)
     g_sh_on = 0;
     sh_unlock();
     sh_map(FALSE);
+    g_sh_jit_n = 0;
     g_sh_n_off++;
 }
 void cirrus_shadow_off(void)  { sh_off(TRUE); }                   /* BLT 시작 · 스냅샷 저장 — 내보내고 덫으로 */
