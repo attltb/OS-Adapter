@@ -3672,7 +3672,7 @@ static BOOLEAN kvm_hv_would_trap(UINT64 gpa, BOOLEAN wr)
  * meter's coalesced-page map (g_hyb_hvc) knew only the VGA window: the JIT priced every CMDFIFO store as a 15 µs exit
  * (XP 3D FlowerBox: ~100 000 stores per 100 ms → ~1.5 s of the «HV would take» estimate · 12-01).  The rest of that
  * estimate (status-register polls at e6000000) is D5 by design (DESIGN-HYBRID §5.17). */
-#define CM_ZONES 8u
+#define CM_ZONES 16u
 static struct { UINT64 gpa, size; } g_cm_zone[CM_ZONES];
 static BOOLEAN cm_zone_has(UINT64 page)
 {

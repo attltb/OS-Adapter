@@ -12,6 +12,9 @@
  * frozen there (fbcon stops drawing once the VT is in KD_GRAPHICS).  Runs on its own
  * thread (modesets of other outputs stay off the present path); idempotent per fd. */
 void drm_spare_takeover(int fd, uint32_t guest_crtc, uint32_t guest_conn);
+/* §mon-follow — give every other output back (switched off, buffers freed); drm_spare_takeover may be called again.
+ * The caller has let go of head 2 first (drm.c head2_drop). */
+void drm_spare_stop(void);
 
 /* §dual-head — guest Monitor-2's output, once this module has lit it: its CRTC,
  * connector and mode (1), else 0.  drm.c's GPU path then takes it over

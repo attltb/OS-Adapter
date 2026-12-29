@@ -39,6 +39,11 @@
  * it. */
 #define KBD_KEY_PAUSE       0x0200
 
+/* §kbd-korean (2026-12-30 user) — the two keys of a Korean 103/106-key keyboard (한/영 · 한자).  Here and on a USB keyboard they
+ * are keys like any other; on the PS/2 wire they send one byte when pressed (F2 · F1) and nothing when released. */
+#define KBD_KEY_HANGUL      0x0072
+#define KBD_KEY_HANJA       0x0071
+
 /* ------------------------------------------------------------------ */
 /* API                                                                 */
 /* ------------------------------------------------------------------ */

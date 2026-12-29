@@ -158,6 +158,7 @@ typedef struct {
      * than REQUEST SENSE drops it.  cd_present = cd_status != CD_STATUS_EMPTY
      * as of the last attach (atapi_insert). */
     BOOLEAN cd_transition;
+    UINT64  cd_empty_until;                     /* §cd-swap-time — 0 = the guest has not seen the drive empty yet */
     UINT8   cd_ua;
     BOOLEAN cd_present;
 
@@ -924,6 +925,7 @@ void ata_dev_detach_all(void)
  * cd_present must already describe the disc now in. */
 static void atapi_insert(ata_drive_state_t *d)
 {
+    d->cd_empty_until = 0;
     if (!d->cd_present) {
         d->cd_ua         = 0;
         d->cd_transition = FALSE;        /* cd_status = CD_STATUS_EMPTY */
@@ -935,6 +937,34 @@ static void atapi_insert(ata_drive_state_t *d)
         d->cd_transition = TRUE;
     }
 }
+
+/* §cd-swap-time (2026-12-30 user — XP ran the OLD disc's autorun in a CD/DVD Writer) — a disc replaced in one step on the
+ * host is two events for the guest, «empty» and «new disc», and changing one by hand takes seconds.  Said in two successive
+ * commands they run into each other: XP's CD driver polls once a second, sees the drive empty, tells everyone — and what
+ * watches a writer asks the drive about it 36 ms later.  That asker was given the one UNIT ATTENTION; the driver's own next
+ * poll found a ready drive, so the old disc's volume stayed mounted.  So once the guest has seen the drive empty it stays
+ * empty for CD_SWAP_MS (1.5 s: between two of the one-second polls), and the poll after that gets the news.  A guest that
+ * goes straight for the disc (a read, the TOC — DOS) does not wait: that command ends it, as before. */
+#define CD_SWAP_MS_DEFAULT 1500u
+static UINT64 cd_swap_us(void)
+{
+    static UINT64 us = (UINT64)-1;
+    if (us == (UINT64)-1) { const char *e = getenv("CD_SWAP_MS"); us = ((e && *e) ? strtoul(e, NULL, 0) : CD_SWAP_MS_DEFAULT) * 1000ull; }
+    return us;
+}
+/* Asked of an empty drive too — it answers, or fails NOT READY; none of these is after the disc itself. */
+static BOOLEAN atapi_empty_drive_op(UINT8 op)
+{
+    switch (op) {
+    case ATAPI_CMD_TEST_UNIT_READY: case ATAPI_CMD_REQUEST_SENSE: case ATAPI_CMD_INQUIRY: case 0x46:   /* GET CONFIGURATION */
+    case 0x4A:   /* GESN */ case ATAPI_CMD_START_STOP_UNIT: case ATAPI_CMD_PREVENT_ALLOW:
+    case 0x1A: case 0x5A: case 0x15: case 0x55:          /* MODE SENSE · MODE SELECT */
+    case 0x51: case 0x52: case 0x5C: case 0xAC:          /* disc · track information, buffer capacity, performance */
+        return TRUE;
+    }
+    return FALSE;
+}
+static BOOLEAN atapi_media_in(const ata_drive_state_t *drv, cd_backend_t *cd) { return cd && cd->is_media_present(cd) && !drv->cd_transition; }
 
 void ata_dev_attach(UINT8 channel, UINT8 drive, emu_disk_t *disk)
 {
@@ -2133,6 +2163,9 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
      * While a disc is playing or paused the drive is ready and the transition
      * is left alone (86Box skip_ready_check). */
     BOOLEAN ready = TRUE;
+    if (drv->cd_transition && drv->cd_empty_until && tsc_now() >= drv->cd_empty_until &&
+        !(atapi_command == ATAPI_CMD_REQUEST_SENSE && drv->sense_key != ATAPI_SENSE_NONE))      /* that asks about the failure before */
+        atapi_insert(drv);                              /* §cd-swap-time: the new disc is in */
     /* §cd-pass — a stored sense, a pending «new disc» are told here before the real drive is asked again */
     drv->atapi_pass = FALSE;
     const BOOLEAN playing_ = cd && cdda_current_backend() == cd && (cdda_is_playing() || cdda_is_paused());
@@ -2148,12 +2181,13 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
         if (cd && cdda_current_backend() == cd && (cdda_is_playing() || cdda_is_paused())) {
             ready = TRUE;
         } else if (drv->cd_transition) {
-            if (atapi_command == ATAPI_CMD_TEST_UNIT_READY ||
-                atapi_command == ATAPI_CMD_REQUEST_SENSE) {
+            if (atapi_empty_drive_op(atapi_command)) {
                 ready = FALSE;
+                if (!drv->cd_empty_until && (atapi_command == ATAPI_CMD_TEST_UNIT_READY || atapi_command == ATAPI_CMD_REQUEST_SENSE ||
+                                             atapi_command == ATAPI_CMD_GET_EVENT_STATUS))
+                    drv->cd_empty_until = tsc_now() + cd_swap_us() * tsc_per_us;
             } else {
-                if (!allow_ua)
-                    atapi_insert(drv);
+                atapi_insert(drv);
                 ready = present;
             }
         } else {
@@ -2220,7 +2254,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
          * — or completed (86Box's own mapping) — one 05/00/12.  Else a UA is
          * reported when the stored sense is nothing or NOT READY; reporting
          * it ends it.  The stored sense itself stays (the next other command
-         * clears it), and a transition moves on to UNIT ATTENTION. */
+         * clears it).  (86Box moves a transition on to UNIT ATTENTION here: §cd-swap-time.) */
         BOOLEAN ours      = cd && cdda_current_backend() == cd;
         BOOLEAN playing   = ours && cdda_is_playing() && !cdda_is_paused();
         BOOLEAN paused    = ours && cdda_is_playing() && cdda_is_paused();
@@ -2242,8 +2276,6 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
         }
         if (atapi_buf[2] == ATAPI_SENSE_UNIT_ATTENTION)
             drv->cd_ua = 0;
-        if (drv->cd_transition)
-            atapi_insert(drv);
         if (g_pass_sense_on && cd && cd->real && atapi_buf[2] == drv->sense_key) {
             /* the drive's own words, once — «being erased: so much of it done», asked for again and again, is new each time */
             for (UINT8 i = 3; i < 18; i++) if (i != 7) atapi_buf[i] = g_pass_sense[i];
@@ -2312,7 +2344,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
     }
 
     case ATAPI_CMD_READ_CAPACITY: {
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -2336,7 +2368,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
 
     case ATAPI_CMD_READ_10:
     case ATAPI_CMD_READ_12: {
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -2428,7 +2460,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
          * a data-only CD, 3 for audio or mixed-mode).  Audio track = ADR/CTRL
          * with the data bit (0x04) clear. */
         UINT8 medium_type = 0x70;
-        if (cd && cd->is_media_present(cd)) {
+        if (atapi_media_in(drv, cd)) {
             medium_type = 0x01;
             for (UINT8 i = 0; i < cd->track_count; i++)
                 if ((cd->tracks[i].adr_ctrl & 0x04) == 0) { medium_type = 0x03; break; }
@@ -2526,7 +2558,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
     }
 
     case ATAPI_CMD_PREVENT_ALLOW:
-        if (cd && cd->is_media_present(cd)) {
+        if (atapi_media_in(drv, cd)) {
             drv->cd_locked = pkt[4] & 1;
             atapi_cmd_nop(drv);
         } else {
@@ -2536,7 +2568,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
         break;
 
     case ATAPI_CMD_SEEK: {
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -2555,7 +2587,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
     }
 
     case ATAPI_CMD_READ_SUBCHANNEL: {
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -2695,7 +2727,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
     }
 
     case ATAPI_CMD_READ_CD: {
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -2774,7 +2806,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
             break;
         }
         UINT16 alloc_len = ((UINT16)pkt[7] << 8) | pkt[8];
-        BOOLEAN in = cd && cd->is_media_present(cd) && !drv->cd_transition;
+        BOOLEAN in = atapi_media_in(drv, cd);
         UINT32 used;
         for (UINTN i = 0; i < 8; i++) atapi_buf[i] = 0;
         atapi_buf[3] = 1u << 4;                     /* supported event classes: media (class 4) */
@@ -2799,7 +2831,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
         /* Standard CD-only response — disc complete, single session,
          * first/last track from backend, disc type CD-DA/CD-ROM (0x00).
          * Window cut by host's alloc length (CDB[7..8] BE16). */
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -2818,7 +2850,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
         /* CDB: pkt[2..5] = start LBA (BE), pkt[7..8] = transfer length
          * (sectors).  Hand off to cdda_play; backends without raw-frame
          * support (read_raw == NULL) reject internally. */
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -2844,7 +2876,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
          * (sectors, BE32).  Wider-LBA form of PLAY_AUDIO_10; used by titles
          * that bypass MSCDEX with their own ATAPI driver and by later-MMC
          * drives where the 10-byte form is obsolete. */
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -2869,7 +2901,7 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
     case ATAPI_CMD_PLAY_AUDIO_MSF: {
         /* CDB: pkt[3..5] = start MSF, pkt[6..8] = end MSF (M:S:F each).
          * MSF→LBA: (m*60+s)*75 + f − 150 (the 2-second pre-gap offset). */
-        if (!cd || !cd->is_media_present(cd)) {
+        if (!atapi_media_in(drv, cd)) {
             atapi_cmd_error(drv, ATAPI_SENSE_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
             ata_raise_irq(ch);
             break;
@@ -4256,7 +4288,7 @@ static void ata_snap_save(void *buf)
             a->asc              = drv->asc;
             a->ascq             = drv->ascq;
             a->cd_locked        = drv->cd_locked ? 1 : 0;
-            a->unit_attention   = drv->cd_ua;
+            a->unit_attention   = drv->cd_transition ? 1 : drv->cd_ua;      /* mid-swap: the news is still to be told */
             /* Mirror the three bytes we model into the sense buffer's fixed
              * positions so the 86Box axis reads them where it expects; the
              * rest stays zero because we generate REQUEST SENSE rather than
@@ -4430,6 +4462,7 @@ static EFI_STATUS ata_snap_load(const void *buf, UINT32 size)
              * outside this record): the restored disc is simply in. */
             dv->cd_ua                 = a->unit_attention <= 2 ? a->unit_attention : 0;
             dv->cd_transition         = FALSE;
+            dv->cd_empty_until        = 0;
             { cd_backend_t *rcd = get_cd_backend(dv);
               dv->cd_present = rcd && rcd->is_media_present(rcd); }
             dv->cd_media_pulled       = FALSE;
@@ -4760,15 +4793,18 @@ void atapi_selftest(void)
              "TUR left the previous command's sense behind");
 
     /* Case 11: a disc replaced in one step (transition): TUR 02/3A,
-     * REQUEST SENSE reports that and arms the UA, next TUR 06, RS 06/28. */
-    drv->cd_transition = TRUE; drv->cd_ua = 0;
+     * REQUEST SENSE reports that; empty for CD_SWAP_MS; then TUR 06, RS 06/28. */
+    drv->cd_transition = TRUE; drv->cd_ua = 0; drv->cd_empty_until = 0;
     ST_CMD(ATAPI_CMD_TEST_UNIT_READY, 0);
     BOOLEAN tr_tur = ST_FAILED_WITH(ATAPI_SENSE_NOT_READY) &&
                      drv->asc == ATAPI_ASC_MEDIUM_NOT_PRESENT;
     ST_CMD(ATAPI_CMD_REQUEST_SENSE, 18);
     BOOLEAN tr_rs = atapi_buf[2] == ATAPI_SENSE_NOT_READY &&
                     atapi_buf[12] == ATAPI_ASC_MEDIUM_NOT_PRESENT &&
-                    !drv->cd_transition && drv->cd_ua == 1;
+                    drv->cd_transition && drv->cd_empty_until;
+    ST_CMD(ATAPI_CMD_TEST_UNIT_READY, 0);                /* another asker, right behind: the drive is still empty */
+    tr_rs = tr_rs && ST_FAILED_WITH(ATAPI_SENSE_NOT_READY) && drv->cd_transition;
+    drv->cd_empty_until = 1;                             /* the time is over */
     ST_CMD(ATAPI_CMD_TEST_UNIT_READY, 0);
     BOOLEAN tr_ua = ST_FAILED_WITH(ATAPI_SENSE_UNIT_ATTENTION);
     ST_CMD(ATAPI_CMD_REQUEST_SENSE, 18);
@@ -4777,7 +4813,7 @@ void atapi_selftest(void)
     ST_CMD(ATAPI_CMD_TEST_UNIT_READY, 0);
     ST_CHECK(&t, "transition_sequence",
              tr_tur && tr_rs && tr_ua && tr_rs2 && (drv->status & ATA_STAT_ERR) == 0,
-             "swap sequence != 86Box (TUR 02/3A, RS 02/3A, TUR 06, RS 06/28, TUR ok)");
+             "swap sequence is not TUR 02/3A, RS 02/3A, (CD_SWAP_MS) TUR 06, RS 06/28, TUR ok");
 #undef ST_CMD
 #undef ST_FAILED_WITH
 

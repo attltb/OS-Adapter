@@ -19,6 +19,7 @@ KVM 의 coalesced 구역에 든 **쓰기**는 exit 없이 커널이 vCPU 링(`kv
 |---|---|---|
 | MMIO A0000–BFFFF | 늘 (아래 줄만 예외) | 덫으로 잡힌 VGA 창 (평면 · Cirrus 창 · S3 옛 MMIO).  RAM 으로 매핑된 동안은 KVM 이 안 본다 |
 | MMIO B8000–BBFFF, Cirrus BitBLT 레지스터 창이 서 있는 동안 | **안 묶음** (§cl-blt-order · 12-16) | BLT 시작 쓰기가 LFB 를 덫으로 바꾼다 — GR31 과 같은 까닭.  묶었더니 Win95 GD5446 드라이버의 글자 데이터가 시작보다 먼저 VRAM 으로 가 첫 바탕화면 글자에서 영영 BUSY (HV 부팅 멎음) |
+| Voodoo 1/2 창의 LFB · 텍스처 (+400000–FFFFFF) · 명령 큐 (+200000, 게스트가 CMDFIFO 를 켠 동안) | 늘 (§vd-coalesce · 12-30) | 아래 |
 | PIO 3C8–3C9 (DAC) · 402 (SeaBIOS 디버그) | 늘 | 팔레트 · 로그 |
 | PIO 80 (POST 코드) · E1 (I/O 지연) | 늘 (§io-delay · 12-11) | BIOS · DOS 드라이버의 «ISA 한 사이클 기다림».  exit 이면 쓰기 하나 ~8.7 µs (VMSCAPE IBPB) — 실 Award POST 경고음 (E1h 6 만 번) 이 HV 520.9 ms ↔ JIT 79.9 ms → 묶으니 HV 57.4 ms (쓰기 ≈ 0.95 µs · 실기 ISA ≈ 1 µs) |
 | PIO 1F0–1F3 · 170–173 (IDE 데이터 · 기능 · 섹터 수 · LBA 낮은 바이트) | **HV 시작일 때만** (§ide-coalesce · 12-11) | 아래 |
@@ -29,6 +30,16 @@ KVM 의 coalesced 구역에 든 **쓰기**는 exit 없이 커널이 vCPU 링(`kv
 cirrus-real Win98 드라이버가 1024×768 에 못 올라섰다(640×480 로그온 · 다음 판은 멎음).  창이 통째로 덫이면 창 쓰기도
 같은 링이라 순서가 지켜지고, S3 · 표준 VGA 의 은행·LFB 는 CRTC(3D4/3D5 — 안 묶음)가 정한다.  슬롯을 다시 짤 때마다
 등록·해제한다(`kvm_cm_seqgc_update`).
+
+★**§vd-coalesce** (`voodoo.c` · `VOODOO_COALESCE=0` 끔 · `1` 강제).  레지스터 쓰기 · 읽기는 exit 그대로라 순서가 지켜진다.
+명령 큐 구역이 서 있으면 상태 사본(§3c)을 안 건다 — 사본 읽기는 링을 비우지 않아 «큐가 비었다» 로 읽힌다.  게스트가 쓰고 나서
+커널 안에서 쉬면 꼬리가 남으므로 Voodoo 타이머 스레드가 한 바퀴(~200 µs) 안 비워진 링을 보면 vCPU 를 걷어낸다.
+Win98 · Voodoo2 · HV_ONLY 실측: Test Drive 6 로고 동영상 초당 1–2 장 → 20–32 · Quake 2 (3dfxgl) 콘솔 화면 초당 4 장 → 16.
+HYBRID 에서도 묶는다 (사용자 12-30): 안 묶으면 계산과 쓰기가 섞인 장면에서 HV 의 고점을 못 내고, 가 봐도 느린 HV 만 보여 스스로 바로잡지
+못한다.  켜서 잘못된 때의 손해 (헛걸음) 는 DESIGN-HYBRID §fx-futile-hv 가 제한한다.  혼자 돌린 Quake 2 q2demo1 (3dfxgl · 640×480):
+묶음 평균 141.7 fps · 안 묶음 141.7 · JIT_ONLY 138–141 — 이 데모는 쓰기가 많아 JIT 이 정답인 장면이다 (HV 가 앞서는 장면은 아직 못 봤다).
+두 판을 동시에 돌린 콘솔 화면에선 묶음 163 ↔ 안 묶음 171 장.
+남은 바닥은 묶인 쓰기 하나의 커널 몫이다 (초당 약 130 만 번에서 참).
 
 판정 모델(§hyb-decide): 묶인 쓰기는 exit 가 아니다 — `HYB_CCOAL_NS`(기본 1100 ns, Doom2 실측의 커널 MMIO 에뮬 몫)로
 센다.  JIT 계측은 비트맵 `g_hyb_hvc` · 썽크 계수 `g_hyb_thunk_c`(썽크 여유 48 → 64 B).

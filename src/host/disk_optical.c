@@ -323,6 +323,11 @@ static void wfd_drop(void) { odev_close(g_wfd); g_wfd = -1; g_wexcl = FALSE; }
 static BOOLEAN tray_move(BOOLEAN open_it)
 {
     static int last;
+    const char *no = getenv("HOST_TRAY");                       /* 0 = never move it, «done» all the same: nobody is there to push it back in */
+    if (no && no[0] == '0') {
+        serial_printf("[optical] tray %a: left as it is (HOST_TRAY=0)\n", open_it ? "open" : "close");
+        return TRUE;
+    }
     int i = g_sel >= 0 ? g_sel : last;
     for (int k = 0; k < DRIVES && g_drv[i].fd < 0; k++) i = k;
     drive_t *v = &g_drv[i];
@@ -614,6 +619,24 @@ static UINT32 pkt_run(host_optical_pkt_t *p, odev_res_t *r)
     return e;
 }
 
+/* CD_PASS_LOG=<n>: the first n commands of the guest that the real drive answered, with the answer's head (or the parameters
+ * sent) — «is it full, is it blank» is asked in a few of them.  Data sectors are left out. */
+static void packet_log(const host_optical_pkt_t *p)
+{
+    static int left = -1;
+    if (left < 0) { const char *e = getenv("CD_PASS_LOG"); left = e ? atoi(e) : 0; }
+    if (left <= 0 || (p->cdb[0] == 0x00 && !p->err)) return;
+    left--;
+    char a[3 * 16 + 1] = "", b[2 * 60 + 1] = "";
+    for (int i = 0; i < p->ncdb && i < 16; i++) snprintf(a + 3 * i, 4, "%02x ", p->cdb[i]);
+    const UINT8 op = p->cdb[0];
+    const BOOLEAN sectors = op == 0x28 || op == 0xA8 || op == 0xBE || op == 0xB9 || op == 0x2A || op == 0xAA;
+    const UINT32 n = sectors ? 0 : p->out ? p->len : p->got;
+    for (UINT32 i = 0; i < n && i < 60; i++) snprintf(b + 2 * i, 3, "%02x", p->buf[i]);
+    serial_printf("[cd-pass] %a%a len %u -> %x/%02x got %u  %a\n", a, p->out ? "OUT" : "", (UINT64)p->len, (UINT64)p->err,
+                  (UINT64)(p->err ? p->sense[13] : 0), (UINT64)p->got, b);
+}
+
 static void *packet_thread(void *arg)
 {
     (void)arg;
@@ -629,6 +652,7 @@ static void *packet_thread(void *arg)
         pthread_mutex_unlock(&g_io);
         p->got = r.got;
         memcpy(p->sense, r.sense, sizeof p->sense);
+        packet_log(p);
         __atomic_store_n(&g_pkt, NULL, __ATOMIC_RELEASE);       /* before «done»: whoever sees that may send the next */
         __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
     }

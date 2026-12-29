@@ -1134,6 +1134,8 @@ void ui_picker_open(const char *title,
     }
 }
 
+void ui_picker_has_media(void) { picker.has_media = TRUE; }
+
 BOOLEAN ui_picker_is_active(void)
 {
     return picker.active;

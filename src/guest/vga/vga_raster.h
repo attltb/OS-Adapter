@@ -106,8 +106,8 @@ void vga_raster_report(void);
  * that was on screen (DH4PK: full-screen BitBLT into it, 10-31) had its bottom
  * rows drawn from the overwritten bytes.  At the guest's first retrace read the
  * vCPU copies the bytes of the rows the walk has not drawn yet; the walk draws
- * those rows from the copy.  Direct (15/16/24/32bpp flat) arms only. */
-void vga_raster_retrace_seen(void);                 /* vCPU — 0x3DA reported vretrace */
+ * those rows from the copy. */
+void vga_raster_retrace_seen(void);                 /* vCPU — 0x3DA read at or after the start of vsync (once a frame takes effect) */
 extern __thread const UINT8 *t_vga_scan_mem;        /* raster thread: rows read from here when set */
 #define VGA_SCAN_MEM() (t_vga_scan_mem ? t_vga_scan_mem : (const UINT8 *)vs.memory)
 

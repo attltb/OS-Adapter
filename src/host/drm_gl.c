@@ -516,6 +516,47 @@ void drm_gl_retire(void)
     g_bo_pending = NULL;
 }
 
+static EGLSurface window_surface(struct gbm_surface *gs)
+{
+    PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC mk =
+        (PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC)eglGetProcAddress("eglCreatePlatformWindowSurfaceEXT");
+    return mk ? mk(g_dpy, g_cfg, gs, NULL) : eglCreateWindowSurface(g_dpy, g_cfg, (EGLNativeWindowType)gs, NULL);
+}
+
+int drm_gl_resize(uint32_t w, uint32_t h)
+{
+    if (!g_active) return -1;
+    if (w == g_w && h == g_h) return 0;
+    struct gbm_surface *gs = gbm_surface_create(g_gbm, w, h, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+    EGLSurface sf = gs ? window_surface(gs) : EGL_NO_SURFACE;
+    if (sf == EGL_NO_SURFACE) {
+        serial_printf("[drmgl] no %ux%u scanout surface (0x%x)\n", (UINT64)w, (UINT64)h, (UINT64)eglGetError());
+        if (gs) gbm_surface_destroy(gs);
+        teardown();
+        return -1;
+    }
+    eglMakeCurrent(g_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (g_bo_pending) gbm_surface_release_buffer(g_gs, g_bo_pending);
+    if (g_bo_scanout) gbm_surface_release_buffer(g_gs, g_bo_scanout);
+    g_bo_pending = g_bo_scanout = NULL;
+    eglDestroySurface(g_dpy, g_surf);
+    gbm_surface_destroy(g_gs);
+    g_gs = gs; g_surf = sf; g_w = w; g_h = h;
+    return 0;
+}
+
+void drm_gl_head2_drop(void)
+{
+    if (g_surf2 == EGL_NO_SURFACE) return;
+    eglMakeCurrent(g_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (g_bo2_pending) gbm_surface_release_buffer(g_gs2, g_bo2_pending);
+    if (g_bo2_scanout) gbm_surface_release_buffer(g_gs2, g_bo2_scanout);
+    g_bo2_scanout = g_bo2_pending = NULL;
+    eglDestroySurface(g_dpy, g_surf2); g_surf2 = EGL_NO_SURFACE;
+    gbm_surface_destroy(g_gs2); g_gs2 = NULL;
+    g_w2 = g_h2 = 0;
+}
+
 void drm_gl_describe(char *buf, UINTN cap)
 {
     if (!buf || !cap) return;

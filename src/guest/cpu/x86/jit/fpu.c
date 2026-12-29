@@ -498,6 +498,15 @@ static UINT8 *x87_dev_direct(const UINT32 *g, const BOOLEAN *d, UINT32 len, BOOL
     for (UINT32 i = 1; i < len; i++) if (!d[i] || g[i] != g[0] + i) return NULL;
     return mmio_direct_span(g[0], len, is_write);
 }
+/* §x87-dev-dword — 장치로 가는 피연산자는 32 비트 버스의 주기로 나간다 (§dev-m64 · HV 의 exit 과 같은 폭): 정렬된 dword 는 4 바이트
+ *   한 번, 2 바이트 피연산자는 워드 한 번, 나머지는 바이트.  바이트로만 보내면 qword 하나가 콜백도 버스 시간도 8 번이다
+ *   (Test Drive 6 동영상: Voodoo LFB 한 장 56 ms → 33 ms 를 넘겨 게임이 그림 없이 화면을 넘긴다 = 깜빡임). */
+static UINT32 x87_dev_piece(const UINT32 *g, const BOOLEAN *d, UINT32 i, UINT32 len)
+{
+    UINT32 n = (len - i >= 4u && !(g[i] & 3u)) ? 4u : (len == 2u && i == 0u && !(g[0] & 1u)) ? 2u : 1u;
+    for (UINT32 k = 1; k < n; k++) if (!d[i + k] || g[i + k] != g[i] + k) return 1u;
+    return n;
+}
 static BOOLEAN x87_mem_probe_o(jit_cpu_t *c, UINT8 seg, BOOLEAN a32, UINT64 off,
                                UINT32 len, BOOLEAN is_write)
 { UINT32 g[X87_MEM_MAX]; BOOLEAN d[X87_MEM_MAX]; return x87_mem_xl_o(c, seg, a32, off, len, is_write, g, d); }
@@ -508,9 +517,13 @@ static BOOLEAN x87_mem_read_o(jit_cpu_t *c, UINT8 seg, BOOLEAN a32, UINT64 off,
     if (!x87_mem_xl_o(c, seg, a32, off, len, FALSE, g, d)) return FALSE;
     {   UINT8 *hp = x87_dev_direct(g, d, len, FALSE);         /* §vram-direct */
         if (hp) { __builtin_memcpy(dst, hp, len); return TRUE; } }
-    for (UINT32 i = 0; i < len; i++) {
-        if (d[i]) { UINT32 mv = 0; jit_dev_enter(); mmio_try_access(g[i], FALSE, 1, &mv); jit_dev_leave(); dst[i] = (UINT8)mv; }
-        else dst[i] = mem_read8(g[i]);
+    for (UINT32 i = 0, n; i < len; i += n) {
+        n = 1u;
+        if (d[i]) {                                           /* §x87-dev-dword */
+            UINT32 mv = 0; n = x87_dev_piece(g, d, i, len);
+            jit_dev_enter(); mmio_try_access(g[i], FALSE, n, &mv); jit_dev_leave();
+            __builtin_memcpy(dst + i, &mv, n);
+        } else dst[i] = mem_read8(g[i]);
     }
     return TRUE;
 }
@@ -521,9 +534,13 @@ static BOOLEAN x87_mem_write_o(jit_cpu_t *c, UINT8 seg, BOOLEAN a32, UINT64 off,
     if (!x87_mem_xl_o(c, seg, a32, off, len, TRUE, g, d)) return FALSE;
     {   UINT8 *hp = x87_dev_direct(g, d, len, TRUE);          /* §vram-direct */
         if (hp) { __builtin_memcpy(hp, src, len); return TRUE; } }   /* VRAM 은 코드가 아니다 — 아래 자기 블록 판정은 RAM 몫 */
-    for (UINT32 i = 0; i < len; i++) {
-        if (d[i]) { UINT32 mv = src[i]; jit_dev_enter(); mmio_try_access(g[i], TRUE, 1, &mv); jit_dev_leave(); }
-        else mem_write8(g[i], src[i]);
+    for (UINT32 i = 0, n; i < len; i += n) {
+        n = 1u;
+        if (d[i]) {                                           /* §x87-dev-dword */
+            UINT32 mv = 0; n = x87_dev_piece(g, d, i, len);
+            __builtin_memcpy(&mv, src + i, n);
+            jit_dev_enter(); mmio_try_access(g[i], TRUE, n, &mv); jit_dev_leave();
+        } else mem_write8(g[i], src[i]);
     }
     /* ★쓴 «뒤» 자기 블록 판정 — 지금 도는 블록의 바이트를 덮었으면 표식 (받는 쪽이 이 명령 끝에서 나간다). */
     for (UINT32 i = 0; i < len; i++) if (jit_write_hits_cur_block(g[i], 1u)) { jit_selfmod_mark(); break; }

@@ -551,6 +551,9 @@ static UINT16 named_key_sc(const char *k)
     else if (!strcmp(k, "esc"))   return 0x01;
     else if (!strcmp(k, "del"))   return KBD_KEY_E0(0x53);   /* grey Delete — BIOS Setup entry */
     else if (!strcmp(k, "tab"))   return 0x0F;
+    else if (!strcmp(k, "ralt"))  return KBD_KEY_E0(0x38);
+    else if (!strcmp(k, "hangul")) return KBD_KEY_HANGUL;
+    else if (!strcmp(k, "hanja")) return KBD_KEY_HANJA;
     else if (!strcmp(k, "lshift")) return 0x2A;              /* a modifier on its own (§mac-ins Press the key) */
     else if (!strcmp(k, "lctrl"))  return 0x1D;
     else if (!strcmp(k, "lalt"))   return 0x38;

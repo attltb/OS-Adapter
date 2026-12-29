@@ -404,7 +404,13 @@ BOOLEAN compositor_build_frame(surface_t *guest,
          * NOT reset guest.dirty (see below), or a mark vga_render is laying
          * down is lost, leaving a changed cell that never reaches fb (the
          * persistent text/TUI afterimage). */
-        BOOLEAN held   = gv_render_try_lock();
+        /* §compose-nolock (2026-12-29) — only in copy mode.  In swap mode `guest` is a published slot the renderer cannot
+         * touch, so there is nothing to fence, and holding the lock over the blit made the raster walk that came due
+         * meanwhile give up its tick (vga_raster_tick try-locks): that frame got no §retrace-freeze and was read ~1.3 ms
+         * late, after a guest that flips two pages had already drawn the picture after next into it — the screen showed
+         * 0 · 3 · 2 · 3 (DX-Ball, Win98 Trio64, HYBRID: the ball steps back several times a second). */
+        const BOOLEAN swap = guest_present_swap_mode();
+        BOOLEAN held   = swap ? FALSE : gv_render_try_lock();
         BOOLEAN fenced = held;
 
         /* Unfenced means vga_render is mid-write, so guest_surface is part
@@ -432,7 +438,7 @@ BOOLEAN compositor_build_frame(surface_t *guest,
          * 찢김이 원천적으로 불가능하므로 건너뛸 이유도 없다 (건너뛰기는 순수
          * 지연이다).  copy 모드에서는 예전 판정을 그대로 쓴다. */
         static UINT32 skip_run;
-        if (guest_present_swap_mode()) fenced = TRUE;
+        if (swap) fenced = TRUE;
         if (!fenced && skip_run < COMPOSITOR_MAX_SKIP) {
             skip_run++;
             *out = composite_surface;   /* unchanged — still the last good frame */

@@ -34,6 +34,15 @@ guest OUT 0x1F7/0x177 PACKET (0xA0)
   TUR · REQUEST SENSE · INQUIRY · READ CAPACITY · READ TOC · READ(10) 응답 꼴과 UA 수명 (latch → ERR → INQUIRY 면제 →
   REQUEST SENSE 배수, §cd-ua).  로그 `[ATAPI-SELFTEST]`.
 
+## 디스크를 한 번에 바꿀 때 (§cd-swap-time · 2026-12-30)
+
+Picker 로 CD A 를 CD B 로 바꾸면 게스트에게는 «빈 드라이브» 와 «새 디스크» 두 사건이다.  게스트가 빈 드라이브를 본 때 (TEST UNIT READY ·
+REQUEST SENSE · GESN) 부터 **1.5 초** (`CD_SWAP_MS`) 는 누가 물어도 비어 있고, 그 뒤 첫 명령이 UNIT ATTENTION 06/28 을 받는다.
+읽기 · READ TOC 는 기다리지 않는다 (그 명령이 곧 새 디스크를 넣는다 — DOS).
+86Box 는 이어지는 두 명령에 하나씩 말한다.  그러면 XP 의 CD/DVD Writer 에서 드라이브를 지켜보는 다른 프로그램이 36 ms 뒤에 물어
+UNIT ATTENTION 을 먼저 가져가고, cdrom.sys 는 바뀐 줄 몰라 **옛 디스크의 볼륨과 자동 실행이 그대로** 나온다 — 실기는 손으로
+바꾸는 데 몇 초가 걸려 이 겹침이 없다.  `CD_SWAP_MS=0` = 예전 동작.
+
 ## L2 ATAPI 테스트의 백엔드 선택
 
 새 L2 ATAPI 테스트는 **canonical cd_backend 하나 위에서만** 돈다: `cd_backend_iso` (`secondary_master = cd testcd:/TEST.ISO`).

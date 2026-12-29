@@ -103,6 +103,7 @@ static const UINT16 sdl2ps2[SDL_NUM_SCANCODES] = {
     [SDL_SCANCODE_PRINTSCREEN]=KBD_KEY_E0(0x37),
 
     [SDL_SCANCODE_PAUSE]=KBD_KEY_PAUSE,
+    [SDL_SCANCODE_LANG1]=KBD_KEY_HANGUL, [SDL_SCANCODE_LANG2]=KBD_KEY_HANJA,
 };
 
 /* --- wake eventfd: poke the vCPU's host_wait_for_event poll() from the input

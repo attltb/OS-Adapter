@@ -95,6 +95,70 @@ static UINT64     g_sr_enters, g_sr_leaves;
 extern UINT32 voodoo_host_reg_peek(UINT32 (*rl)(UINT32, void *), void *priv, UINT32 addr);
 extern int    voodoo_host_idle(UINT32 (*rl)(UINT32, void *), void *priv);
 
+/* ---- §vd-coalesce — 화면 (LFB) · 텍스처 · 명령 큐 (CMDFIFO) 쓰기를 HV 의 링으로 (kvm.c §hv-coalesce · 12-30) ----
+ *   HV 에선 쓰기 하나가 사용자 공간 exit 였다 (Test Drive 6 동영상 한 장 15 만 번 → 초당 1–2 장).  셋 다 게스트에 되돌려 줄 것도
+ *   매핑을 바꿀 것도 없다; 읽기와 레지스터 쓰기는 exit 이고 그 전에 링이 차례대로 비워진다.
+ *   · 명령 큐 구역 (+200000) 은 게스트가 CMDFIFO 를 켠 동안만 — 꺼져 있으면 그 칸은 레지스터의 다른 이름이다.
+ *   · 상태 사본 (§vd-status-ram) 은 명령 큐 구역이 서 있으면 안 건다: 사본 읽기는 exit 가 아니라 링이 남아 있어도 «큐가 비었다» 로
+ *     읽히고, 게스트가 아직 안 읽은 자리를 덮는다.  LFB · 텍스처는 순서만 지켜지면 되므로 상관없다.
+ *   · 꼬리: 게스트가 쓰고 나서 커널 안에서 쉬면 비울 계기가 없다 → 타이머 스레드가 한 바퀴 (~200 µs) 동안 안 비워진 링을 보면
+ *     vCPU 를 걷어낸다.
+ *   ★HYBRID 에서도 건다 (사용자 12-30): 안 묶으면 계산 + 쓰기가 섞인 장면에서 HV 의 고점을 못 내고, HV 가 느린 것만 보여 바로잡을 길도
+ *     없다.  묶어서 생기는 헛걸음은 §fx-futile-hv 가 제한한다.  `VOODOO_COALESCE=0` = 끔 (대조축). */
+#define VDC_MAPS 4
+static struct { mapping_t *m; UINT32 base; int handle; BOOLEAN on, cf; } g_vdc[VDC_MAPS];
+static BOOLEAN vdc_enabled(void)
+{
+    static int en = -1;
+    if (en < 0) { const char *e = getenv("VOODOO_COALESCE"); en = !(e && e[0] == '0'); }
+    return en != 0;
+}
+extern int voodoo_host_cmdfifo_on(UINT32 (*rl)(UINT32, void *), void *priv);
+static void vdc_sync(void)                       /* 명령 큐가 켜졌나 · 꺼졌나 */
+{
+    for (int i = 0; i < VDC_MAPS; i++) {
+        if (!g_vdc[i].on) continue;
+        BOOLEAN want = voodoo_host_cmdfifo_on(g_vdc[i].m->rl, g_vdc[i].m->priv) != 0;
+        if (want == g_vdc[i].cf) continue;
+        g_vdc[i].cf = want;
+        kvm_backend_coalesce_zone(g_vdc[i].base + 0x200000u, 0x200000u, want);
+    }
+}
+static BOOLEAN vdc_cmdfifo(const mapping_t *m)
+{
+    for (int i = 0; i < VDC_MAPS; i++) if (g_vdc[i].on && g_vdc[i].cf && g_vdc[i].m == m) return TRUE;
+    return FALSE;
+}
+static void vdc_map(mapping_t *m, UINT32 base, UINT32 size, int handle)
+{
+    if (!vdc_enabled() || size != 0x1000000u || handle < 0) return;
+    for (int i = 0; i < VDC_MAPS; i++) {
+        if (g_vdc[i].on) continue;
+        g_vdc[i].m = m; g_vdc[i].base = base; g_vdc[i].handle = handle; g_vdc[i].cf = FALSE; g_vdc[i].on = TRUE;
+        kvm_backend_coalesce_zone(base + 0x400000u, 0xC00000u, TRUE);
+        vdc_sync();
+        return;
+    }
+}
+static void vdc_unmap(int handle)
+{
+    for (int i = 0; i < VDC_MAPS; i++) {
+        if (!g_vdc[i].on || g_vdc[i].handle != handle) continue;
+        if (g_vdc[i].cf) kvm_backend_coalesce_zone(g_vdc[i].base + 0x200000u, 0x200000u, FALSE);
+        kvm_backend_coalesce_zone(g_vdc[i].base + 0x400000u, 0xC00000u, FALSE);
+        g_vdc[i].on = FALSE;
+    }
+}
+static void vdc_tail(void)                       /* 타이머 스레드 */
+{
+    extern BOOLEAN kvm_coalesced_pending(void); extern UINT64 kvm_coalesced_count(void); extern void bsp_kick(void);
+    static UINT64 last; static BOOLEAN was;
+    BOOLEAN p = kvm_coalesced_pending();
+    UINT64  n = kvm_coalesced_count();
+    if (p && was && n == last) { bsp_kick(); p = FALSE; }
+    was = p; last = n;
+}
+
 static void sr_fill(mapping_t *m)
 {
     UINT32 img[256];
@@ -124,6 +188,7 @@ static void sr_enter(mapping_t *m)
 /* 타이머 스레드가 한 바퀴 돌 때마다 (voodoo_host.c timer_thread). */
 void voodoo_host_sr_refresh(void)
 {
+    if (vdc_enabled()) vdc_tail();               /* §vd-coalesce */
     mapping_t *m = __atomic_load_n(&g_sr_map, __ATOMIC_ACQUIRE);
     if (!m) return;
     if (!voodoo_host_idle(m->rl, m->priv)) { sr_leave(); return; }   /* 한가하지 않으면 읽기 부작용이 다시 뜻을 가진다 */
@@ -142,7 +207,8 @@ static void sr_note_read(mapping_t *m, UINT32 addr, UINT32 size, UINT32 val)
         g_sr_run = (addr == 0 && size == 4) ? 1 : 0;
         if (g_sr_run < g_sr_need) return;
     }
-    if (++g_sr_run >= g_sr_need && !__atomic_load_n(&g_sr_map, __ATOMIC_ACQUIRE) && voodoo_host_idle(m->rl, m->priv)) {
+    if (++g_sr_run >= g_sr_need && !__atomic_load_n(&g_sr_map, __ATOMIC_ACQUIRE) && !vdc_cmdfifo(m)
+        && voodoo_host_idle(m->rl, m->priv)) {
         g_sr_run = 0;
         sr_enter(m);
     }
@@ -163,7 +229,10 @@ JIT_ABI static void v_write(void *ctx, UINT32 addr, UINT32 value, UINT32 size)
     mapping_t *m = ctx;
     g_sr_run = 0;
     sr_leave();                                   /* §vd-status-ram — 쓰기는 카드 상태를 바꾼다 */
-    if (size == 4)      m->wl(addr, value, m->priv);
+    if (size == 4) {
+        m->wl(addr, value, m->priv);
+        if ((addr & 0xE003FCu) == 0x24Cu) vdc_sync();   /* §vd-coalesce — fbiInit7 (CMDFIFO 켜기) */
+    }
     else if (size == 2) m->ww(addr, (UINT16)value, m->priv);
     else {
         /* §qword-bytes: the bus hands an 8-byte store (Glide sends vertices with x87/MMX qwords) to
@@ -187,11 +256,12 @@ int voodoo_host_mmio_map(UINT32 base, UINT32 size, void *ctx)
 {
     sr_leave(); g_sr_run = 0;                      /* §vd-status-ram — 창이 옮겨 간다 */
     int h = mmio_register(base, size, base & 0, ctx, v_read, v_write);
+    vdc_map(ctx, base, size, h);                   /* §vd-coalesce */
     serial_printf("[VOODOO] window at %x\n", (UINT64)base);
     return h;
 }
 
-void voodoo_host_mmio_unmap(int handle) { sr_leave(); g_sr_run = 0; mmio_unregister(handle); }
+void voodoo_host_mmio_unmap(int handle) { sr_leave(); g_sr_run = 0; vdc_unmap(handle); mmio_unregister(handle); }
 
 /* ---- PCI ---- */
 #define VOODOO_PCI_DEV 0x0B           /* board slot 3, where 86Box puts it; a second card takes slot 4 */
@@ -300,6 +370,7 @@ static EFI_STATUS snap_load(struct meta_file *f, UINT32 size)
         return EFI_COMPROMISED_DATA;
     }
     pend_mask = 0;
+    vdc_sync();                                    /* §vd-coalesce — 명령 큐가 켜진 판일 수 있다 */
     return EFI_SUCCESS;
 }
 static snapshot_device_ops_t k_snap = {

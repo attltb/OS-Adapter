@@ -75,6 +75,8 @@ static struct {
 } g;
 
 static int g_started_fd = -1;
+static pthread_t    g_th;
+static volatile int g_stop;            /* §mon-follow: drm_spare_stop asks the thread to end */
 
 /* §dual-head — head 2 handed to drm.c's GPU path (drm_spare.h). */
 static spare_t *volatile g_head2_lit;      /* set once its modeset is done */
@@ -325,7 +327,7 @@ static void *spare_main(void *arg)
     int any_head2 = 0;
     for (int i = 0; i < g.n; i++) any_head2 |= g.out[i].head2;
     if (!any_head2) setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
-    for (unsigned tick = 0;; tick++) {
+    for (unsigned tick = 0; !__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE); tick++) {
         struct timespec ts = { 0, (any_head2 ? 4 : 50) * 1000 * 1000 };
         nanosleep(&ts, NULL);
         int log_now = !any_head2 || tick % 12 == 0;
@@ -346,11 +348,25 @@ void drm_spare_takeover(int fd, uint32_t guest_crtc, uint32_t guest_conn)
     if (fd < 0 || g_started_fd >= 0) return;          /* once: the GPU device is final */
     g_started_fd = fd;
     g.fd = fd; g.guest_crtc = guest_crtc; g.guest_conn = guest_conn;
-    pthread_t th;
-    if (pthread_create(&th, NULL, spare_main, NULL) != 0) {
+    if (pthread_create(&g_th, NULL, spare_main, NULL) != 0) {
         serial_printf("[drm-spare] no thread -- the other outputs keep what they show\n");
+        g_started_fd = -1;
         return;
     }
-    pthread_setname_np(th, "osa-spare");
-    pthread_detach(th);
+    pthread_setname_np(g_th, "osa-spare");
+}
+
+void drm_spare_stop(void)
+{
+    if (g_started_fd < 0) return;
+    __atomic_store_n(&g_stop, 1, __ATOMIC_RELEASE);
+    pthread_join(g_th, NULL);
+    for (int i = 0; i < g.n; i++) {
+        drmModeSetCrtc(g.fd, g.out[i].crtc, 0, 0, 0, NULL, 0, NULL);
+        if (g.out[i].head2) guest_view_set_head2(FALSE);
+        spare_free(&g.out[i]);
+    }
+    memset(&g, 0, sizeof g);
+    g_head2_lit = NULL; g_head2_taken = g_head2_let_go = 0;
+    g_stop = 0; g_started_fd = -1;
 }

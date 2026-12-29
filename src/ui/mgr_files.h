@@ -15,9 +15,11 @@ typedef enum { MF_UP, MF_FOLDER, MF_DRIVE, MF_FILE } mf_kind_t;
 typedef struct { char name[256], info[48]; mf_kind_t kind; UINT64 bytes; } mf_row_t;
 
 void        mf_open(const char *ext);              /* files shown: «.osapkg» · where it was left last, else the places */
-void        mf_open_pool(const char *ext, const char *pool, UINT64 max_bytes);   /* §os-preset — several extensions
-                                                   * («.iso;.cue»), the disk pool's folder as the first place (NULL = none), files
-                                                   * up to max_bytes (0 = any) · a CD in several files shows as its .cue / .ccd / .mds */
+void        mf_open_media(const char *ext, const char *install, const char *start, UINT64 max_bytes);   /* §os-preset ·
+                                                   * §media-place — CD / floppy images: several extensions («.iso;.cue»), OS Adapter's
+                                                   * folder as the first place, open at `start` (a folder of this system; "" = in OS
+                                                   * Adapter's folder), files up to max_bytes (0 = any) · a CD in several files shows
+                                                   * as its .cue / .ccd / .mds */
 void        mf_close(void);                        /* lets go of the drive */
 int         mf_count(void);
 const mf_row_t *mf_row(int i);

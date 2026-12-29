@@ -182,7 +182,7 @@ w98v × 세 엔진) 와 2 (HYBRID 기본 = NEW ↔ `HYB_RT_NET=0`) — **믿는 
    - ☐ §win-follow: 배율이 다른 모니터 둘 (이 PC 는 모니터 하나).  화면보다 큰 게스트는 봄 (12-19 · 창 없이 · Win98 1024x768 · 방 992x720 → 960x720).
 15. **§os-preset — New Machine 의 OS 추천 구성 · 설치 매체 (12-22)** — 리눅스에서 크로스 빌드 (통과) · Wine 의 osa-vmm.exe Manager 로 본 것:
    «Set It Up for an Operating System» → MS-DOS → 플로피 → Disk Pool 의 파일 = `pool:/T.IMG` + `BOOT.INI 0x00, 0x80` · 파일 목록의 자리
-   (Disk Pool · Downloads · Home Folder · 드라이브) · 플로피 목록이 4 MB 넘는 .img 를 뺌.  ★고친 것: 윈도우 `realpath` 는 `D:\a\b` · `D:\` 를 주어
+   (Disk Pool — 12-30 부터 OS Adapter Folder · Downloads · Home Folder · 드라이브) · 플로피 목록이 4 MB 넘는 .img 를 뺌.  ★고친 것: 윈도우 `realpath` 는 `D:\a\b` · `D:\` 를 주어
    매체 파일이 모두 «A machine cannot reach the drive» 로 거절됐다 → `/` 로 바꿔 견주고 대소문자 무시 (`ui_manager.c` `slash_path`).
    Wine 의 드라이브엔 GPT / MBR 식별자가 없어 풀 밖 파일은 거기서 끝났다 (`[manager] media …: on volume 0 (C:), which has no GPT / MBR identity`).
    - ☐ 풀 밖 파일 (다운로드 폴더의 ISO · 다른 드라이브 · USB): `gpt:<guid>:/…` 로 적히나 · 그 머신을 켜면 CD / A: 로 부팅하나.

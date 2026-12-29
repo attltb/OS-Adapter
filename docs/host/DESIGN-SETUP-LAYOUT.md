@@ -134,7 +134,7 @@ CPU Speed (auto) = 486 Class 는 Real-time · 나머지 Max.
     Primary Master 도 편집 가능 (기본 슬롯을 빼면 TOPOLOGY.INI 에 `present = no`).  호스트 디스크를 슬롯 목록에 늘어놓지 않는다.
   - 컨트롤러를 끄거나 칸 수를 줄여도 드라이브는 **옮기지 않는다** — 그 자리에서 안 보이게 기다리고 (게스트도 못 봄) 자리가 돌아오면 같이 돌아온다
     (USB 포트를 끌 때와 같은 규칙).  VirtIO 스위치도 드라이브를 옮기지 않는다.
-  - (12-02 사용자 · §stor-hidden) 숨은 드라이브는 ▶ 행 요약에 표시 — `(none) + 1 unseen` · 컨트롤러가 통째 꺼졌어도 기다리는 드라이브가 있으면 행이
+  - (12-02 사용자 · §stor-hidden) 숨은 드라이브는 ▶ 행 요약에 표시 — `(none) + 1 unseen` (12-30: 칸 19 자에 안 들면 `N CD/DVD` 로 합치고 그래도 넘치면 «unseen» 을 뺀다) · 컨트롤러가 통째 꺼졌어도 기다리는 드라이브가 있으면 행이
     남아 `Off + 1 unseen` (Enter = «Controller Off» 안내 · 켜는 자리를 알려 줌).
   - 꺼진 IDE 채널 = 포트 디코드 끔 (읽기 0xFF) · PIIX/ICH IDETIM 의 decode enable 비트가 0 으로 고정 (Windows pciide · Linux ata_piix 가 이 비트로 채널을 끈다).
 - **HDD 의 `Source`** (재부팅 항목) → 1 차 팝업 Disk Image File… · New Disk Image… · Passthrough Disk…:
@@ -252,6 +252,18 @@ Stretch 같은 화면 렌더는 게스트 장치가 아니라 호스트 쪽이�
   주지 않은 출력마다 **Log on Spare Monitors** (기본 켬) 면 Host Log 콘솔 (`render/logcon.c` — Terminus 8x16 … 16x32 중 그 모니터에서
   줄 높이가 5.5 mm 에 가장 가까운 크기 (EDID 의 가로 mm · 없으면 96 dpi) · 없는 글자는 Unifont · 회색 글씨 검은 바탕 · 위부터 채우고 차면 스크롤 · 긴 줄은 접음 · 초당 최대 20 번),
   끄면 그 CRTC 를 끈다 (신호 없음 → 모니터 절전).  다른 게스트 모니터의 host 선택이 가리키는 출력 · CRTC 가 모자란 출력도 끈다.
+- ★§mon-follow **모니터 대피** (2026-12-30 · 사용자 요청 · 베어메탈 전용 · `src/host/drm_follow.c` + `drm.c output_move`): 화면은 꽂혀 있는 모니터를 따라간다.
+  | 일어난 일 | 화면 |
+  |---|---|
+  | 쓰던 모니터가 빠짐 (2 초 이어지면) | 연결된 다른 모니터로 옮긴다 (그 모니터의 로그 화면은 비켜 준다 · 게스트 Monitor 2 가 쓰는 것은 피함) |
+  | 원래 모니터를 다시 꽂음 | 되돌아간다 — 대피 중에 게스트를 다시 시작했어도 (`OSA_SCREEN_HOME`) |
+  | 하나도 안 남음 | 머신은 계속 돈다 · 아무 모니터나 꽂으면 나온다 |
+  | 모니터 없이 켬 | 기다렸다가 꽂으면 시작한다 |
+  | 다른 모니터만 꽂거나 뺌 | 로그 화면만 다시 배치한다 |
+
+  저장된 설정은 안 바꾼다.  같은 그래픽 카드 안에서만 옮긴다.  Manager 도 같다.  노브 `MON_FOLLOW=0` = 끔 ·
+  `MON_FOLLOW_TEST="20:Virtual-1=off,35:Virtual-1=on"` = 손 없이 뽑고 꽂기 (초:출력=on|off|detect).
+  확인 = QEMU virtio-gpu 출력 둘 (`QEMU_GPU=virtio2` 그림까지 · GPU 합성은 `virtio2gl` 로그와 첫 출력의 그림).  실물 (amdgpu) · 모니터 둘 쓰는 머신은 아직.
 - 열린 안 (구현 안 됨): **컴퓨터별 배치 기억** — 연결된 모니터들의 EDID 조합을 열쇠로 VM 안에 배치 표를 두면, 알던 컴퓨터로
   돌아왔을 때 그 배치가 돌아온다 (처음 보는 조합 = Auto).
 

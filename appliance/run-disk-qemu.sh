@@ -159,6 +159,13 @@ if [ "${QEMU_GPU:-}" = virtio2 ]; then
     GPU_ARGS="-vga none -device virtio-gpu-pci,id=osagpu,max_outputs=2"   # screendump device=osagpu head=0/1
     HEADLESS_DISPLAY="-display dbus"
 fi
+# SetUIInfo 0 0 unplugs an output again (§mon-follow).
+# QEMU_GPU=virtio2gl — the same two outputs with 3D (virgl): the appliance's GPU renderer runs too.  A monitor is
+# plugged and unplugged by the VMM's own MON_FOLLOW_TEST (src/host/drm_follow.c).
+if [ "${QEMU_GPU:-}" = virtio2gl ]; then
+    GPU_ARGS="-vga none -device virtio-gpu-gl-pci,id=osagpu,max_outputs=2"
+    HEADLESS_DISPLAY="-display ${OSA_QEMU_DISPLAY:-egl-headless}"        # sdl,gl=on: a window per output
+fi
 
 if [ "$MODE" = gui ]; then
     qemu-system-x86_64 -enable-kvm -cpu host -m 2G -smp "$SMP" \

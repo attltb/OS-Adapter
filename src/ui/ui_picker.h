@@ -54,6 +54,7 @@ void    ui_picker_open(const char *title,
 /* §save-picker — the Picker as «where to make a new file»: OK (or Enter on any row of
  * the file list) returns the folder shown, as result.path ending in '/'.  The caller
  * asks for the file name.  Same keys and volumes otherwise. */
+void    ui_picker_has_media(void);      /* right after ui_picker_open: the drive has something in, whatever folder it opened at — [Eject] */
 void    ui_picker_open_save(const char *title, ui_picker_filter_t filter, UINT16 trigger,
                             const char *initial_ref);
 

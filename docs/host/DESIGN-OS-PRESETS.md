@@ -23,7 +23,7 @@ Name ─▶ Setup Type ─┬─ Set It Up for an Operating System ─▶ Operat
   (`apply_class_defaults` 뒤에 프리셋 값을 덮는 모양 — §new-defaults 와 같은 길).
 - **Installation Media** (새 페이지 · 두 길 공통 · FreeDOS 를 까는 머신은 건너뜀): «None» · «CD Image…» · «Floppy Image…»
   (MS-DOS · 3.1 은 플로피 줄이 위).  파일은 Manager 의 파일 목록 (`ui/mgr_files.c` — Setup 의 Picker 가 아니다 · 12-21) 에
-  «Disk Pool» 을 첫 자리로 · CD 묶음은 기술 파일 하나만 (§cd-set 과 같은 규칙) · 플로피 목록은 4 MB 넘는 파일을 뺀다 (하드디스크
+  «OS Adapter Folder» (설치 폴더) 를 첫 자리로 · 마지막으로 고른 이미지의 폴더에서 열림 (§media-place 12-30) · CD 묶음은 기술 파일 하나만 (§cd-set 과 같은 규칙) · 플로피 목록은 4 MB 넘는 파일을 뺀다 (하드디스크
   이미지 .img).  고른 파일은 머신이 여는 참조로 적는다: 디스크 풀 안 = `pool:/…` · 그 밖 = 그 파일이 있는 볼륨의 `gpt:` / `mbr:`
   (fs_volume 에서 st_dev 로 찾음 · 머신이 못 보는 드라이브면 거절).  고르면 그 슬롯에 매체를 꽂고 부팅 순서를 그 드라이브 먼저로:
   CD → `0xE0, 0x80` · 플로피 → `0x00, 0x80` (검증된 설치 ini 들과 같은 순서 — §4).  None = 지금처럼 C: 만.

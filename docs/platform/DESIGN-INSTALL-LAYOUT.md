@@ -639,7 +639,7 @@ GPU 모듈 · VMM 이 볼륨을 붙인 뒤에야 올라온다.  통째로 두면
 **매체의 규칙 (12-18 · 구현):**
 - 머신 목록 다음에 «Media» 단계.  정해진 폴더는 없다: USB 볼륨 전체와 디스크 풀에서 이미지 파일을 확장자로 찾아, 맨 위 폴더마다 한 줄 (이미지가 있는 자리의 경로 · 개수 · 크기) 로 보이고 모두 골라져 있다.
 - ★**이미지가 놓인 폴더만 가져온다 (2026-12-18 사용자)** — 그 폴더의 다른 파일은 함께 (트랙 등), 이미지가 없는 이웃 폴더 (사진 …) 는 두고 간다.
-- 새 설치의 디스크 풀 아래로 폴더 구조 그대로 간다: USB 의 `GAMES/x.iso` → `disks/GAMES/x.iso` (= `pool:/GAMES/x.iso` · Picker 의 첫 자리 «Disk Pool»).
+- 새 설치의 디스크 풀 아래로 폴더 구조 그대로 간다: USB 의 `GAMES/x.iso` → `disks/GAMES/x.iso` (= `pool:/GAMES/x.iso`).
   머신에 꽂혀 있던 참조도 그렇게 고쳐 쓴다.  `.cue` · `.mds` · `.ccd` 는 딸린 파일과 함께.
 - 이미 같은 크기 · 시각으로 있으면 건너뛰고, 이름만 같고 내용이 다르면 폴더째 다른 이름으로 간다.
 
@@ -836,6 +836,9 @@ ESP (standalone GRUB = 설치 폴더의 loader.cfg) · «OS Adapter» (exFAT —
   (ini 한 판 = 머신 하나 · `[disk.<이름>]` 실행 사본) 는 그 판의 실행 폴더 `disks/` 를 `OSA_POOL` 로 넘긴다 — VMM 입장에선 같은 길
   하나.  `make-install-dir.sh` 는 머신 폴더의 이미지를 설치 폴더 `disks/<머신>-<파일>` 로 옮기고 `image =` 를 고친다 (qrun ·
   new-qemu · usb · 하니스 Manager).
+- (2026-12-30 사용자 · §media-place) **디스크 풀은 하드 디스크 이미지의 자리다** — CD · 플로피 이미지를 고르는 목록 (Setup Picker · Manager 새 머신) 은
+  마지막으로 고른 이미지의 폴더에서 열리고 (둘이 한 기억 · 드라이브에 든 이미지가 다른 폴더의 것이어도), 고른 적이 없으면 설치 폴더에서 열린다.
+  기억 = `manager/last-media.txt` (볼륨 참조 + 폴더 · `src/ui/media_place.c`).  하드 디스크 Picker 는 전처럼 Disk Pool 에서 열린다.
 - Picker: 맨 위 **Disk Pool** 볼륨 (`pool:/…` 참조 · fs_meta 백엔드가 `META_POOL_PREFIX` 덮어쓰기로 풀 폴더를 읽는다).
   HDD Source Picker 는 풀에서 열리고 (사용자 11-19), 다른 볼륨 파일은 그 아래 볼륨 목록에서 그 볼륨 참조로 · 머신 폴더
   (`meta:`) 는 거절.

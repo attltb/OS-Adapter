@@ -41,6 +41,7 @@
 #include "ui/ui_modal.h"
 #include "ui/ui_overlay.h"
 #include "ui/ui_picker.h"
+#include "ui/media_place.h"
 #include "ui/ui_toast.h"
 #include "fs/volume.h"
 #include "render/render_ctx.h"
@@ -661,8 +662,8 @@ static const setup_item_t dev_hostconn_items[] = {
  * Storage Controllers), each its own page — the same place whatever the drive count (media: the Media menu · hotkey). */
 static const setup_item_t dev_storage_items[] = {
     { SETUP_ITEM_SUBMENU, "IDE Drives", NULL,
-      "Hard disks and CD/DVD drives on the IDE channels.  «+ N unseen»: "
-      "drives waiting at positions now left out.",
+      "Hard disks and CD/DVD drives on the IDE channels.  A number "
+      "after + is unseen drives, waiting at positions now left out.",
       FORM_DEV_IDE, DV_STOR_IDE },
     { SETUP_ITEM_SUBMENU, "VirtIO Block", NULL,
       "VirtIO hard disks.",
@@ -3972,8 +3973,11 @@ static UINT32 stor_unseen(UINT16 dyn)
     return n;
 }
 
-/* §stor-ctl — what is behind a Storage Configuration ▶ row: «1 HDD, 1 CD-ROM» over the positions the machine has. */
-static void format_storage_summary(UINT16 dyn, char *out, UINT32 out_sz)
+/* §stor-ctl — what is behind a Storage Configuration ▶ row: «1 HDD, 1 CD-ROM» over the positions the machine has.
+ * The value column holds VALUE_W_SUMMARY cells («3 HDD, 1 CD/DVD Writer» ran over the divider, 12-30): a line that does not fit
+ * names the optical drives together («3 HDD, 1 CD/DVD») and drops the word «unseen» — brief = 0 · 1 · 2. */
+#define VALUE_W_SUMMARY (BODY_DIV_COL - LEFT_VALUE_COL - 1)
+static void format_storage_summary_brief(UINT16 dyn, char *out, UINT32 out_sz, int brief)
 {
     UINT32 hdd = 0, cd[CD_TYPE_WRITER + 1] = { 0 };
     if (dyn == DV_STOR_FDD) {
@@ -3994,7 +3998,15 @@ static void format_storage_summary(UINT16 dyn, char *out, UINT32 out_sz)
     if (!stor_ctl_on(dyn)) str_copy(out, out_sz, "Off");      /* shown only for the drives waiting there */
     else {
         if (hdd) { d[0] = (char)('0' + hdd); str_append(out, out_sz, d); str_append(out, out_sz, " HDD"); }
-        for (int ct = CD_TYPE_CD; ct <= CD_TYPE_WRITER; ct++) {
+        if (brief >= 1) {
+            UINT32 all = 0;
+            for (int ct = CD_TYPE_CD; ct <= CD_TYPE_WRITER; ct++) all += cd[ct];
+            if (all) {
+                if (out[0]) str_append(out, out_sz, ", ");
+                d[0] = (char)('0' + all);
+                str_append(out, out_sz, d); str_append(out, out_sz, " CD/DVD");
+            }
+        } else for (int ct = CD_TYPE_CD; ct <= CD_TYPE_WRITER; ct++) {
             if (!cd[ct]) continue;
             if (out[0]) str_append(out, out_sz, ", ");
             d[0] = (char)('0' + cd[ct]);
@@ -4004,9 +4016,17 @@ static void format_storage_summary(UINT16 dyn, char *out, UINT32 out_sz)
     }
     if (unseen) {                         /* §stor-hidden (user 12-02) — drives at positions the controllers leave out */
         d[0] = (char)('0' + unseen);
-        str_append(out, out_sz, " + ");
+        str_append(out, out_sz, brief >= 2 ? " +" : " + ");
         str_append(out, out_sz, d);
-        str_append(out, out_sz, " unseen");
+        if (brief < 2) str_append(out, out_sz, " unseen");
+    }
+}
+static void format_storage_summary(UINT16 dyn, char *out, UINT32 out_sz)
+{
+    for (int brief = 0; brief <= 2; brief++) {
+        format_storage_summary_brief(dyn, out, out_sz, brief);
+        UINT32 n = 0; while (out[n]) n++;                /* ASCII only */
+        if (n <= VALUE_W_SUMMARY) return;
     }
 }
 
@@ -9768,7 +9788,16 @@ static void open_media_picker(UINT16 dyn)
     default:
         title = "Select File"; filter = PICKER_FILTER_ALL; break;
     }
+    /* §media-place — it opens where an image was last picked, whatever drive that was for; on the image in this drive when that
+     * is the same folder.  Before the first pick: at the image in the drive, else OS Adapter's own folder. */
+    static char start[TOPO_PATH_MAX];
+    const BOOLEAN in = initial_ref && initial_ref[0];
+    if (media_place_ref(start, sizeof start, !in)) {
+        const char *cut = in ? strrchr(initial_ref, '/') : NULL;
+        if (!cut || strncmp(start, initial_ref, (size_t)(cut - initial_ref) + 1) || start[cut - initial_ref + 1]) initial_ref = start;
+    }
     ui_picker_open(title, filter, dyn, initial_ref);
+    if (in) ui_picker_has_media();
     picker_file_tools();
 }
 
@@ -9986,6 +10015,7 @@ static void handle_picker_result(const ui_picker_result_t *r)
         } else {
             ui_toast_show("Saved (next boot)");
         }
+        media_place_picked(ref_persist);
         pending_touched();
         ui_picker_close();
         return;
@@ -10015,6 +10045,7 @@ static void handle_picker_result(const ui_picker_result_t *r)
         if (no_machine() || not_live) {          /* §setup-novm — stored, for the next start (no drive to insert into:
                                                   * the CD pick failed «Live insert failed» from the Manager's Settings) ·
                                                   * likewise a drive added in this Setup visit — it exists after Save & Reset */
+            media_place_picked(ref_persist);
             pending_touched();
             ui_toast_show("CD set for the next start");
             ui_picker_close();
@@ -10027,6 +10058,7 @@ static void handle_picker_result(const ui_picker_result_t *r)
             ui_modal_info("Setup", "Live insert failed.");
             return;     /* keep picker open */
         }
+        media_place_picked(ref_persist);
         pending_touched();
         ui_toast_show("CD inserted");
         ui_picker_close();

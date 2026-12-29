@@ -1707,6 +1707,19 @@ card_idle(const voodoo_t *voodoo)
         && !(voodoo->render_threads == 4 && (RENDER_VOODOO_BUSY(voodoo, 2) || RENDER_VOODOO_BUSY(voodoo, 3)));
 }
 
+/* §vd-coalesce — 게스트가 명령 큐 (CMDFIFO) 를 켰나 (SLI 면 어느 한 장이라도) */
+int
+voodoo_host_cmdfifo_on(uint32_t (*rl)(uint32_t, void *), void *priv)
+{
+    voodoo_t *voodoo = reg_owner(rl, priv);
+    if (!voodoo)
+        return 0;
+    if (rl == voodoo_snoop_readl && voodoo->set && voodoo->set->nr_cards > 1 && voodoo->set->voodoos[1]
+        && (voodoo->set->voodoos[1]->fbiInit7 & FBIINIT7_CMDFIFO_ENABLE))
+        return 1;
+    return !!(voodoo->fbiInit7 & FBIINIT7_CMDFIFO_ENABLE);
+}
+
 /* 카드가 한가한가 — FIFO · CMDFIFO · 렌더 스레드가 모두 비었다 (SLI 면 짝도).  이때만 레지스터 값이 «쓰기» 와 타이머로만 바뀐다. */
 int
 voodoo_host_idle(uint32_t (*rl)(uint32_t, void *), void *priv)

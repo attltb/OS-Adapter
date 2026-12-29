@@ -31,7 +31,7 @@ extern UINT64 g_vga_frame_tsc;              /* vga_device.c — 0x3DA phase orig
 
 
 /* Self-check counters (DESIGN-VGA-RASTER §2-g). */
-static UINT64 st_frames, st_late, st_worst_us, st_resync, st_skipped, st_lines;
+static UINT64 st_frames, st_late, st_worst_us, st_resync, st_skipped, st_lines, st_lost;
 static volatile int g_resync_req = 1;      /* first tick starts the walk */
 
 static void edges_forget(void);
@@ -564,6 +564,7 @@ static UINT32 g_frz_size;
 static volatile UINT32 g_pend_ver;       /* seqlock: odd = being written */
 static UINT32 g_pend_seq, g_pend_line, g_pend_lo, g_pend_hi, g_pend_mask;   /* hi = 0: nothing to freeze */
 static volatile UINT32 g_frz_seq, g_frz_line = 0xFFFFFFFFu;
+static UINT64 g_pend_close;              /* §frz-due — when that frame's vertical sync starts (guest time) */
 static UINT32 g_frame_seq;               /* walk: frames begun */
 static int g_frz_on = -1;
 static UINT64 st_frz, st_frz_bytes, st_frz_ns, st_frz_std;
@@ -599,20 +600,24 @@ static void frz_publish(void)
     __atomic_store_n(&g_pend_ver, g_pend_ver + 1u, __ATOMIC_RELEASE);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     g_pend_seq = g_frame_seq; g_pend_line = R.displine; g_pend_lo = lo; g_pend_hi = hi; g_pend_mask = mask; g_pend_std = std;
+    g_pend_close = line_start(R.vsync);
     __atomic_store_n(&g_pend_ver, g_pend_ver + 1u, __ATOMIC_RELEASE);
 }
 void vga_raster_retrace_seen(void)
 {
     if (__builtin_expect(g_frz_on <= 0, 0)) return;   /* §one-band — 터보도 (건너뛴 프레임은 발행이 없어 복사도 없다) */
-    UINT32 v, seq, line, lo, hi, mask; UINT8 std;
+    UINT32 v, seq, line, lo, hi, mask; UINT8 std; UINT64 close;
     do {
         v = __atomic_load_n(&g_pend_ver, __ATOMIC_ACQUIRE);
-        seq = g_pend_seq; line = g_pend_line; lo = g_pend_lo; hi = g_pend_hi; mask = g_pend_mask; std = g_pend_std;
+        seq = g_pend_seq; line = g_pend_line; lo = g_pend_lo; hi = g_pend_hi; mask = g_pend_mask; std = g_pend_std; close = g_pend_close;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
     } while ((v & 1u) || v != __atomic_load_n(&g_pend_ver, __ATOMIC_ACQUIRE));
+    if (seq == g_frz_seq && line >= g_frz_line) { st_frz_dup++; return; }          /* this frame's rest is already frozen */
+    /* §frz-due — the published frame may already be the next one (the walk closed the one whose retrace this is): not due,
+     * leave it live.  40 µs = 3DAh's whole-µs phase against line_start. */
+    if (guest_now() + 40u * tsc_per_us < close) return;
     st_frz_seen++;
     if (hi <= lo || !vs.memory || mask + 1u > g_frz_size) { st_frz_nospan++; return; }
-    if (seq == g_frz_seq && line >= g_frz_line) { st_frz_dup++; return; }          /* this frame's rest is already frozen */
     cirrus_shadow_flush();                                         /* §cl-shadow — 얼리는 바이트를 그림자에서 */
     UINT64 t0 = tsc_now();
     for (UINT32 a = lo; a < hi; ) {                                /* & mask — the span may wrap */
@@ -952,8 +957,10 @@ void vga_raster_tick(UINT64 sched)
         return;                                  /* nothing scanned yet */
     }
 
-    if (!vga_render_try_lock())
+    if (!vga_render_try_lock()) {
+        st_lost++;                               /* a lost tick = a frame read late, unprotected (§compose-nolock) */
         return;
+    }
 
     {   /* lateness of this tick against its grid slot (before the walk) */
         UINT64 t0 = guest_now();
@@ -1026,9 +1033,9 @@ void vga_raster_tick(UINT64 sched)
 
 void vga_raster_report(void)
 {
-    serial_printf("[raster] frames %u, lines %u, band late>2ms %u (worst %u us), resync %u, skipped %u\n",
+    serial_printf("[raster] frames %u, lines %u, band late>2ms %u (worst %u us), resync %u, skipped %u, lost %u\n",
                   (UINT64)st_frames, (UINT64)st_lines, (UINT64)st_late, (UINT64)st_worst_us,
-                  (UINT64)st_resync, (UINT64)st_skipped);
+                  (UINT64)st_resync, (UINT64)st_skipped, (UINT64)st_lost);
     if (st_turbo_skipped)
         serial_printf("[raster] §turbo frames not drawn %u\n", (UINT64)st_turbo_skipped);
     if (st_bs_hit || st_bs_miss)

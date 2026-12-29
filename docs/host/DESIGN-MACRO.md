@@ -413,7 +413,7 @@ Layer 3 공통 쉘 (메뉴바 · 상태줄 · Esc / Alt-X).  위쪽 보더 왼�
   - API — 함수 이름 + 인자 자리 (`wait_appears(img, 10)`) · 고르는 동안 오른쪽에 한 줄 설명 (F1 = 그 함수 도움말).
   - 이미 있는 픽셀 파일 — `image("…")`.
   - 이벤트 지점 — `event("disk.write")` + 필드 이름 (`ev.lba`).
-  - 키 이름 — `press("…")` 에 쓰는 이름 (`ctrl+alt+del` · `f3` …).
+  - 키 이름 — `press("…")` 에 쓰는 이름 (`ctrl+alt+del` · `f3` · 한/영 `hangul` · 한자 `hanja` …).
   - 새 규칙 틀 — 트리거 종류를 고르면 `rule{ name=, on=…, run=function(ev) end }`.
 
 ### 11.4 생성 헬퍼 — 화면에서 집어 와서 코드로 (§mac-pick)

@@ -1726,8 +1726,12 @@ static UINT8 vga_io_read_inner(UINT16 port)
                 static UINT8 vr_prev;
                 if ((retval & 0x08) && !vr_prev) {
                     if (__builtin_expect(g_rp_on > 0, 0)) row_probe('R', (UINT32)display_usec, 0, 0);
-                    vga_raster_retrace_seen();       /* §retrace-freeze */
                 }
+                /* §retrace-freeze — the first read once vertical sync has BEGUN, whether or not the pulse is still up: it lasts
+                 * two lines (~60 µs), and in HYBRID the guest's wait loop may change engines across it (a 0.2–0.5 ms gap in the
+                 * reads).  Such a guest goes on without having read bit 3 and draws over the page just shown (DX-Ball, Win98
+                 * Trio64 · 2026-12-29: that frame came out as the one after next). */
+                if (display_usec >= rw_vrstart) vga_raster_retrace_seen();
                 vr_prev = retval & 0x08; }
             /* §vr-served — 「게스트에게 귀선이라고 «답한» 횟수」.
              * 창이 열리는지(VR-RATE)와 폴이 창에 드는지(VR-PROBE)는 이미 재는데,

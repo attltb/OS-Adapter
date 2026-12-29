@@ -732,6 +732,35 @@ static void fb_left_jit(UINT64 now)             /* JIT 을 떠난다 (어느 길
         if (g_eg_score < 8 && g_fb_gain * 1000 >= (INT64)(g_rt_ns * eg_m)) g_eg_score++;
     }
 }
+/* ★§fx-futile-hv (12-30 · 사용자) — 거울 쪽: «폭풍 아님» (8 ms 창 R' < 10) 으로 떠본 HV 가 헛걸음이면 다음 떠보기까지 더 기다린다.
+ *   JIT 의 «HV 였다면» 은 추정이라 문턱 10 을 낮추면 빗나간 추정이 JIT 에 가둔다 (사용자) — 대신 HV 가 «직접 잰» 손익으로 정한다: 머문 동안의
+ *   Σ(JIT 이었다면 − 지금) 이 C_rt 에 못 미치고 8 ms 안에 되돌아왔으면 헛걸음 → JIT 에 머물 최소 시간 8 ms × 2 · 4 · 8 (HYB_FX_FUTILE_HV_CAP · 최대 64 ms).
+ *   이득을 낸 떠보기나 헛걸음 없는 1 초 (HYB_FX_FUTILE_DECAY_MS) 면 처음으로.  계산 루프 (1 ms 창 R' ≤ 0.55) 는 안 기다린다.
+ *   보기: Quake 2 콘솔 (3dfxgl) — 묶인 Voodoo 쓰기 초당 600 만 번이면 R' ≈ 7 이라 초당 60–70 번 헛걸음 (두 판 동시 170 → 140 장).
+ *   `HYB_FX_FUTILE_HV=0` = 예전 길. */
+static UINT64  g_hf_on = (UINT64)-1, g_hf_cap, g_hf_mult = 1, g_hf_last, g_hf_n, g_hf_ok, g_hf_max, g_hf_hold;
+static INT64   g_hf_gain;                       /* 이번 HV 머무름의 이득 (µs) */
+static BOOLEAN g_hf_probe;                      /* 긴 창이 보낸 HV 인가 */
+static UINT64 hf_mult(UINT64 now)
+{
+    fb_init();
+    if (g_hf_on == (UINT64)-1) { g_hf_on = knob("HYB_FX_FUTILE_HV", 1); g_hf_cap = knob("HYB_FX_FUTILE_HV_CAP", 8); if (!g_hf_cap) g_hf_cap = 1; }
+    if (!g_hf_on) return 1;
+    if (g_hf_mult > 1 && now - g_hf_last > g_fb_decay_tsc) g_hf_mult = 1;
+    return g_hf_mult;
+}
+static void hf_left_hv(UINT64 now)
+{
+    if (!g_hf_probe) return;
+    g_hf_probe = FALSE;
+    if (!g_hf_on) return;
+    /* 헛걸음은 «떠본 HV 가 곧바로 폭풍» 만 (긴 창 하나 안에 되돌아옴) — 오래 머문 뒤 만난 폭풍은 다른 장면이다.  다 세면 XP 의 짧은 파일 복사가
+     *   JIT 에 더 머물러 190 → 237–251 ms (bench-results/20261230-hf). */
+    if (g_hf_gain * 1000 < (INT64)g_rt_ns && now - g_fx_open_t < g_fx_long_tsc) {
+        g_hf_mult = g_hf_mult * 2u > g_hf_cap ? g_hf_cap : g_hf_mult * 2u; g_hf_last = now; g_hf_n++;
+        if (g_hf_mult > g_hf_max) g_hf_max = g_hf_mult;
+    } else { g_hf_mult = 1; g_hf_ok++; }
+}
 /* ★§rt-align-meas (12-15) — 미뤄진 →HV 동안 게스트는 JIT 으로 계속 돈다.  그 손해를 →HV 를 정한 창 (계산 단계) 의 비율로 늘려 세면
  *   그사이 게스트가 JIT 이 이기는 단계로 넘어간 경우 (Cirrus Quake: 계산 → VRAM 쓰기) 를 손해로 친다 — C_rt 11–18 ms 로 부풀어 HV 에 남았다
  *   (bench-results/20261215-cirhv).  미뤄진 동안의 1 ms 창마다 (지금 − HV 였다면) 을 부호째 더해 그 합 (0 아래는 0) 을 쓰고, 창으로 못 덮은
@@ -882,6 +911,7 @@ static void fx_hv_exit(void)
     {   static UINT64 kxj = (UINT64)-1; if (kxj == (UINT64)-1) kxj = knob("HYB_FX_KXJIT_NS", 0);
         UINT64 dkx = c.kx - g_fxS_kx, inner = dkx > xs + dpf ? dkx - xs - dpf : 0;
         if (kxj && dpa) oth += inner * kxj / 1000u; }
+    if (g_hf_probe) g_hf_gain += (INT64)oth - (INT64)cur;   /* §fx-futile-hv */
     if (cur * 100u > oth * g_fx_up) {
         /* ★§hyb-rt — 손해가 왕복 비용의 m 배만큼 쌓여야 넘어간다 (왕복이 싼 호스트는 첫 창에서 · 비싼 호스트는 손해의 세기에 따라 늦게) */
         if (g_rt_on && g_rt_n) {
@@ -994,6 +1024,8 @@ static void fx_jit_tick(void *arg, UINT64 sched)
     g_fxL = c;
     if (rl >= g_fx_storm) { g_fx_n[3]++; return; }
     if (rj_hold) { g_rt_hold++; return; }
+    if (now - g_fx_open_t < g_fx_long_tsc * hf_mult(now)) { g_hf_hold++; return; }   /* §fx-futile-hv */
+    g_hf_probe = TRUE; g_hf_gain = 0;
     fx_switch(VCPU_CPU_HV_ONLY, 2);
 }
 static void fx_init(void)
@@ -1034,6 +1066,8 @@ static void fx_print(void)
                   us(g_fx_tm[0]) / 1000, us(g_fx_tm[1]) / 1000, g_fx_n[0], g_fx_n[1], g_fx_n[2], g_fx_n[3], g_fx_keep);
     if (g_fb_n || g_fb_ok) serial_printf("[hyb-fast] §fx-futile 헛걸음 %lu 번 · 이득 낸 왕복 %lu 번 · 문턱 최대 ×%lu\n", g_fb_n, g_fb_ok, g_fb_max);
     g_fb_n = 0; g_fb_ok = 0; g_fb_max = 0;
+    if (g_hf_n || g_hf_ok || g_hf_hold) serial_printf("[hyb-fast] §fx-futile-hv 헛걸음 %lu 번 · 이득 낸 떠보기 %lu 번 · 기다림 최대 ×%lu · 미룬 창 %lu\n", g_hf_n, g_hf_ok, g_hf_max, g_hf_hold);
+    g_hf_n = g_hf_ok = g_hf_max = g_hf_hold = 0;
     if (g_rt_cnt || g_rt_hold)
         serial_printf("[hyb-rt] 왕복 %lu 번 · 평균 %lu µs · 배운 C_rt %lu µs (표본 %lu) · 손해 모자라 보류한 창 %lu\n",
                       g_rt_cnt, g_rt_cnt ? g_rt_sum_ns / g_rt_cnt / 1000u : 0, g_rt_ns / 1000u, g_rt_n, g_rt_hold);
@@ -1457,6 +1491,7 @@ static void hyb_meter_stop(void)
 void hyb_meter_engine_changed(void) { if (g_hyb_meter) g_mixed = TRUE; g_fx_eng = -1;
     if ((int)vcpu_cpu() != VCPU_CPU_JIT_ONLY) {
         fx_tmr_lazy(FALSE);                                          /* §fx-lazy — 지금 엔진을 떠나 JIT 로 간다 */
+        hf_left_hv(tsc_rdtsc());                                     /* §fx-futile-hv */
         /* ★§fx-openj (12-17) — JIT 창은 첫 1 ms 틱이 열기만 해서 «넘어온 직후» 가 안 재였다.  Cirrus Quake (프레임 2.5 ms) 는 JIT 이 크게 이기는
          *   화면 복사가 바로 거기라 이득이 안 보여 헛걸음으로 (191 번 중 184) → §fx-futile 문턱 ×16.  넘어오는 순간 연다.  `HYB_FX_OPENJ=0` = 예전. */
         static int oj = -1; if (oj < 0) oj = knob("HYB_FX_OPENJ", fx_dflt(1, 0, 1)) != 0;

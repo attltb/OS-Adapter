@@ -290,6 +290,7 @@ static const kname_t knames[] = {
     { "scrolllock", 0x46 },
     { "ctrl", 0x1D }, { "lctrl", 0x1D }, { "rctrl", KBD_KEY_E0(0x1D) },
     { "alt", 0x38 }, { "lalt", 0x38 }, { "ralt", KBD_KEY_E0(0x38) }, { "altgr", KBD_KEY_E0(0x38) },
+    { "hangul", KBD_KEY_HANGUL }, { "hanja", KBD_KEY_HANJA },
     { "shift", 0x2A }, { "lshift", 0x2A }, { "rshift", 0x36 },
     { "win", KBD_KEY_E0(0x5B) }, { "lwin", KBD_KEY_E0(0x5B) }, { "rwin", KBD_KEY_E0(0x5C) }, { "menu", KBD_KEY_E0(0x5D) },
     { "f1", 0x3B }, { "f2", 0x3C }, { "f3", 0x3D }, { "f4", 0x3E }, { "f5", 0x3F }, { "f6", 0x40 },

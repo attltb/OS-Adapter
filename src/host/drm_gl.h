@@ -88,6 +88,10 @@ void drm_gl_bind(void);
 void drm_gl_unbind(void);
 
 /* GBM/EGL 자원 해제 (초기 modeset 실패 시 dumb 경로로 되돌아갈 때). */
+/* §mon-follow — the picture goes to an output of another size: new scanout surfaces, same context (shaders, textures).
+ * No flip may be in flight.  0 = ok; on failure the renderer is gone (as drm_gl_shutdown). */
+int  drm_gl_resize(uint32_t w, uint32_t h);
+void drm_gl_head2_drop(void);
 void drm_gl_shutdown(void);
 
 /* §dual-head (DESIGN-DUAL-HEAD §4.1) — head 2 = guest Monitor-2's own output.

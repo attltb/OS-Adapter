@@ -75,6 +75,8 @@ static UINT16 lin2ps2(UINT16 code)
     case KEY_COMPOSE:    return KBD_KEY_E0(0x5D);
     case KEY_SYSRQ:      return KBD_KEY_E0(0x37);   /* PrintScreen (best-effort) */
     case KEY_PAUSE:      return KBD_KEY_PAUSE;
+    case KEY_HANGEUL:    return KBD_KEY_HANGUL;
+    case KEY_HANJA:      return KBD_KEY_HANJA;
     default:             return 0;
     }
 }

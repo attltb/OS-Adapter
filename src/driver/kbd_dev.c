@@ -142,6 +142,8 @@ static void sc_push_seq_to(UINT8 sink, const UINT8 *seq, int n, BOOLEAN is_break
 /* Scancode emission (into buffer, not into guest)                     */
 /* ================================================================== */
 
+static inline BOOLEAN one_byte_key(UINT16 key) { return key == KBD_KEY_HANGUL || key == KBD_KEY_HANJA; }   /* §kbd-korean */
+
 static void emit_make_to(UINT8 sink, UINT16 key);
 static void emit_make(UINT16 key) { emit_make_to(g_sink, key); }
 static void emit_make_to(UINT8 sink, UINT16 key)
@@ -156,6 +158,7 @@ static void emit_make_to(UINT8 sink, UINT16 key)
 
     UINT8 code = KBD_KEY_CODE(key);
     if (code == 0) return;
+    if (sink == INPUT_SINK_PS2 && one_byte_key(key)) code |= 0x80;      /* F2 · F1 */
 
     UINT8 seq[2]; int n = 0;
     if (KBD_KEY_IS_E0(key)) seq[n++] = 0xE0;
@@ -175,7 +178,7 @@ static void emit_break_to(UINT8 sink, UINT16 key)
     }
 
     UINT8 code = KBD_KEY_CODE(key);
-    if (code == 0) return;
+    if (code == 0 || (sink == INPUT_SINK_PS2 && one_byte_key(key))) return;
 
     /* Break = key-UP → delivered with priority (never dropped: a lost break is a
      * stuck key), and the E0-extended sequence is pushed ATOMICALLY. */
@@ -244,6 +247,7 @@ static UINT8 macro_taken[KEY_BITMAP_SIZE];
 
 void kbd_dev_key_down(UINT16 key)
 {
+    if (one_byte_key(key) && bitmap_test(key)) return;       /* held down: it would switch back and forth */
     if (__builtin_expect(g_macro_rec_on, 0) && g_sink < INPUT_SINKS && !g_guest_blocked) macro_rec_key(key, TRUE);
     const UINT16 ix = key_index(key);
     if (__builtin_expect(g_macro_in_n, 0) && g_sink < INPUT_SINKS && !g_guest_blocked && !bitmap_test(key)) {  /* not a repeat */

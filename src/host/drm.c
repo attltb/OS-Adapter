@@ -37,7 +37,8 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include "host/display_pref.h"
-#include "host/drm_spare.h"        /* the other outputs: log console or off */
+#include "host/drm_spare.h"
+#include "host/drm_follow.h"        /* the other outputs: log console or off */
 #include <drm.h>
 #include <drm_mode.h>
 
@@ -157,6 +158,7 @@ static volatile int g_want_drm;  /* set by host_display_promote() at the handoff
  * session, so we stop retrying and run headless instead of re-failing the
  * modeset every present tick.  The guest keeps running; only the display is off. */
 static int g_drm_giveup;
+static int g_no_output;          /* …because no monitor was connected: that one does heal (§mon-follow) */
 
 /* Boot-timing instrumentation for the efifb -> GPU handoff.  The retry count is
  * the honest measure of the wait: drm_bringup rescans /dev/dri on EVERY present
@@ -522,9 +524,14 @@ static void firmware_screen_size(UINT32 *w, UINT32 *h)
  * (host/reset.c reexec_app) — back from a machine, the Manager is on the monitor that machine
  * was on, not on one it works out again.  A monitor that is gone: the rules below. */
 static char g_conn_spec[96];                 /* display_pref spec of the main output (GPU device only) */
+static char g_conn_name[32];                 /* this session's output — the long comment above pick_crtc_for */
+static char g_conn_here[32];                 /* the output in use now: another one while its monitor is away (§mon-follow) */
 void host_display_carry(void)
 {
     if (g_conn_spec[0]) setenv("OSA_SCREEN", g_conn_spec, 1);
+    /* §mon-follow: a guest reboot while the picture is on another monitor — the next image still goes back to this one */
+    if (g_conn_name[0] && g_conn_here[0] && !ci_eq(g_conn_name, g_conn_here)) setenv("OSA_SCREEN_HOME", g_conn_name, 1);
+    else unsetenv("OSA_SCREEN_HOME");
 }
 
 /* The monitor the firmware lit, by its EDID — "edid:<id>", or "" when the firmware gave none.
@@ -588,6 +595,11 @@ static int pick_output(BOOLEAN strict_want, BOOLEAN is_firmware_dev)
     const char *want = display_want(&why);
     if (is_firmware_dev && manager_run()) want = NULL;   /* its one output IS the firmware's monitor */
     BOOLEAN pinned = want != NULL;
+    const char *k0 = want;
+    if (!is_firmware_dev && !g_conn_name[0]) {
+        const char *h = getenv("OSA_SCREEN_HOME");      /* §mon-follow (host_display_carry) */
+        if (h && *h) snprintf(g_conn_name, sizeof g_conn_name, "%s", h);
+    }
 
     /* No configured output: hold whatever this session already settled on, so a
      * later device change reproduces the first choice instead of re-running
@@ -674,7 +686,10 @@ static int pick_output(BOOLEAN strict_want, BOOLEAN is_firmware_dev)
             if (g_crtc_id) {
                 ok = 0;
                 snprintf(chosen, sizeof chosen, "%s", cand[k].conn);
-                if (!is_firmware_dev)          /* connector first: two monitors of one model can share an EDID identity */
+                snprintf(g_conn_here, sizeof g_conn_here, "%s", cand[k].conn);
+                if (k0 && k0 == getenv("OSA_SCREEN") && pass)      /* the Manager's own monitor is away: still its own (§mon-follow) */
+                    snprintf(g_conn_spec, sizeof g_conn_spec, "%s", k0);
+                else if (!is_firmware_dev)     /* connector first: two monitors of one model can share an EDID identity */
                     snprintf(g_conn_spec, sizeof g_conn_spec, "conn:%s%s%s", cand[k].conn,
                              cand[k].id[0] ? ",edid:" : "", cand[k].id);
                 if (cand[k].id[0])
@@ -701,8 +716,7 @@ static int pick_output(BOOLEAN strict_want, BOOLEAN is_firmware_dev)
                               ? "" : "  (unpinned -- pick it in OS Adapter Manager > This "
                                      "Computer, a machine's Host Displays, or GUEST_DISPLAY=<name> on a dev-box run)");
         } else if (!ci_eq(g_conn_name, chosen)) {
-            serial_printf("[drm] BUG: output moved %a -> %a within one session\n",
-                          g_conn_name, chosen);
+            serial_printf("[drm] %a is not connected -- on %a until it is\n", g_conn_name, chosen);
         }
     }
     return ok;
@@ -1138,7 +1152,7 @@ static int drm_bringup(BOOLEAN accept_firmware, BOOLEAN want_gl)
             }
         }
     }
-    if (pick_output(strict, took_firmware) != 0) goto fail;
+    if (pick_output(strict, took_firmware) != 0) { g_no_output = !accept_firmware || !took_firmware; goto fail; }
     uint32_t w = g_mode.hdisplay, h = g_mode.vdisplay;
 
     /* ---- PAINT BEFORE MODESET ------------------------------------------
@@ -1302,8 +1316,9 @@ fail:
      * won't fix itself this session — latch so host_display_ensure stops
      * retrying (no per-frame modeset storm) and the guest runs headless. */
     g_drm_giveup = 1;
-    serial_printf("[drm] no DRM master / modeset unavailable -- running headless "
-                  "(the real-HW display path needs a VT as root)\n");
+    serial_printf(g_no_output ? "[drm] no monitor connected -- running on without one until one is\n"
+                              : "[drm] no DRM master / modeset unavailable -- running headless "
+                                "(the real-HW display path needs a VT as root)\n");
     return -1;
 }
 
@@ -1416,9 +1431,128 @@ static BOOLEAN firmware_device_acceptable(void)
     return FALSE;
 }
 
+/* ---- §mon-follow (2026-12-30 user): the picture moves to another output ----------------------------------------
+ *
+ * On the present thread, between two frames, under its `presenting` guard (like the promotion).  The device, the GBM
+ * device and the EGL context stay; only what belongs to one output is made again — the CRTC, and with another picture
+ * size the composition buffer and the scanout surfaces.  The renderer already takes a size that changes while it runs
+ * (fb_geom_gen: the box window does it all the time).
+ *
+ * What is remembered as the session's own output (g_conn_name · g_conn_spec) is not touched: that is where the picture
+ * goes back to, and no setting changes. */
+static UINT32 g_geom_gen;
+UINT32 fb_geom_gen(void) { return __atomic_load_n(&g_geom_gen, __ATOMIC_ACQUIRE); }
+static void head2_drop(void);
+
+uint32_t host_drm_conn_now(void) { return __atomic_load_n(&g_conn_id, __ATOMIC_ACQUIRE); }
+int host_drm_home(const display_cand_t *cand, const uint32_t *id, int n)
+{
+    const char *want = display_want(NULL);
+    int k = want ? display_pref_pick(want, cand, n) : -1;
+    for (int i = 0; i < n && k < 0; i++) if (g_conn_name[0] && ci_eq(cand[i].conn, g_conn_name)) k = i;
+    (void)id;
+    return k;
+}
+
+static void free_dumb(struct dumb *d)
+{
+    if (d->map)   munmap(d->map, d->size);
+    if (d->fb_id) drmModeRmFB(drm_fd, d->fb_id);
+    if (d->handle) {
+        struct drm_mode_destroy_dumb x; memset(&x, 0, sizeof x);
+        x.handle = d->handle;
+        drmIoctl(drm_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &x);
+    }
+    memset(d, 0, sizeof *d);
+}
+
+static void output_move(uint32_t conn)
+{
+    const UINT64 t0 = host_uptime_ms();
+    head2_drop();
+    drm_spare_stop();
+    drain_flip();                                         /* the last frame's completion, or 100 ms */
+    g_flip_pending = 0; g_flip_wait_since_ms = 0;
+    drm_gl_retire();
+
+    drmModeSetCrtc(drm_fd, g_crtc_id, 0, 0, 0, NULL, 0, NULL);        /* frees the CRTC — the new output may need this very one */
+    drmModeConnector *c = drmModeGetConnectorCurrent(drm_fd, conn);
+    drmModeRes *res = drmModeGetResources(drm_fd);
+    uint32_t crtc = c && res && c->count_modes > 0 ? pick_crtc_for(res, c) : 0;
+    display_cand_t d; memset(&d, 0, sizeof d);
+    if (crtc) { g_mode = c->modes[0]; conn_cand(c, &d); }
+    if (c) drmModeFreeConnector(c);
+    if (res) drmModeFreeResources(res);
+    if (!crtc) { serial_printf("[drm] output %u cannot be lit (gone again?)\n", (UINT64)conn); return; }
+    __atomic_store_n(&g_conn_id, conn, __ATOMIC_RELEASE);
+    g_crtc_id = crtc;
+
+    const uint32_t w = g_mode.hdisplay, h = g_mode.vdisplay;
+    const BOOLEAN resized = w != fb.width || h != fb.height;
+    if (resized) {
+        UINT32 *nb = calloc((size_t)w * h, sizeof(UINT32));
+        if (!nb) { serial_printf("[drm] no memory for %ux%u\n", (UINT64)w, (UINT64)h); return; }
+        UINT32 *ob = fb.backbuf;
+        fb.backbuf = nb; fb.width = w; fb.height = h;
+        fb.pixels_per_line = w; fb.draw = nb; fb.draw_stride = w;
+        free(ob);
+        __atomic_add_fetch(&g_geom_gen, 1, __ATOMIC_RELEASE);
+    }
+    uint32_t first = 0;
+    if (drm_gl_active() && (!resized || drm_gl_resize(w, h) == 0)) {
+        drm_gl_bind();
+        glViewport(0, 0, (int)w, (int)h);
+        present_paint_no_flush();
+        first = drm_gl_swap_lock();
+    } else {                                              /* the CPU path (POSTFX_GL=0, or the surface could not be made) */
+        if (resized || !g_buf[0].map) {
+            for (int i = 0; i < 2; i++) free_dumb(&g_buf[i]);
+            if (create_dumb(w, h, &g_buf[0]) || create_dumb(w, h, &g_buf[1])) { serial_printf("[drm] no %ux%u buffer\n", (UINT64)w, (UINT64)h); return; }
+        }
+        dirty_mark_all();
+        present_paint_no_flush();
+        for (UINT32 y = 0; y < h; y++)
+            memcpy(g_buf[0].map + (size_t)y * g_buf[0].pitch, fb.backbuf + (size_t)y * w, (size_t)w * FRAME_BYTES);
+        g_front = 0;
+        first = g_buf[0].fb_id;
+    }
+    const int bad = !first || drmModeSetCrtc(drm_fd, g_crtc_id, first, 0, 0, &g_conn_id, 1, &g_mode);
+    if (bad) serial_printf("[drm] %a: modeset failed (%a)\n", d.conn, first ? strerror(errno) : "no scanout buffer");
+    if (drm_gl_active()) { drm_gl_retire(); drm_gl_unbind(); }
+    snprintf(g_conn_here, sizeof g_conn_here, "%s", d.conn);
+    drm_spare_takeover(drm_fd, g_crtc_id, g_conn_id);
+    serial_printf("[drm] picture on %a now: %ux%u, crtc %u, %a postfx (%d ms)%a%a\n", d.conn, (UINT64)w, (UINT64)h, (UINT64)g_crtc_id,
+                  drm_gl_active() ? "GPU" : "CPU", (INT64)(host_uptime_ms() - t0),
+                  ci_eq(d.conn, g_conn_name) ? "" : " -- until this monitor is back: ", ci_eq(d.conn, g_conn_name) ? "" : g_conn_name);
+}
+
+static void output_follow(void)
+{
+    if (g_on_firmware_dev || g_disp != DISP_DRM) return;
+    static int started;
+    if (!started) {
+        started = 1;
+        const char *e = getenv("MON_FOLLOW");             /* 0 = the picture stays on its output, whatever is plugged in */
+        if (!(e && e[0] == '0')) drm_follow_start(drm_fd);
+    }
+    uint32_t conn;
+    switch (drm_follow_take(&conn)) {
+    case DRM_FOLLOW_MOVE:   output_move(conn); break;
+    case DRM_FOLLOW_SPARES: head2_drop(); drm_spare_stop(); drm_spare_takeover(drm_fd, g_crtc_id, g_conn_id); break;
+    }
+}
+
 void host_display_ensure(void)
 {
-    if (g_drm_giveup) return;                             /* headless this session */
+    if (g_drm_giveup) {                                   /* headless this session… */
+        static UINT64 last;
+        UINT64 now = host_uptime_ms();
+        if (!g_no_output || now - last < 1000) return;
+        last = now;
+        if (!gpu_device_ready()) return;
+        serial_printf("[drm] a monitor is connected now\n");      /* …unless what was missing is a monitor (§mon-follow) */
+        g_drm_giveup = 0; g_no_output = 0; g_disp = DISP_NONE;
+    }
 
     /* ---- Phase 1: OWN AN OUTPUT, cheaply ----------------------------------
      * Take whatever device can honour the contract, firmware device included,
@@ -1443,7 +1577,7 @@ void host_display_ensure(void)
         return;
     }
 
-    if (g_promoted) return;                               /* renderer settled */
+    if (g_promoted) { output_follow(); return; }          /* renderer settled */
 
     /* ---- Device axis: leave the firmware device the moment the GPU's is up ---
      * This does NOT wait for g_want_drm, and that separation is the fix for a
@@ -1481,7 +1615,7 @@ void host_display_ensure(void)
         return;
     }
 
-    if (!g_want_drm) return;                              /* hold CPU until the handoff */
+    if (!g_want_drm) { output_follow(); return; }         /* hold CPU until the handoff — the Manager never asks for it (§mgr-no-gpu) */
 
     /* ---- Phase 2: PROMOTE THE RENDERER ------------------------------------
      * Same contract, same monitor — only the way pixels reach it changes: CPU
@@ -2174,21 +2308,37 @@ surface_t c1_guest_present_current(void);
 void      c1_guest_present_release(void);
 UINT32    c1_guest_present_seq(void);
 
+static int g_h2_st;                      /* 0 waiting · 1 handing over · 2 ours · -1 gave up */
+static UINT32 g_h2_seq;
+/* §mon-follow — head 2's output is about to be given back; it is taken again when drm_spare.c has lit it again. */
+static void head2_drop(void)
+{
+    for (int i = 0; g_h2_flip_pending && i < 10; i++) {
+        drmEventContext ev; memset(&ev, 0, sizeof ev);
+        ev.version = 2; ev.page_flip_handler = flip_handler;
+        struct pollfd p = { .fd = drm_fd, .events = POLLIN };
+        if (poll(&p, 1, 10) > 0) drmHandleEvent(drm_fd, &ev);
+    }
+    g_h2_flip_pending = 0;
+    drm_gl_head2_drop();
+    if (g_h2_st > 0) g_h2_st = 0;
+    g_h2_seq = 0;
+}
+
 void host_display_head2_tick(void)
 {
-    static int st;                       /* 0 waiting · 1 handing over · 2 ours · -1 gave up */
-    static uint32_t crtc, conn, w2, h2, last_seq;
+    static uint32_t crtc, conn, w2, h2;
     static UINT64 last_pol;
     static drmModeModeInfo mode;
-    if (st < 0 || !drm_gl_active()) return;
-    if (st == 0) {
+    if (g_h2_st < 0 || !drm_gl_active()) return;
+    if (g_h2_st == 0) {
         if (!drm_spare_head2(&crtc, &conn, &mode)) return;
-        if (drm_gl_head2_init(mode.hdisplay, mode.vdisplay) != 0) { st = -1; return; }
-        st = 1;
+        if (drm_gl_head2_init(mode.hdisplay, mode.vdisplay) != 0) { g_h2_st = -1; return; }
+        g_h2_st = 1;
     }
-    if (st == 1) {
+    if (g_h2_st == 1) {
         if (!drm_spare_head2_take()) return;     /* its last CPU frame is not done yet */
-        st = 2;
+        g_h2_st = 2;
     }
 
     if (g_h2_flip_pending) {                     /* consume whatever completions arrived */
@@ -2206,10 +2356,10 @@ void host_display_head2_tick(void)
                | (UINT64)m->crt_enabled << 24 | (UINT64)m->crt_scanline << 32 | (UINT64)m->crt_mask << 40
                | 1ull << 63;
     UINT32 seq = c1_guest_present_seq();
-    if (!seq || (seq == last_seq && pol == last_pol)) return;
+    if (!seq || (seq == g_h2_seq && pol == last_pol)) return;
 
     surface_t f = c1_guest_present_current();
-    last_seq = seq; last_pol = pol;
+    g_h2_seq = seq; last_pol = pol;
     uint32_t fb_id = 0;
     if (f.pixels && f.used.w && f.used.h && drm_gl_head2_bind(&w2, &h2) == 0) {
         gl_postfx_set_policy_head(1, m->stretch_mode, m->scale_cap, m->aa_enabled,

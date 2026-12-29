@@ -543,6 +543,7 @@ static void w_hvt_rebuild(void)
     serial_printf("[hyb-hvt] HV 트랩 비트맵 다시 만듦 (WHPX · RAM 창 %lu 페이지)\n", lo);
 }
 BOOLEAN kvm_coalesced_pio_port(UINT16 p) { (void)p; return FALSE; }
+BOOLEAN kvm_coalesced_pending(void) { return FALSE; }   /* §vd-coalesce */
 BOOLEAN kvm_coalesced_ide(void) { return FALSE; }   /* §ide-coalesce — no ring here (rep OUTSW is §whpx-strio-batch) */
 UINT64  kvm_coalesced_count(void) { return 0; }   /* §cexit-meas — no coalesced ring on WHPX */   /* §hv-coalesce: WHPX has none */
 /* §hyb-meter — the guest's own time on VP 0 (100 ns): run time − hypervisor time.  FALSE = no counters (pre-1809). */

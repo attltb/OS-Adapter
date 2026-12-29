@@ -27,7 +27,7 @@ typedef struct {
 
 static struct {
     char     ext[64];                              /* «.osapkg» · several: «.iso;.cue;.img» */
-    char     pool[PATHS];                          /* §os-preset — «Disk Pool» first ("" = not offered) */
+    char     install[PATHS];                       /* §media-place — «OS Adapter Folder» first ("" = not offered) */
     UINT64   max_bytes;                            /* §os-preset — bigger files are not shown (0 = any) */
     place_t  pl[MF_PLACES]; int npl;
     int      at;                                   /* the open place, -1 = the places */
@@ -285,7 +285,11 @@ static BOOLEAN fill(void)
     char name[256]; int is_dir; unsigned long long sz;
     while (pxh_readdir(d, mf.dir, name, sizeof name, &is_dir, &sz)) {
         if (name[0] == '.' || name[0] == '$' || !strcmp(name, "System Volume Information") || !strcmp(name, "lost+found")) continue;
-        if (is_dir) { add_row(MF_FOLDER, name, 0, ""); continue; }
+        if (is_dir) {                                      /* our own parts stay out, as in Setup's Picker */
+            if (mf.install[0] && !strcmp(mf.dir, mf.install) &&
+                (!strncmp(name, "boot", 4) || !strcmp(name, "manager") || !strcmp(name, "machines"))) continue;
+            add_row(MF_FOLDER, name, 0, ""); continue;
+        }
         if (!ours_file(name)) continue;
         if (mf.max_bytes && sz > mf.max_bytes) continue;   /* a floppy list: not the hard disk images (.img) */
         char s[32];
@@ -300,20 +304,45 @@ static BOOLEAN fill(void)
 }
 static int row_of(const char *name, mf_kind_t k) { for (int i = 0; i < mf.n; i++) if (mf.row[i].kind == k && !strcmp(mf.row[i].name, name)) return i; return 0; }
 
-void mf_open(const char *ext) { mf_open_pool(ext, NULL, 0); }
-
-void mf_open_pool(const char *ext, const char *pool, UINT64 max_bytes)
+static void open_places(const char *ext, const char *install, UINT64 max_bytes)
 {
     mf.max_bytes = max_bytes;
     leave_place();
     snprintf(mf.ext, sizeof mf.ext, "%s", ext);
-    snprintf(mf.pool, sizeof mf.pool, "%s", pool ? pool : "");
+    snprintf(mf.install, sizeof mf.install, "%s", install);
     mf.npl = 0;
-    if (mf.pool[0]) user_folder("Disk Pool", mf.pool);      /* §os-preset — where images live (the Picker's first place too) */
+    if (mf.install[0]) user_folder("OS Adapter Folder", mf.install);
 #ifndef _WIN32
     if (!desktop()) places_bare(); else
 #endif
     places_desktop();
+}
+
+/* §media-place — the place `dir` lies in, opened there. */
+static BOOLEAN open_at(const char *dir)
+{
+    for (int i = 0; dir[0] && i < mf.npl; i++) {
+        if (!enter_place(i)) continue;
+        const size_t rl = strlen(mf.root);
+        if (!strncmp(dir, mf.root, rl) && (dir[rl] == '/' || !dir[rl])) {
+            snprintf(mf.sub, sizeof mf.sub, "%s", dir + rl);
+            for (size_t n = strlen(mf.sub); n && mf.sub[n - 1] == '/'; ) mf.sub[--n] = 0;
+            if (fill()) return TRUE;
+        }
+        leave_place();
+    }
+    return FALSE;
+}
+
+void mf_open_media(const char *ext, const char *install, const char *start, UINT64 max_bytes)
+{
+    open_places(ext, install, max_bytes);
+    if (!open_at(start) && !open_at(install)) fill();
+}
+
+void mf_open(const char *ext)
+{
+    open_places(ext, "", 0);
     for (int i = 0; mf.last_place[0] && i < mf.npl; i++) {
         if (strcmp(mf.pl[i].name, mf.last_place)) continue;
         if (!enter_place(i)) break;

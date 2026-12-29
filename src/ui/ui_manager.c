@@ -30,6 +30,7 @@
 #include "ui/manager_create.h"
 #include "ui/mgr_install.h"     /* §bm-install — «Install on This Computer» */
 #include "ui/mgr_files.h"       /* §machine-pkg — the file list */
+#include "ui/media_place.h"
 #include "guest/disk/disk.h"     /* disk_image_busy_elsewhere — §pool-lock */
 #include "config/devcfg.h"
 #include "config/machine_order.h"   /* §mach-order */
@@ -2384,8 +2385,8 @@ static size_t slash_path(char *s)
  * volume it lies on (gpt: · mbr:), found among the volumes the machine sees.  FALSE + why: none of them holds it. */
 static BOOLEAN media_ref_of(const char *file, char *out, UINTN cap, char *why, UINTN wcap)
 {
-    char real[4096], root[4096], pool[4096], p[600];
-    struct stat st, rs;
+    char real[4096], pool[4096], p[600];
+    struct stat st;
     if (!realpath(file, real) || stat(real, &st) != 0) { snprintf(why, wcap, "It cannot be read."); return FALSE; }
     slash_path(real);
     snprintf(p, sizeof p, "%s/disks", mg.install);
@@ -2395,24 +2396,10 @@ static BOOLEAN media_ref_of(const char *file, char *out, UINTN cap, char *why, U
     }
     if (!mg.storage_scanned) { vmm_attach_storage_host(); mg.storage_scanned = TRUE; }
     fs_volume_init();
-    BOOLEAN found = FALSE;
-    for (UINTN i = 0, n = fs_volume_visible_count(); i < n && !found; i++) {
-        UINTN idx; fs_volume_info_t in; fs_volume_t *v;
-        if (EFI_ERROR(fs_volume_get_visible(i, &idx, &in)) || in.type == FS_TYPE_META || in.disabled) continue;
-        if (EFI_ERROR(fs_volume_open(idx, &v))) continue;
-        const char *r = fs_volume_host_root(v);
-        BOOLEAN hit = r && r[0] && realpath(r, root) && stat(root, &rs) == 0 && rs.st_dev == st.st_dev;
-        fs_volume_close(v);
-        if (!hit) continue;
-        const size_t rl = slash_path(root);                    /* «/» · «D:/» → "" · «D:» */
-        if (PATH_NCMP(real, root, rl) || real[rl] != '/') continue;
-        if (!EFI_ERROR(fs_volume_format_ref(idx, real + rl, out, cap))) return TRUE;
-        serial_printf("[manager] media %a: on volume %u (%a), which has no GPT / MBR identity to name it by\n",
-                      real, (unsigned)idx, in.label);
-        found = TRUE;
-    }
-    if (!found) serial_printf("[manager] media %a: no volume the machine sees holds it\n", real);
-    snprintf(why, wcap, "A machine cannot reach the drive it is on.  Copy it into the disk pool or onto a USB drive.");
+    BOOLEAN held;
+    if (media_place_ref_of(real, out, cap, &held)) return TRUE;
+    if (!held) serial_printf("[manager] media %a: no volume the machine sees holds it\n", real);
+    snprintf(why, wcap, "A machine cannot reach the drive it is on.  Copy it into the OS Adapter folder or onto a USB drive.");
     return FALSE;
 }
 
@@ -2571,9 +2558,11 @@ static void commit(void)
         if (o->val == MGR_MEDIA_NONE) { mg.nw.media = MGR_MEDIA_NONE; mg.nw.media_ref[0] = 0; go(PG_SUMMARY); break; }
         nw_media_pick = (mgr_media_kind_t)o->val;
         {
-            char pool[600];
-            snprintf(pool, sizeof pool, "%s/disks", mg.install);
-            mf_open_pool(nw_media_pick == MGR_MEDIA_FLOPPY ? MEDIA_FLOPPY_EXT : MEDIA_CD_EXT, pool,
+            char start[4096];                               /* §media-place */
+            if (!mg.storage_scanned) { vmm_attach_storage_host(); mg.storage_scanned = TRUE; }
+            fs_volume_init();
+            if (!media_place_host(start, sizeof start)) start[0] = 0;
+            mf_open_media(nw_media_pick == MGR_MEDIA_FLOPPY ? MEDIA_FLOPPY_EXT : MEDIA_CD_EXT, mg.install, start,
                          nw_media_pick == MGR_MEDIA_FLOPPY ? 4ull << 20 : 0);     /* the largest floppy is 2.88 MB */
         }
         go(PG_MEDIA_FILE);
@@ -2588,6 +2577,7 @@ static void commit(void)
             snprintf(file, sizeof file, "%s%s%s", d, d[strlen(d) - 1] == '/' ? "" : "/", f->name);
             mg.status_info = FALSE;
             if (!media_ref_of(file, ref, sizeof ref, mg.status, sizeof mg.status)) break;
+            media_place_picked(ref);
             mg.nw.media = nw_media_pick;
             snprintf(mg.nw.media_ref, sizeof mg.nw.media_ref, "%s", ref);
             mf_close();
