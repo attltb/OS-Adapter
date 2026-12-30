@@ -3,6 +3,8 @@
  */
 
 #include "config/host_cfg.h"
+#include "config/setup_cfg.h"
+#include "config/devcfg.h"
 #include "config/ini.h"
 #include "tools/crc32.h"
 #include "tools/serial.h"
@@ -289,6 +291,15 @@ const char *host_cfg_mon_spec(const char *machine_spec, int m)
     if (machine_spec && machine_spec[0]) return machine_spec;
     if (m < 0 || m >= GUEST_MONITORS) return "";
     return host_cfg_get()->mon_host[m];
+}
+
+const char *host_cfg_head2_spec(void)
+{
+    /* The machine's config, not vga_card_dual(): the display is acquired before machine init has brought up either card. */
+    const setup_cfg_t *cfg = setup_cfg_get();
+    if (!cfg || !devcfg_video2_present(&cfg->devs)) return "none";
+    const UINT32 m = CARD_MON_IDX(*cfg, 1);
+    return host_cfg_mon_spec(cfg->mon[m].host, (int)m);
 }
 
 const char *host_cfg_audio_dev(const char *machine_id, BOOLEAN capture)

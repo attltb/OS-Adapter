@@ -91,13 +91,13 @@ static int pick(const hcand_t *o, int n, UINT32 m)
     if (!strcmp(h, "none")) return -1;
     if (h[0]) {
         int k = display_pref_pick(h, c, n);
-        if (k >= 0) return k;
+        if (k >= 0 && k != other) return k;
     }
     if (m == 0) {
         const char *s = host_drm_output_name();
         for (int k = 0; s[0] && k < n; k++)
             if (!strcasecmp(o[k].c.conn, s)) return k;
-        return n ? 0 : -1;
+        return display_pref_fallback(host_cfg_head2_spec(), c, n);
     }
     for (int k = 0; k < n; k++)
         if (k != other) return k;

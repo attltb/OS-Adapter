@@ -58,6 +58,8 @@ BOOLEAN           host_cfg_has_home(void); /* an install folder to keep the file
 /* The spec a guest monitor's host pick resolves to: the machine's own when it names
  * one (including "none"), else this computer's ("" = still (auto) → detection). */
 const char       *host_cfg_mon_spec(const char *machine_spec, int m);
+/* The spec of the guest monitor the SECOND video card is on — "none" when no such card or it is not shown · "" = (auto). */
+const char       *host_cfg_head2_spec(void);
 
 /* ---- Volume (§host-vol · 2026-12-25 user) — BARE METAL ONLY: there the sound card plays at 0 dB and nothing
  * else turns it down.  In a window the desktop's volume does that, and this layer does not exist: no gain, no

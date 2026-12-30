@@ -125,7 +125,7 @@ static void spare_free(spare_t *s)
     memset(s, 0, sizeof *s);
 }
 
-/* Does a guest monitor's host pick name this output?  Asked after names_head2: a
+/* Does a guest monitor's host pick name this output?  Asked after head2_conn: a
  * guest monitor no card drives (Monitor-2 on a one-card machine) keeps its monitor
  * dark rather than turning it into a log screen. */
 static int named_by_guest_monitor(const setup_cfg_t *cfg, const display_cand_t *d)
@@ -139,23 +139,36 @@ static int named_by_guest_monitor(const setup_cfg_t *cfg, const display_cand_t *
     return 0;
 }
 
-/* §dual-head (DESIGN-DUAL-HEAD §4.1) — the output guest Monitor-2's host pick names,
- * when the machine has a second video card.  This module lights it (modeset on its
- * own thread, like every spare output) and, until drm.c's GPU path takes it over
- * (drm_spare_head2_take — then Monitor-2 gets its full Settings: AA, CRT, page
- * flips), draws card 1's published frames here: Monitor-2's stretch mode and scale
- * cap, nearest-neighbour on the CPU into one dumb buffer, no page flip — so on a
- * machine without the GPU path the picture can tear and has no AA / CRT. */
-static int names_head2(const setup_cfg_t *cfg, const display_cand_t *d, int head2_taken)
+/* §dual-head (DESIGN-DUAL-HEAD §4.1) — the output guest Monitor-2 is shown on, when the machine has a second video card:
+ * the one its host pick names, else — it is not here, or (auto) — the first connected one the main picture is not on
+ * (2026-12-30 user: a spare monitor shows Monitor-2 before it shows the log).  0 = none.  This module lights it (modeset
+ * on its own thread, like every spare output) and, until drm.c's GPU path takes it over (drm_spare_head2_take — then
+ * Monitor-2 gets its full Settings: AA, CRT, page flips), draws card 1's published frames here: Monitor-2's stretch mode
+ * and scale cap, nearest-neighbour on the CPU into one dumb buffer, no page flip — so on a machine without the GPU path
+ * the picture can tear and has no AA / CRT. */
+static uint32_t head2_conn(const drmModeRes *res)
 {
-    /* The machine's config, not vga_card_dual(): this runs when the display is
-     * acquired — before machine init has brought up either card. */
-    if (!cfg || !devcfg_video2_present(&cfg->devs)) return 0;
-    UINT32 m = CARD_MON_IDX(*cfg, 1);
-    const char *h = host_cfg_mon_spec(cfg->mon[m].host, (int)m);
+    const char *h = host_cfg_head2_spec();
     if (!strcmp(h, "none")) return 0;
-    if (!h[0]) return !head2_taken;      /* (auto) = the first connected output the main one does not use */
-    return display_pref_pick(h, d, 1) == 0;
+    enum { MAXC = 16 };
+    display_cand_t d[MAXC];
+    uint32_t id[MAXC];
+    int n = 0;
+    for (int i = 0; i < res->count_connectors && n < MAXC; i++) {
+        drmModeConnector *c = drmModeGetConnector(g.fd, res->connectors[i]);
+        if (!c) continue;
+        if (c->connection == DRM_MODE_CONNECTED && c->count_modes > 0 && c->connector_id != g.guest_conn) {
+            host_drm_conn_cand(g.fd, c, &d[n]);
+            id[n++] = c->connector_id;
+        }
+        drmModeFreeConnector(c);
+    }
+    int k = display_pref_pick(h, d, n);
+    if (k < 0 && n) {
+        k = 0;
+        if (h[0]) serial_printf("[drm-spare] guest Monitor-2's own monitor (%a) is not free: on %a until it is\n", h, d[k].conn);
+    }
+    return k < 0 ? 0 : id[k];
 }
 
 static void head2_update(spare_t *s)
@@ -217,6 +230,7 @@ static void *spare_main(void *arg)
     if (!res) return NULL;
 
     uint32_t taken = 0;                           /* CRTC indices given to log consoles */
+    const uint32_t conn2 = head2_conn(res);
     int guest_idx = -1;
     for (int i = 0; i < res->count_crtcs; i++) if (res->crtcs[i] == g.guest_crtc) guest_idx = i;
 
@@ -228,9 +242,7 @@ static void *spare_main(void *arg)
         display_cand_t d;
         host_drm_conn_cand(g.fd, c, &d);
         const char *why = NULL;
-        int head2_taken = 0;
-        for (int k = 0; k < g.n; k++) head2_taken |= g.out[k].head2;
-        const int head2 = names_head2(cfg, &d, head2_taken);
+        const int head2 = c->connector_id == conn2;
         if (head2) { /* guest Monitor-2 — whatever Log on Spare Monitors says */ }
         else if (!log_on) why = "Log on Spare Monitors is off";
         else if (named_by_guest_monitor(cfg, &d)) why = "a guest monitor's host pick";

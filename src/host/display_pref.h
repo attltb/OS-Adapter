@@ -36,6 +36,10 @@ void display_edid_identity(const unsigned char *edid, size_t len,
 /* The candidate the spec asks for, or -1 (no alternative matched → Auto). */
 int  display_pref_pick(const char *spec, const display_cand_t *c, int n);
 
+/* Where a guest monitor goes whose own host monitor is not here (or is Auto): the first candidate the OTHER guest
+ * monitor does not ask for (`other` = its spec, "" / "none" = it asks for none), else the first.  -1 = no candidate. */
+int  display_pref_fallback(const char *other, const display_cand_t *c, int n);
+
 /* The spec Setup stores when the user picks `c`: edid first (survives a change
  * of connector or computer), the connector as the second choice. */
 void display_pref_make(char *out, size_t cap, const display_cand_t *c);

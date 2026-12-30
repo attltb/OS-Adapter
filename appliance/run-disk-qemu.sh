@@ -156,14 +156,14 @@ esac
 # OSA_QEMU_DISPLAY="gtk,zoom-to-fit=on" = a window for a qrun PC too (QMP stays)
 GPU_ARGS=""; HEADLESS_DISPLAY="-display ${OSA_QEMU_DISPLAY:-none}"
 if [ "${QEMU_GPU:-}" = virtio2 ]; then
-    GPU_ARGS="-vga none -device virtio-gpu-pci,id=osagpu,max_outputs=2"   # screendump device=osagpu head=0/1
+    GPU_ARGS="-vga none -device virtio-gpu-pci,id=osagpu,max_outputs=${QEMU_OUTPUTS:-2}"   # screendump device=osagpu head=0/1
     HEADLESS_DISPLAY="-display dbus"
 fi
-# SetUIInfo 0 0 unplugs an output again (§mon-follow).
+# SetUIInfo 0 0 unplugs an output again (§mon-follow).  QEMU_OUTPUTS=3 = a third one (Virtual-3).
 # QEMU_GPU=virtio2gl — the same two outputs with 3D (virgl): the appliance's GPU renderer runs too.  A monitor is
 # plugged and unplugged by the VMM's own MON_FOLLOW_TEST (src/host/drm_follow.c).
 if [ "${QEMU_GPU:-}" = virtio2gl ]; then
-    GPU_ARGS="-vga none -device virtio-gpu-gl-pci,id=osagpu,max_outputs=2"
+    GPU_ARGS="-vga none -device virtio-gpu-gl-pci,id=osagpu,max_outputs=${QEMU_OUTPUTS:-2}"
     HEADLESS_DISPLAY="-display ${OSA_QEMU_DISPLAY:-egl-headless}"        # sdl,gl=on: a window per output
 fi
 

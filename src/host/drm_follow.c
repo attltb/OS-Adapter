@@ -2,6 +2,7 @@
  * drm_follow.c — §mon-follow (2026-12-30 user): the monitor the picture is on is unplugged → it moves to another one.
  *
  *   the monitor in use is gone for 2 s     → the picture goes to a connected one (a log screen gives way)
+ *   guest Monitor-2's is gone              → it is shown on a connected one nobody uses (drm_spare.c), else nowhere
  *   its own monitor is back                → the picture goes back to it
  *   no monitor at all                      → everything runs on; the first one plugged in shows the picture
  *   only some other monitor came or went   → the log screens are set up again
@@ -19,6 +20,7 @@
 #define _GNU_SOURCE
 #include "host/drm_follow.h"
 #include "host/drm_spare.h"
+#include "config/host_cfg.h"
 #include "tools/serial.h"
 
 #include <linux/netlink.h>
@@ -186,9 +188,11 @@ static void *follow_main(void *arg)
         if (t < 0) t = here;
         if (t < 0) {                                                     /* any other: not guest Monitor-2's, if there is a choice */
             uint32_t c2 = 0, n2 = 0; drmModeModeInfo m2;
-            (void)drm_spare_head2(&c2, &n2, &m2);
-            for (int i = 0; i < o.n && t < 0; i++) if (o.id[i] != n2) t = i;
-            if (t < 0 && o.n) t = 0;
+            (void)drm_spare_head2(&c2, &n2, &m2);                        /* the one it is on · the one it asks for: */
+            const char *s2 = host_cfg_head2_spec();
+            const int k2 = display_pref_pick(s2, o.c, o.n);
+            for (int i = 0; i < o.n && t < 0; i++) if (i != k2 && o.id[i] != n2) t = i;
+            if (t < 0) t = display_pref_fallback(s2, o.c, o.n);
         }
         if (t < 0) continue;
         cur = o; changed = 0;

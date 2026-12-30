@@ -2210,7 +2210,7 @@ static UINT32 build_host_display_rows(void)
         host_display_rows[n++] = (setup_item_t){ SETUP_ITEM_ONEOF,
             m ? "Guest Monitor-2" : "Guest Monitor-1", NULL,
             m ? "The monitor of this computer that is Guest Monitor-2, or (none).  "
-                "(auto) = the first one Monitor-1 does not use.  Applies after Save & Reset."
+                "(auto), or a monitor that is not here = the first one Monitor-1 does not use.  Applies after Save & Reset."
               : "The monitor of this computer that is Guest Monitor-1.  (auto) = the "
                 "one set in Manager, else the first.  Applies after Save & Reset.",
             0, dv };

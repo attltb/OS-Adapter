@@ -674,10 +674,13 @@ static int pick_output(BOOLEAN strict_want, BOOLEAN is_firmware_dev)
         if (hits == 1) { want = cand[hit].conn; why = "firmware screen"; want_idx = hit; }
         pinned = TRUE;                               /* the Manager has no monitor setting to point at */
     }
+    /* No monitor of its own here: not the one guest Monitor-2 asks for, if there is a choice (the Manager has no Monitor-2). */
+    const int any = manager_run() ? 0 : display_pref_fallback(host_cfg_head2_spec(), cand, nc);
     int last_pass = (want && strict_want) ? 0 : 1;
     for (int pass = (want ? 0 : 1); pass <= last_pass && ok < 0; pass++) {
-        for (int k = 0; k < nc && ok < 0; k++) {
-            if (pass == 0 && k != want_idx) continue;
+        for (int i = -1; i < nc && ok < 0; i++) {
+            const int k = i < 0 ? any : i;                /* `any` first, then the rest in order */
+            if (k < 0 || k >= nc || (pass == 0 && k != want_idx)) continue;
             drmModeConnector *c = drmModeGetConnector(drm_fd, cid[k]);
             if (!c) continue;
             g_conn_id = c->connector_id;

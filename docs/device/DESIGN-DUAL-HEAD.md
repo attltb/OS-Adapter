@@ -104,7 +104,7 @@
   창을 닫거나 `DUAL_WINDOW=0` 이면 핫키 전환.  prun (dummy 드라이버) 은 창 없이 핫키 전환.
 - 시험 축: `QEMU_GPU=virtio2` (run-disk-qemu — virtio-gpu 출력 2 · `-display dbus`; Virtual-2 는 SetUIInfo 로 켠다 ·
   screendump `device=osagpu head=1`) · 실험 ini 키 `monitor2_host`.  Xvfb 위 prun (`SDL_VIDEODRIVER=x11 DISPLAY=:77`).
-- Guest Monitor-2 의 host 가 (auto) 면 주 출력이 안 쓰는 첫 연결 출력이 카드 2 (Host Displays 도움말 그대로).
+- Guest Monitor-2 의 host 가 (auto) 거나 그 모니터가 여기 없으면 (2026-12-30 사용자) 주 출력이 안 쓰는 첫 연결 출력이 카드 2 (Host Displays 도움말 그대로).
   머신 기본값은 «(none)» (setup_cfg.c) 이라, 보조 카드를 달아도 Host Displays 에서 Monitor-2 를 고르기 전엔 핫키 전환이다.
 - **Monitor-2 GPU postfx** (사용자 11-21): gl_postfx 가 헤드 둘 — 셰이더·VAO 공유, 헤드마다 소스 텍스처·정책·CRT
   계수.  `present_tick` 이 매 poke 에 `host_display_head2_tick` (presenting 가드 안 · 카드 0 의 «새 프레임» 게이트 밖).

@@ -74,6 +74,13 @@ int display_pref_pick(const char *spec, const display_cand_t *c, int n)
     return -1;
 }
 
+int display_pref_fallback(const char *other, const display_cand_t *c, int n)
+{
+    const int k = display_pref_pick(other, c, n);
+    for (int i = 0; i < n; i++) if (i != k) return i;
+    return n > 0 ? 0 : -1;
+}
+
 void display_pref_make(char *out, size_t cap, const display_cand_t *c)
 {
     if (c->id[0]) snprintf(out, cap, "edid:%s,conn:%s", c->id, c->conn);
