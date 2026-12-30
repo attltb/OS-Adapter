@@ -43,6 +43,10 @@ REQUEST SENSE · GESN) 부터 **1.5 초** (`CD_SWAP_MS`) 는 누가 물어도 �
 UNIT ATTENTION 을 먼저 가져가고, cdrom.sys 는 바뀐 줄 몰라 **옛 디스크의 볼륨과 자동 실행이 그대로** 나온다 — 실기는 손으로
 바꾸는 데 몇 초가 걸려 이 겹침이 없다.  `CD_SWAP_MS=0` = 예전 동작.
 
+**빼고 곧바로 다른 디스크가 들어올 때도 같다** (`atapi_media_now`): 이 컴퓨터의 실물 드라이브에 디스크가 있으면 이미지를 빼는 순간
+그것이 들어온다.  게스트가 빈 드라이브를 못 봤으면 «한 번에 바꾸기» 로, 본 지 1.5 초가 안 됐으면 남은 시간만큼 더 비워 둔다.
+(실물에서 난 일: XP 가 빈 CD-RW 를 여전히 앞의 이미지로 알아 굽기를 «쓰기 가능한 CD 가 아니거나 꽉 찼습니다» 로 거절.)
+
 ## L2 ATAPI 테스트의 백엔드 선택
 
 새 L2 ATAPI 테스트는 **canonical cd_backend 하나 위에서만** 돈다: `cd_backend_iso` (`secondary_master = cd testcd:/TEST.ISO`).

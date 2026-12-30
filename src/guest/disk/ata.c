@@ -159,6 +159,8 @@ typedef struct {
      * as of the last attach (atapi_insert). */
     BOOLEAN cd_transition;
     UINT64  cd_empty_until;                     /* §cd-swap-time — 0 = the guest has not seen the drive empty yet */
+    BOOLEAN cd_out_unseen;                      /* §cd-swap-time — the disc was taken out and the guest has not looked since */
+    UINT64  cd_out_until;                       /* … it has looked: the drive is to be empty until then */
     UINT8   cd_ua;
     BOOLEAN cd_present;
 
@@ -839,6 +841,8 @@ static void init_drive(ata_drive_state_t *d)
     d->ascq            = 0;
     d->cd_locked       = FALSE;
     d->cd_transition   = FALSE;
+    d->cd_out_unseen   = FALSE;
+    d->cd_out_until    = 0;
     d->cd_ua           = 0;
     d->cd_present      = FALSE;
     d->cd_media_pulled = FALSE;
@@ -952,6 +956,22 @@ static UINT64 cd_swap_us(void)
     if (us == (UINT64)-1) { const char *e = getenv("CD_SWAP_MS"); us = ((e && *e) ? strtoul(e, NULL, 0) : CD_SWAP_MS_DEFAULT) * 1000ull; }
     return us;
 }
+/* What is in the drive now, said by the host.  A disc out and another in are one step for the guest when it had no time to
+ * see the drive empty in between: an image taken out with a disc in this computer's own drive — that one is in at once, and
+ * XP kept the image's volume, so its CD wizard refused a good CD-RW (2026-12-30). */
+static void atapi_media_now(ata_drive_state_t *d, BOOLEAN present)
+{
+    const BOOLEAN was = d->cd_present, unseen = d->cd_out_unseen;
+    const UINT64  until = d->cd_out_until;
+    d->cd_present    = present;
+    d->cd_out_unseen = was && !present;
+    d->cd_out_until  = 0;
+    if (!was && !present) { d->cd_out_unseen = unseen; d->cd_out_until = until; }
+    atapi_insert(d);
+    if (!present || was || unseen) return;
+    if (until && tsc_now() < until) d->cd_empty_until = until;      /* seen empty a moment ago: it stays so for the rest */
+    else                            atapi_insert(d);
+}
 /* Asked of an empty drive too — it answers, or fails NOT READY; none of these is after the disc itself. */
 static BOOLEAN atapi_empty_drive_op(UINT8 op)
 {
@@ -986,10 +1006,7 @@ void ata_dev_attach(UINT8 channel, UINT8 drive, emu_disk_t *disk)
          * blue-screens.  An eject = one insert into nothing: no UA. */
         cd_backend_t *cd = disk->cd_backend;
         BOOLEAN was_present = d->cd_present;
-        d->cd_present = cd && cd->is_media_present(cd);
-        atapi_insert(d);
-        if (d->cd_present && !was_present)
-            atapi_insert(d);
+        atapi_media_now(d, cd && cd->is_media_present(cd));
         {   extern void atapi_log_arm(void);
             atapi_log_arm();              /* §atapi-log — 붙인 직후부터 다시 센다 */
             serial_printf("  [ATAPI-LOG] attach present=%d (was %d) transition=%d ua=%d\n",
@@ -2192,6 +2209,11 @@ static void atapi_exec_packet(ata_channel_t *ch, ata_drive_state_t *drv)
             }
         } else {
             ready = present;
+            if (!present && drv->cd_out_unseen && (atapi_command == ATAPI_CMD_TEST_UNIT_READY || atapi_command == ATAPI_CMD_REQUEST_SENSE ||
+                                                   atapi_command == ATAPI_CMD_GET_EVENT_STATUS)) {
+                drv->cd_out_unseen = FALSE;
+                drv->cd_out_until  = tsc_now() + cd_swap_us() * tsc_per_us;
+            }
         }
 
         /* Not ready: the UA only marks disc changes, no reason to keep it. */
@@ -4463,6 +4485,8 @@ static EFI_STATUS ata_snap_load(const void *buf, UINT32 size)
             dv->cd_ua                 = a->unit_attention <= 2 ? a->unit_attention : 0;
             dv->cd_transition         = FALSE;
             dv->cd_empty_until        = 0;
+            dv->cd_out_unseen         = FALSE;
+            dv->cd_out_until          = 0;
             { cd_backend_t *rcd = get_cd_backend(dv);
               dv->cd_present = rcd && rcd->is_media_present(rcd); }
             dv->cd_media_pulled       = FALSE;
@@ -4814,6 +4838,23 @@ void atapi_selftest(void)
     ST_CHECK(&t, "transition_sequence",
              tr_tur && tr_rs && tr_ua && tr_rs2 && (drv->status & ATA_STAT_ERR) == 0,
              "swap sequence is not TUR 02/3A, RS 02/3A, (CD_SWAP_MS) TUR 06, RS 06/28, TUR ok");
+
+    /* Case 12: taken out and another disc in before the guest looked = replaced in one step; seen empty just now = empty
+     * for the rest of CD_SWAP_MS; an empty drive of old = straight to the UA. */
+    drv->cd_transition = FALSE; drv->cd_ua = 0; drv->cd_present = TRUE; drv->cd_out_unseen = FALSE; drv->cd_out_until = 0;
+    atapi_media_now(drv, FALSE); atapi_media_now(drv, TRUE);
+    const BOOLEAN out_unseen = drv->cd_transition && !drv->cd_empty_until && !drv->cd_ua;
+    drv->cd_transition = FALSE;
+    atapi_media_now(drv, FALSE); drv->cd_out_unseen = FALSE; drv->cd_out_until = tsc_now() + 1000000ull * tsc_per_us;
+    atapi_media_now(drv, TRUE);
+    const BOOLEAN out_seen = drv->cd_transition && drv->cd_empty_until;
+    drv->cd_transition = FALSE;
+    atapi_media_now(drv, FALSE); drv->cd_out_unseen = FALSE; drv->cd_out_until = 1;
+    atapi_media_now(drv, TRUE);
+    const BOOLEAN out_old = !drv->cd_transition && drv->cd_ua == 1;
+    drv->cd_ua = 0;
+    ST_CHECK(&t, "out_and_in_sequence", out_unseen && out_seen && out_old,
+             "a disc out and another in: the guest is not shown an empty drive for long enough");
 #undef ST_CMD
 #undef ST_FAILED_WITH
 
