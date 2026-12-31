@@ -85,6 +85,7 @@ typedef enum {
     /* Macro (Tools ▶ Input & Output Macro · docs/host/DESIGN-MACRO.md §7) */
     HOTKEY_ACTION_MACRO_STOP,          /* the kill switch — stop every macro / let them run again (no default) */
     HOTKEY_ACTION_MACRO_APP,           /* the macro app (Layer 3 · DESIGN-MACRO §11) straight from the guest (no default) */
+    HOTKEY_ACTION_SWITCHER,            /* default Ctrl+Alt+Home — §multi, bare metal only: the switcher between running machines (ui/ui_switcher.h) */
     HOTKEY_ACTION_COUNT,
 } hotkey_action_t;
 
@@ -142,6 +143,10 @@ static inline BOOLEAN hotkey_same(const hotkey_binding_t *a, const hotkey_bindin
 
 /* FALSE = this run does not have the action: no row on the pages, and its chord is left alone — the volume in a
  * window on a desktop (the desktop's own). */
+/* The way back to the host and the one to the other machines: they can be changed, not turned off. */
+static inline BOOLEAN hotkey_never_none(int act) { return act == HOTKEY_ACTION_OPEN_MENU || act == HOTKEY_ACTION_SWITCHER; }
+/* Not the machine's: one key for all of them, set in OS Adapter Manager ▶ Settings only (2026-12-31 user). */
+static inline BOOLEAN hotkey_app_wide(int act) { return act == HOTKEY_ACTION_SWITCHER; }
 BOOLEAN hotkey_available(hotkey_action_t act);
 
 /* The build's default binding for an action (key 0 = unbound) — the user layer's

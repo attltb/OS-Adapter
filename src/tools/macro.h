@@ -46,6 +46,7 @@ BOOLEAN macro_reload(void);
 /* A screen condition was saved, changed or deleted (MACRO/SCREEN/ — the editor, Setup): the engine reads the ones it
  * uses again, keeping the rules and what runs. */
 void    macro_screen_changed(void);
+void    macro_frame_published(void);       /* a guest picture was published — its thread (§11.31) */
 void    macro_stop_actions(void);       /* end what is running; the rules stay as they are */
 
 /* Run a rule now (Setup's Run Now) — as invoke(name) would, when the guest runs next. */

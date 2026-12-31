@@ -1519,10 +1519,21 @@ static void sb16_stream_fire(void *arg, UINT64 sched)
 }
 
 /* §g-clock — pace a stream (or pause) that just became live.  vCPU-side callers only. */
+/* ★§win-spin-late (12-30) — this tick being 1–3 ms late only delays a block's end IRQ: the position is counted from G, a count
+ * read and the mixer catch it up by themselves, and the mixer keeps PCM_CUSHION_US.  But on Windows its 1 ms period made the
+ * timer wheel spin a host core at TIME_CRITICAL for as long as anything played (HV · HYBRID; JIT_ONLY fires its guest timers on
+ * the vCPU), and on a 4-core PC the Voodoo's threads were left two cores: Win98 Test Drive 6 at the start line 18.7 new pictures/s
+ * ↔ JIT_ONLY 26.  Blocks shorter than STREAM_SPIN_US keep the exact edge (two ends could merge).  SB16_SPIN=1 = as before. */
+#define STREAM_SPIN_US    8000u
 static void sb16_stream_arm(void)
 {
+    static int always = -1;
+    if (always < 0) { const char *e = getenv("SB16_SPIN"); always = e && e[0] == '1'; }
     if (g_stream_timer < 0)
         g_stream_timer = timer_register_bsp(sb16_stream_fire, NULL, STREAM_TICK_US);
+    const UINT32 sps = sb16_samples_per_sec();
+    timer_set_nospin(g_stream_timer, !always && sb16.dma.active && sps
+                     && ((UINT64)sb16.dma.block_length + 1u) * 1000000ull / sps >= STREAM_SPIN_US);
 }
 
 /* §dma-pace — the guest is about to read where `channel` is: bring the DSP up to

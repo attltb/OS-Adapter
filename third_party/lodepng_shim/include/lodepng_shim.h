@@ -1,5 +1,5 @@
 /*
- * lodepng_shim — bump-arena allocator backing lodepng's
+ * lodepng_shim — the allocator (heap, given back all at once) backing lodepng's
  * `lodepng_malloc` / `lodepng_realloc` / `lodepng_free` hooks
  * (enabled via `-DLODEPNG_NO_COMPILE_ALLOCATORS`).
  *
@@ -26,7 +26,7 @@ void  *lodepng_malloc (size_t size);
 void  *lodepng_realloc(void *ptr, size_t new_size);
 void   lodepng_free   (void *ptr);
 
-/* Reset the bump cursor to 0.  Call after each top-level lodepng call
+/* Give everything back.  Call after each top-level lodepng call
  * returns and after the wrapper has copied any output it needs. */
 void   lodepng_arena_reset(void);
 

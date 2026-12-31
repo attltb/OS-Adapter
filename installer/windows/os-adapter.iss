@@ -274,6 +274,11 @@ en.MokDiffer=The two passwords are different.
 ko.MokDiffer=두 암호가 서로 다릅니다.
 en.MokAscii=Use only English letters, digits and symbols: that screen takes an English keyboard only.
 ko.MokAscii=암호에는 영문자, 숫자, 기호만 쓸 수 있습니다. 등록 화면에서는 영문 자판으로만 입력할 수 있기 때문입니다.
+; an unsigned build with Secure Boot on: said on the first page, in the place of the choice's description · the box = Next all the same
+en.SbUnsignedDesc=This computer has Secure Boot on, and this test build of OS Adapter%nis not signed for it. Turn Secure Boot off to install it here.
+ko.SbUnsignedDesc=이 컴퓨터는 보안 부팅(Secure Boot)이 켜져 있어, 서명되지 않은 이 시험용 빌드를%n설치할 수 없습니다. 설치하려면 보안 부팅을 끄세요.
+en.SbUnsigned=This computer has Secure Boot on, and this test build of OS Adapter is not signed for it. Installed like this, OS Adapter would not start.%n%nTurn Secure Boot off in the computer's firmware settings, then run this setup again. If Windows uses BitLocker, have its recovery key ready first: Windows may ask for it.
+ko.SbUnsigned=이 컴퓨터는 보안 부팅(Secure Boot)이 켜져 있는데, 이 OS Adapter는 서명되지 않은 시험용 빌드입니다. 이대로 설치하면 OS Adapter가 시작되지 않습니다.%n%n컴퓨터의 펌웨어 설정에서 보안 부팅을 끈 다음, 설치 프로그램을 다시 실행하세요. BitLocker를 쓰고 있다면 Windows가 복구 키를 물을 수 있으니 먼저 준비해 두세요.
 en.SbUntrusted=Secure Boot is on, but this computer does not trust the certificate OS Adapter's boot loader is signed with (%1, the Microsoft third-party UEFI CA). Installed like this, OS Adapter would not start.%n%nIn the firmware settings, allow that certificate (often 'Allow Microsoft 3rd Party UEFI CA') or turn Secure Boot off, then run this setup again. You can also install on a removable drive instead.
 ko.SbUntrusted=이 컴퓨터는 보안 부팅이 켜져 있지만, OS Adapter 부트 로더에 서명한 인증서(%1, Microsoft 타사 UEFI CA)를 신뢰하지 않습니다. 이대로 설치하면 OS Adapter가 시작되지 않습니다.%n%n펌웨어 설정에서 이 인증서를 허용하거나(보통 'Allow Microsoft 3rd Party UEFI CA') 보안 부팅을 끈 다음, 설치 프로그램을 다시 실행하세요. 이동식 드라이브에 설치해 쓰는 방법도 있습니다.
 en.BlSuspended=Windows now starts directly again, not through GRUB. For this, BitLocker is suspended until the next restart only; Windows turns it back on then. The drive stays encrypted.
@@ -383,6 +388,8 @@ Source: "{#Src}\payload\EFI\SHIMX64.CA"; Flags: dontcopy
 ; ★the helper again, FIRST in the archive: setup runs it before the first page, and with SolidCompression a file listed
 ;   after the 600 MB payload is reached only by unpacking all of it (12-21: ~15 s of nothing on the screen).  Same source = stored once, here.
 Source: "{#Src}\win\osa-install.exe"; Flags: dontcopy
+; the kernel, looked at before the first page when Secure Boot is on (is it signed? — sb-state --kernel) · stored once, as above
+Source: "{#Src}\payload\bzImage"; Flags: dontcopy
 ; the helper near the end, and the work in its AfterInstall: when it fails, RunMain rolls the whole setup back
 Source: "{#Src}\payload\*"; DestDir: "{app}\payload"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: NeedPayload
 ; the bundle programs (every purpose — ③ is them alone): «OS Adapter Disks» (DESIGN-INSTALL-LAYOUT.md §이미지 마운트)
@@ -453,12 +460,13 @@ var
   FolderPage: TInputDirWizardPage;
   MokPage: TInputQueryWizardPage;
   UsbDevs, FoundDirs: TStringList;
-  SbState, SbCa: String;          { §mok: osa-install sb-state — off · enrolled · enroll · untrusted (the firmware refuses our shim) }
+  SbState, SbCa: String;          { §mok: osa-install sb-state — off · enrolled · enroll · untrusted (the firmware refuses our shim) · unsigned (this build's kernel) }
   LinuxFound, LinuxOs: String;    { §ext4-find: the first install inside a Linux's volume (osa-install find «linux» line) — told only }
   FindEmpty: Boolean;             { nothing this Windows can manage: the page says why and how, no list (12-21: a list item that wrapped mid-word + a message box) }
   { §ins-change: osa-install there — none · here (in the boot menu) · left (a folder in no menu) · other (not for Windows) }
   ThereKind, TherePath, ThereVer, ThereSize: String;
   OtherOs, OtherPath, OtherDisk, OtherPart: String;   { other: where, in parts (the helper's fields 2–5) }
+  WhyPage: Integer;               { the page that has said why this build cannot be installed (AddInstall) }
   ThereShim: Boolean;             { its boot files are the Secure Boot ones: the certificate was asked for then }
   NewDir, MoveDir: String;        { the folder page's proposals: a first install · a move }
   Moving, QuietClose: Boolean;
@@ -545,6 +553,7 @@ begin
 end;
 procedure DescClick(Sender: TObject);
 begin
+  if not AllRadio[TNewStaticText(Sender).Tag].Enabled then exit;
   AllRadio[TNewStaticText(Sender).Tag].Checked := True;
   WizardForm.ActiveControl := AllRadio[TNewStaticText(Sender).Tag];
 end;
@@ -562,10 +571,24 @@ begin
   Result.Font.Style := [fsBold];
   Result.TabOrder := Idx;
   Y := Result.Top + Result.Height + ScaleY(1);
-  T := AddText(Page, Y, ScaleX(18), Desc, True);
+  T := AddText(Page, Y, ScaleX(18), Desc, Desc <> CustomMessage('SbUnsignedDesc'));      { why it cannot be: not gray }
   N := GetArrayLength(AllRadio); SetArrayLength(AllRadio, N + 1); AllRadio[N] := Result;
   T.Tag := N; T.OnClick := @DescClick;
   Y := Y + ScaleY(ChoiceGap);
+end;
+
+{ a choice that puts OS Adapter on this computer: an unsigned build with Secure Boot on cannot (SbState) — it is there but cannot be
+  chosen, and says why.  Nothing else is chosen in its place; Next then says it in full (NextButtonClick). }
+function AddInstall(Page: TWizardPage; Idx: Integer; var Y: Integer; Title, Desc: String): TNewRadioButton;
+begin
+  if (SbState = 'unsigned') and (WhyPage <> Page.ID) then begin Desc := CustomMessage('SbUnsignedDesc'); WhyPage := Page.ID; end;      { once a page }
+  Result := AddChoice(Page, Idx, Y, Title, Desc);
+  Result.Enabled := SbState <> 'unsigned';
+end;
+{ the choice a page opens with · none when it cannot be chosen }
+procedure Preset(R: TNewRadioButton);
+begin
+  if R.Enabled then R.Checked := True;
 end;
 
 function ThereAct: String;           { change · bundle · move · remove · new }
@@ -732,14 +755,28 @@ begin
   { the install that is there was made by this Windows — else another system did (2026-12-26 user): ③ is offered for it, first }
   MineHere := not Bundle and (Pos('dest = ' + Lowercase(TherePath) + #13, Lowercase(Ini)) > 0);
 
+  { §mok: Secure Boot — before the pages: an unsigned build says on the first one that it cannot be installed here }
+  SbState := 'off';
+  ExtractTemporaryFile('SHIMX64.CA');
+  if (RunHelper('sb-state --shim-ca "' + ExpandConstant('{tmp}\SHIMX64.CA') + '"', L) = 0) and (L.Count > 0) then begin
+    SbState := Trim(L[0]);
+    if Pos('untrusted', SbState) = 1 then begin SbCa := Field(SbState, 1); SbState := 'untrusted'; end;
+  end;
+  if SbState <> 'off' then begin
+    ExtractTemporaryFile('bzImage');
+    if (RunHelper('sb-state --kernel "' + ExpandConstant('{tmp}\bzImage') + '"', L) = 0) and (L.Count > 0) then
+      if Trim(L[0]) = 'unsigned' then SbState := 'unsigned';
+    DeleteFile(ExpandConstant('{tmp}\bzImage'));
+  end;
+
   { «설치 방법» — nothing installed (or a folder left behind) }
   PurposePage := CreateCustomPage(wpWelcome, CustomMessage('PurposeTitle'), CustomMessage('PurposeSub'));
   SetArrayLength(PurposeRadio, 3);
   Y := ScaleY(8);
-  PurposeRadio[0] := AddChoice(PurposePage, 0, Y, CustomMessage('PurposeThis'), CustomMessage('PurposeThisDesc'));
+  PurposeRadio[0] := AddInstall(PurposePage, 0, Y, CustomMessage('PurposeThis'), CustomMessage('PurposeThisDesc'));
   PurposeRadio[1] := AddChoice(PurposePage, 1, Y, CustomMessage('PurposeUsb'), CustomMessage('PurposeUsbDesc'));
   PurposeRadio[2] := AddChoice(PurposePage, 2, Y, CustomMessage('PurposeBundle'), CustomMessage('PurposeBundleDesc'));
-  if Bundle then PurposeRadio[2].Checked := True else PurposeRadio[0].Checked := True;
+  if Bundle then PurposeRadio[2].Checked := True else Preset(PurposeRadio[0]);
 
   { «이미 설치되어 있습니다» (or «이전 설치 폴더가 있습니다») }
   if ThereKind = 'left' then TherePage := CreateCustomPage(PurposePage.ID, CustomMessage('LeftTitle'), CustomMessage('LeftSub'))
@@ -766,18 +803,18 @@ begin
     SetArrayLength(ThereRadio, 4);
     Y := Y - ScaleY(12); ChoiceGap := 6;
     ThereRadio[0] := AddChoice(TherePage, 0, Y, CustomMessage('PurposeBundle'), CustomMessage('ThereBundleDesc')); ThereActs.Add('bundle');
-    ThereRadio[1] := AddChoice(TherePage, 1, Y, CustomMessage('ThereChange'), CustomMessage('ThereChangeDesc')); ThereActs.Add('change');
-    ThereRadio[2] := AddChoice(TherePage, 2, Y, CustomMessage('ThereMove'), CustomMessage('ThereMoveDesc')); ThereActs.Add('move');
+    ThereRadio[1] := AddInstall(TherePage, 1, Y, CustomMessage('ThereChange'), CustomMessage('ThereChangeDesc')); ThereActs.Add('change');
+    ThereRadio[2] := AddInstall(TherePage, 2, Y, CustomMessage('ThereMove'), CustomMessage('ThereMoveDesc')); ThereActs.Add('move');
     if Bundle then ThereRadio[3] := AddChoice(TherePage, 3, Y, CustomMessage('ThereRemoveBundle'), CustomMessage('ThereRemoveBundleDesc'))
     else ThereRadio[3] := AddChoice(TherePage, 3, Y, CustomMessage('ThereRemove'), CustomMessage('ThereRemoveDesc'));
     ThereActs.Add('remove');
   end else begin
     SetArrayLength(ThereRadio, 3);
-    ThereRadio[0] := AddChoice(TherePage, 0, Y, CustomMessage('ThereChange'), CustomMessage('ThereChangeDesc')); ThereActs.Add('change');
-    ThereRadio[1] := AddChoice(TherePage, 1, Y, CustomMessage('ThereMove'), CustomMessage('ThereMoveDesc')); ThereActs.Add('move');
+    ThereRadio[0] := AddInstall(TherePage, 0, Y, CustomMessage('ThereChange'), CustomMessage('ThereChangeDesc')); ThereActs.Add('change');
+    ThereRadio[1] := AddInstall(TherePage, 1, Y, CustomMessage('ThereMove'), CustomMessage('ThereMoveDesc')); ThereActs.Add('move');
     ThereRadio[2] := AddChoice(TherePage, 2, Y, CustomMessage('ThereRemove'), CustomMessage('ThereRemoveDesc')); ThereActs.Add('remove');
   end;
-  ThereRadio[0].Checked := True;
+  Preset(ThereRadio[0]);
 
   { the guide: what to do where — an install Windows cannot open is changed (its words are set when it is reached) }
   GuidePage := CreateCustomPage(TherePage.ID, '', '');
@@ -825,12 +862,6 @@ begin
   end;
 
   { §mok: Secure Boot on and the project certificate not trusted yet — a one-time password for MokManager }
-  SbState := 'off';
-  ExtractTemporaryFile('SHIMX64.CA');
-  if (RunHelper('sb-state --shim-ca "' + ExpandConstant('{tmp}\SHIMX64.CA') + '"', L) = 0) and (L.Count > 0) then begin
-    SbState := Trim(L[0]);
-    if Pos('untrusted', SbState) = 1 then begin SbCa := Field(SbState, 1); SbState := 'untrusted'; end;
-  end;
   MokPage := CreateInputQueryPage(FolderPage.ID, CustomMessage('MokTitle'), CustomMessage('MokSub'), CustomMessage('MokText'));
   MokPage.Add(CustomMessage('MokPw'), True);
   MokPage.Add(CustomMessage('MokAgain'), True);
@@ -911,7 +942,9 @@ begin
     WizardForm.FinishedLabel.Top := WizardForm.FinishedHeadingLabel.Top + WizardForm.FinishedHeadingLabel.Height + ScaleY(12);
     WizardForm.FinishedLabel.AdjustHeight;
   end;
-  { the chosen one has the focus, as on Windows' own option pages: ↑ ↓ choose at once }
+  { the chosen one has the focus, as on Windows' own option pages: ↑ ↓ choose at once · none chosen (AddInstall): Next, so that
+    the page does not choose one by itself }
+  if (SbState = 'unsigned') and ((CurPageID = PurposePage.ID) or (CurPageID = TherePage.ID)) then WizardForm.ActiveControl := WizardForm.NextButton;
   if CurPageID = PurposePage.ID then
     for I := 0 to GetArrayLength(PurposeRadio) - 1 do if PurposeRadio[I].Checked then WizardForm.ActiveControl := PurposeRadio[I];
   if CurPageID = TherePage.ID then
@@ -997,7 +1030,8 @@ begin
   Result := True;
   if (CurPageID = PurposePage.ID) and (PurposeIdx = 0) then
     { a PC whose firmware would refuse our boot loader: say so now, write nothing }
-    if SbState = 'untrusted' then begin Result := Refused(FmtMessage(CustomMessage('SbUntrusted'), [SbCa])); exit; end;
+    if SbState = 'unsigned' then begin Result := Refused(CustomMessage('SbUnsigned')); exit; end
+    else if SbState = 'untrusted' then begin Result := Refused(FmtMessage(CustomMessage('SbUntrusted'), [SbCa])); exit; end;
   if CurPageID = TherePage.ID then begin
     if NeedGuide then begin FillGuide; exit; end;
     if ThereAct = 'bundle' then exit;
@@ -1005,8 +1039,7 @@ begin
       Result := False;
       if Bundle then Msg := 'RemoveBundleAsk' else Msg := 'RemoveAsk';
       if (MsgBox(FmtMessage(CustomMessage(Msg), [TherePath]), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then begin
-        if Bundle then Msg := '/ASKED' else Msg := '';
-        Exec(RemoveQuotes(Cmd), Msg, '', SW_SHOW, ewNoWait, Code);
+        Exec(RemoveQuotes(Cmd), '/ASKED', '', SW_SHOW, ewNoWait, Code);
         CloseQuietly;
       end;
       exit;
@@ -1016,6 +1049,7 @@ begin
       RemoveOther;
       exit;
     end;
+    if (ThereKind = 'here') and (SbState = 'unsigned') then begin Result := Refused(CustomMessage('SbUnsigned')); exit; end;
     if (ThereKind = 'here') and (SbState = 'untrusted') then begin Result := Refused(FmtMessage(CustomMessage('SbUntrusted'), [SbCa])); exit; end;
     if IsThere then Result := Refused(WhyNot('install --dest ' + Q(TherePath)))
     else if IsMove and (CompareText(FolderPage.Values[0], NewDir) = 0) then FolderPage.Values[0] := MoveDir
@@ -1131,8 +1165,6 @@ begin
   for i := 1 to ParamCount do if CompareText(ParamStr(i), P) = 0 then Result := True;
 end;
 
-{ ③ only here: Inno's own question («Remove OS Adapter from this computer?») would be untrue — ours is asked, then the uninstaller
-  runs again without a question (/ASKED = the setup asked already · /BUNDLE = say at the end what was removed) }
 { the uninstaller's icon: Inno gives it Setup's (UninstallIconFile is ignored since Inno 5).  The two .ico files have the same
   layout, so each image is changed in place — nothing in the file moves (the messages at its end stay where they are).
   Already changed (installed over an older one) or not found: left as it is.  When we sign the programs, this must be done before signing. }
@@ -1182,6 +1214,9 @@ begin
     InitializeBitmapImageFromIcon(UninstallProgressForm.WizardSmallBitmapImage, Ico, clNone, [32, 48, 64, 256]);
 end;
 
+{ ③ only here: Inno's own question («Remove OS Adapter from this computer?») would be untrue — ours is asked, then the uninstaller
+  runs again without a question.  The setup asked already (/ASKED): no second question either (2026-12-30, a real PC).
+  /BUNDLE · /ALL = that second run: say at the end what was removed }
 function InitializeUninstall: Boolean;
 var Code: Integer; Ini: AnsiString; Dir: String;
 begin
@@ -1189,7 +1224,13 @@ begin
   if UninstallSilent then exit;
   Result := not InUseStop;
   if not Result then exit;
-  if not LoadStringFromFile(ExpandConstant('{commonappdata}\OS Adapter\install.ini'), Ini) or (Pos('bcd_entry = bundle', Ini) = 0) then exit;
+  if not LoadStringFromFile(ExpandConstant('{commonappdata}\OS Adapter\install.ini'), Ini) or (Pos('bcd_entry = bundle', Ini) = 0) then begin
+    if HasParam('/ASKED') then begin
+      Result := False;
+      Exec(ExpandConstant('{uninstallexe}'), '/SILENT /ALL', '', SW_SHOW, ewNoWait, Code);
+    end;
+    exit;
+  end;
   Result := False;
   Dir := '';
   if Pos('dest = ', Ini) > 0 then begin
@@ -1203,6 +1244,10 @@ end;
 
 procedure DeinitializeUninstall;
 begin
+  if HasParam('/ALL') then
+    if FileExists(ExpandConstant('{commonappdata}\OS Adapter\install.ini')) then
+      MsgBox(FmtMessage(SetupMessage(msgUninstalledMost), ['OS Adapter']), mbError, MB_OK)
+    else MsgBox(FmtMessage(SetupMessage(msgUninstalledAll), ['OS Adapter']), mbInformation, MB_OK);
   if HasParam('/BUNDLE') and not FileExists(ExpandConstant('{commonappdata}\OS Adapter\install.ini')) then
     MsgBox(CustomMessage('RemovedBundle'), mbInformation, MB_OK);
 end;

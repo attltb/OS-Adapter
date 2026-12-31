@@ -2141,7 +2141,7 @@ static void build_hotkey_forms(void)
         UINT32 n = 0, placed = 0;
         for (UINTN r = 0; r < hotkey_row_count; r++) {   /* 섹션이 있는 묶음 */
             const hotkey_row_t *h = &hotkey_rows[r];
-            if (hotkey_actions[h->a].cat != c || !hotkey_available(h->a)) continue;
+            if (hotkey_actions[h->a].cat != c || !hotkey_available(h->a) || hotkey_app_wide(h->a)) continue;
             if (h->sec) {
                 if (n) hk_cat_items[c][n++] = (setup_item_t){ SETUP_ITEM_GAP, NULL, NULL, NULL, 0 };
                 hk_cat_items[c][n++] = (setup_item_t){ SETUP_ITEM_SUBTITLE, h->sec, NULL, NULL, 0 };
@@ -2150,7 +2150,7 @@ static void build_hotkey_forms(void)
             placed++;
         }
         for (UINT32 a = 0; a < HOTKEY_ACTION_COUNT; a++) {
-            if (hotkey_actions[a].cat != c || !hotkey_available((hotkey_action_t)a)) continue;
+            if (hotkey_actions[a].cat != c || !hotkey_available((hotkey_action_t)a) || hotkey_app_wide((int)a)) continue;
 #if DEBUG_MODE < 1
             if (a == HOTKEY_ACTION_POWER_OFF) continue;   /* debug builds only */
 #endif
@@ -7616,6 +7616,11 @@ static void edit_hk_stage_chord(UINT8 mods, UINT16 key)
     }
     if (!hotkey_keyname(key)) {
         ui_toast_show("Unsupported key");
+        return;
+    }
+    const hotkey_binding_t nb = { .mods = mods, .key = key }, sw = setup_cfg_hotkey(&pending_setup_cfg, HOTKEY_ACTION_SWITCHER);
+    if (hotkey_available(HOTKEY_ACTION_SWITCHER) && hotkey_same(&nb, &sw)) {
+        ui_toast_show("That is Switch Machine's key (Manager > Settings)");
         return;
     }
     setup.edit_hk_buf_mods         = mods;

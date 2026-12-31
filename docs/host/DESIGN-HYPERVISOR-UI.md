@@ -91,7 +91,7 @@ Ctrl + Alt + Pause    ← 메뉴 (Open Menu · INI 키 `menu`) 의 설치 기본
 (2026-11-18 사용자) 고정 핫키는 없다.  메뉴 핫키도 Hotkey Bindings 의 General 첫 줄에서 바꾸거나 풀 수 있다 — Pause 키가
 없는 키보드가 있고, 회복 경로는 POST 중 `Del` (늘 Setup) 이 이미 쥐고 있기 때문이다.  Pause 키 유무 자동 감지는 하지 않는다:
 evdev 의 키 능력 비트는 실제 자판이 아니라 기술자 (descriptor) 를 따른다 (AT 자판·USB HID 자판은 물론 마우스의 «Keyboard»
-인터페이스도 KEY_PAUSE 를 낸다 — 11-18 이 PC 의 G502 에서 확인).  디버그 콘솔의 `Ctrl+Alt+B` · 전원 끄기의 `Ctrl+Alt+End` (디버그 빌드에만) 도 고정이 아니라 바꿀 수 있는 **기본값**이다
+인터페이스도 KEY_PAUSE 를 낸다 — 11-18 이 PC 의 G502 에서 확인).  전환 창의 `Ctrl+Alt+Home` (베어메탈 · [DESIGN-MULTI-MACHINE.md](DESIGN-MULTI-MACHINE.md) §3) · 디버그 콘솔의 `Ctrl+Alt+B` · 전원 끄기의 `Ctrl+Alt+End` (디버그 빌드에만) 도 고정이 아니라 바꿀 수 있는 **기본값**이다
 (DESIGN-SETUP-LAYOUT.md §3.7).  디버그 빌드 전용 계측 chord (`Ctrl+Alt+L` 로그 덤프 · `Ctrl+Alt+A` 동결 번들) 는 제품
 빌드에 없으므로 이 정책 밖이다.
 
@@ -288,7 +288,8 @@ Turbo Vision 기반 90년대 DOS 앱 (Turbo Pascal 7 IDE, Borland C++ IDE, MS-DO
 ### App: Host Log
 
 호스트 로그 sink (`serial_print` 누적) 의 스크롤 뷰.  콘텐츠 출처: guest 가
-debug port 0xE9 / 0x402 로 보내는 바이트 + 하이퍼바이저 자체 로그.
+debug port 0xE9 / 0x402 로 보내는 바이트 + 하이퍼바이저 자체 로그 + 베어메탈은 리눅스 커널의 줄 (`host/kmsg.c`: 도는 동안의 경고 ·
+오류 모두와 화면에 관한 줄 · 컴퓨터가 켜질 때의 것은 처음 뜬 프로그램의 로그에만, 나머지는 어디 있는지 한 줄).
 
 ```
  E_dit  V_iew  S_earch                                               Host Log
@@ -305,14 +306,14 @@ debug port 0xE9 / 0x402 로 보내는 바이트 + 하이퍼바이저 자체 로�
 ```
 
 - 상단 보더 좌측 `═<filter>═` = **source filter** — View 메뉴에서 All ·
-  UDOS · 0xE9 · 0x402 를 고른다 (비매칭 라인은 통째로 숨김).
+  UDOS · 0xE9 · 0x402 · Macro · Kernel 을 고른다 (비매칭 라인은 통째로 숨김).
   우측 `X / Y` 는 라인 카운터 (현재 visual row 가 속한 log 라인 번호 /
   총 log 라인 수) — snapshot/screenshot 패널과 동일 컨벤션 (좌우 끝 공백
   없이 `═` 와 직접 butt, 색 라이트 시안).  내부 status row + divider
   없음 — 본문 21줄 확보.
 - **source 식별은 본문 텍스트 색 톤으로만** — UDOS (하이퍼바이저 자체)
   기본 text, 0xE9 (guest debug port) 시안, 0x402 (guest debug port) 라이트
-  그린.  두 debug port 는 같은 계열 채도로 묶어 시각 그룹화.  라벨은
+  그린.  매크로 노랑, 커널 주황.  두 debug port 는 같은 계열 채도로 묶어 시각 그룹화.  라벨은
   뺀 형태 — 본문 78 cell 풀폭 확보.
 - **자동 줄바꿈**: 78 cell 을 넘는 라인은 다음 visual row 로 이어진다
   (좌측 벽 flush).  스크롤·네비게이션·스크롤바 모두 visual row 단위로 동작.

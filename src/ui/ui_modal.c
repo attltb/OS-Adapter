@@ -56,6 +56,7 @@ static struct {
     /* INPUT 모달 — body[] 가 입력 버퍼로 재사용.  body_len 이 현재 글자 수,
      * input_max 가 입력 가능 최대 길이. */
     UINT32  input_max;
+    BOOLEAN input_upper;     /* letters go in as capitals (ui_modal_input_upper) */
 
     /* INFO_LINES — 라인별 ASCII 텍스트 + 미리 측정된 길이.  About 등 정적
      * 콘텐츠용.  caller 가 일회성 호출 후 잊어버려도 dismiss 까지 안전. */
@@ -170,6 +171,24 @@ static UINT32 compute_box_w_cells(void)
 
 void ui_modal_info(const char *title, const char *body)
 {
+    if (body && strlen_ascii(body) > MODAL_MAX_W - 4) {     /* wider than the box: in lines, broken at spaces */
+        static char row[4][MODAL_LINE_MAX_W + 1];
+        const char *lp[4];
+        UINT32 n = 0;
+        while (*body && n < 4) {
+            while (*body == ' ') body++;
+            UINT32 len = 0, cut = 0;
+            while (body[len] && len < 46) { if (body[len] == ' ') cut = len; len++; }
+            if (body[len] && body[len] != ' ' && cut) len = cut;
+            for (UINT32 i = 0; i < len; i++) row[n][i] = body[i];
+            row[n][len] = 0;
+            lp[n] = row[n];
+            n++;
+            body += len;
+        }
+        ui_modal_info_lines(title, lp, n, UI_MODAL_LINES_LEFT);
+        return;
+    }
     modal.kind = MODAL_KIND_INFO;
     copy_ascii(modal.title, MODAL_TITLE_MAX, title ? title : "");
     modal.body_len = copy_ascii(modal.body, MODAL_BODY_MAX, body ? body : "");
@@ -254,6 +273,7 @@ void ui_modal_input(const char *title, const char *initial, UINT32 max_len)
     if (max_len > MODAL_INPUT_MAX_LEN)      max_len = MODAL_INPUT_MAX_LEN;
     if (max_len > MODAL_BODY_MAX)           max_len = MODAL_BODY_MAX;
     modal.input_max = max_len;
+    modal.input_upper = FALSE;
 
     modal.body_len  = copy_ascii(modal.body, max_len,
                                  initial ? initial : "");
@@ -262,6 +282,12 @@ void ui_modal_input(const char *title, const char *initial, UINT32 max_len)
     modal.focus     = 0;
     modal.cancelled = FALSE;
     modal.visible   = TRUE;
+}
+
+void ui_modal_input_upper(const char *title, const char *initial, UINT32 max_len)
+{
+    ui_modal_input(title, initial, max_len);
+    modal.input_upper = TRUE;
 }
 
 const char *ui_modal_input_text(void)
@@ -375,25 +401,14 @@ static char scancode_to_ascii(UINT16 key)
     if (KBD_KEY_IS_E0(key) || key == KBD_KEY_PAUSE) return 0;
     UINT8 sc = (UINT8)(key & 0xFF);
 
-    /* digits row 0x02..0x0B = '1'..'9','0' */
-    static const char digits[]  = "1234567890";
-    static const char row1[]    = "qwertyuiop";   /* 0x10..0x19 */
-    static const char row2[]    = "asdfghjkl";    /* 0x1E..0x26 */
-    static const char row3[]    = "zxcvbnm";      /* 0x2C..0x32 */
-
-    if (sc >= 0x02 && sc <= 0x0B) return digits[sc - 0x02];
-    if (sc >= 0x10 && sc <= 0x19) return row1[sc - 0x10];
-    if (sc >= 0x1E && sc <= 0x26) return row2[sc - 0x1E];
-    if (sc >= 0x2C && sc <= 0x32) return row3[sc - 0x2C];
-    /* Addresses (IP · host:port · MAC — Devices ▶ Network, 2026-11-18). */
-    BOOLEAN shift = kbd_dev_is_pressed(0x2A) || kbd_dev_is_pressed(0x36);
-    if (sc == 0x39) return ' ';                   /* Space */
-    if (sc == 0x0C) return shift ? '_' : '-';     /* US layout */
-    if (sc == 0x34) return '.';
-    if (sc == 0x33) return ',';
-    if (sc == 0x35) return '/';
-    if (sc == 0x27) return shift ? ':' : ';';
-    return 0;
+    /* US layout — capitals and signs too (2026-12-30: a typed text, a file name).  What a name may hold is its owner's to say. */
+    static const char lo[] = "\0\0" "1234567890-=" "\0\0" "qwertyuiop[]" "\0\0" "asdfghjkl;'`" "\0" "\\zxcvbnm,./";
+    static const char up[] = "\0\0" "!@#$%^&*()_+" "\0\0" "QWERTYUIOP{}" "\0\0" "ASDFGHJKL:\"~" "\0" "|ZXCVBNM<>?";
+    if (sc == 0x39) return ' ';
+    if (sc >= sizeof lo - 1) return 0;
+    const BOOLEAN shift = kbd_dev_is_pressed(0x2A) || kbd_dev_is_pressed(0x36);
+    const char c = shift ? up[sc] : lo[sc];
+    return modal.input_upper && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
 }
 
 void ui_modal_handle_key(UINT16 key, BOOLEAN down)

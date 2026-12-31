@@ -57,6 +57,7 @@ typedef struct {
     UINT64 t_run, t_hdl, t_halt;        /* TSC — KVM_RUN 안 · exit 핸들러 · HLT 대기 */
     UINT64 t_cb, n_cb;                  /* §fx-share (12-10) — 장치 함수 (입구 한 벌 · ioport_dispatch · region_read/write) 의 시간 · 수.  두 엔진 공통 */
     UINT64 t_xlt, n_sw, t_sw;           /* TSC — JIT 번역 · 엔진 전환 수 · 전환 동작 시간 */
+    UINT64 t_simd;                      /* §simd-cost — HV 가 못 해 우리가 대신한 x87/MMX/SSE 장치 접근 (kvm_simd_mmio) 의 시간 · KVM_RUN 안에 든다 */
     UINT64 n_slot, t_slot;              /* KVM 슬롯 다시 짜기 수 · 시간 (HV 진입 전 — A20 토글 · 은행 창 · 덫) */
     UINT64 n_dirty, t_dirty;            /* §hyb-dirty — JIT 진입이 알린 HV 더티 페이지 · 그 시간 (준비 + 알림) */
     UINT64 n_dst, t_dst, t_dcol;        /* §dl-split — 준비 (WHPX 조회 · run.c jit_step) 횟수 · 시간 · 알림 (쪽마다 콜백) 시간 */
@@ -227,7 +228,9 @@ void hyb_meter_exit_slow(int cls, UINT64 handler_tsc)
 
 void hyb_meter_add_run(UINT64 tsc)  { if (g_hyb_meter) g_acc.t_run  += tsc; }
 void hyb_meter_add_hdl(UINT64 tsc)  { if (g_hyb_meter) g_acc.t_hdl  += tsc; }   /* §fx-share — exit 처리 밖의 장치 일 (coalesced 링 비우기) */
+BOOLEAN g_hyb_cb_time;
 void hyb_meter_add_cb(UINT64 tsc)   { g_acc.t_cb += tsc; g_acc.n_cb++; }
+void hyb_meter_note_simd(UINT64 tsc) { g_acc.t_simd += tsc; }
 void hyb_meter_note_slots(UINT64 tsc) { g_acc.n_slot++; g_acc.t_slot += tsc; }
 void hyb_meter_add_halt(UINT64 tsc) { if (g_hyb_meter) g_acc.t_halt += tsc; }
 void hyb_meter_add_xlate(UINT64 tsc) { g_acc.t_xlt += tsc; }
@@ -419,6 +422,7 @@ static BOOLEAN g_cx_off = (BOOLEAN)-1;
 static UINT64 g_cx_said_ns, g_cx_said_ms;
 static UINT32 g_cx_ticks;                 /* ticks in the ring (≤ CEXIT_RING) */
 static BOOLEAN g_cx_skip = TRUE;          /* the next HV tick is the first after a start · a switch — not measured */
+static void cexit_add(UINT64 busy_us, UINT64 g_us, UINT64 hdl_us, UINT64 xs, UINT64 coal);
 static void cexit_learn(UINT64 busy_us, UINT64 g_us, UINT64 hdl_us, UINT64 xs, UINT64 coal)
 {
     if (g_cx_off == (BOOLEAN)-1) { const char *e = getenv("HYB_CEXIT_MEAS"); g_cx_off = (e && e[0] == '0'); }
@@ -426,6 +430,11 @@ static void cexit_learn(UINT64 busy_us, UINT64 g_us, UINT64 hdl_us, UINT64 xs, U
      *   the first entries' page faults): 11-27 the repro's first tick read 300 µs (the clamp) from 342 exits — Hybrid went to
      *   the JIT at 0.1 s and, c_exit being learned on the HV only, never came back (R ≈ 1.1 in the JIT). */
     if (g_cx_skip) { g_cx_skip = FALSE; return; }
+    cexit_add(busy_us, g_us, hdl_us, xs, coal);
+}
+static void cexit_add(UINT64 busy_us, UINT64 g_us, UINT64 hdl_us, UINT64 xs, UINT64 coal)
+{
+    if (g_cx_off == (BOOLEAN)-1) { const char *e = getenv("HYB_CEXIT_MEAS"); g_cx_off = (e && e[0] == '0'); }
     if (g_cx_off || xs < 200u) return;   /* ★exit 이 적은 틱은 «바쁨 − 게스트» 를 호스트 스케줄링 등이 지배한다 (11-27 Super Tetris 타이틀: 60 개 틱이 56 µs 로 끌어올림) */
     /* ★(11-30 · §5.17) coalesced 쓰기는 사용자 공간 exit 이 아니지만 그 커널 처리 (exit · 링에 넣기) 는 «바쁨 − 게스트» 에 든다 —
      *   그 몫을 빼지 않으면 XP 의 Voodoo 명령 큐 판에서 c_exit 가 40–70 µs 로 부풀었다.  한 항목 = HYB_CCOAL_NS (JIT 쪽 추정과 같은 값). */
@@ -445,6 +454,26 @@ static void cexit_learn(UINT64 busy_us, UINT64 g_us, UINT64 hdl_us, UINT64 xs, U
                       ns / 1000, (ns % 1000) / 100, sn, g_cx_have ? "갱신" : "첫 보정");
         g_cx_said_ns = ns; g_cx_said_ms = g_dec_now_ms; g_cx_have = TRUE;
     }
+}
+
+/* ★§cexit-win (12-30 · Test Drive 6 주행 · 윈도우) — 위의 배움은 «엔진이 안 바뀐 100 ms 틱» 에서만 돈다.  ms 단위로 오가는 장면은 틱이 전부
+ *   섞여 옛 장면의 값에 굳는다: 메뉴 (정수 쓰기) 에서 배운 7.9 µs ↔ 주행 (꼭짓점을 fstp 로 쓴다 · §simd-mmio 가 FPU 상태를 통째로 옮김) 의 실제
+ *   ~65 µs → JIT 창이 HV 를 8 배 싸게 보고 «계산 루프» 로 1 ms 만에 돌려보냄 → §fx-futile 문턱 ×16 → HV 에 갇힘 (새 그림 초당 1.3 · JIT_ONLY 25).
+ *   섞인 틱 동안은 HV 의 ms 창 (이미 같은 셋을 잰다) 을 모아 틱 하나처럼 넣는다.  넘어온 직후 창은 전환이 남긴 폴트가 들어 뺀다.
+ *   리눅스는 기본 끔 — 창의 «바쁨 − 게스트» 에 커널 안 exit · 폴트가 섞여 (§fx-kx · §fx-pfwarm) 따로 재 보기 전.  `HYB_CEXIT_WIN=0/1`. */
+static void cexit_window(UINT64 busy_us, UINT64 g_us, UINT64 hdl_us, UINT64 xs)
+{
+    static int on = -1; static UINT64 b, g, h, n;
+#ifdef _WIN32
+    if (on < 0) on = knob("HYB_CEXIT_WIN", 1) != 0;
+#else
+    if (on < 0) on = knob("HYB_CEXIT_WIN", 0) != 0;
+#endif
+    if (!on) return;
+    if (!g_mixed) { b = g = h = n = 0; return; }     /* 틱이 통째로 배운다 — 두 번 세지 않는다 */
+    b += busy_us; g += g_us; h += hdl_us; n += xs;
+    if (n < 200u) return;
+    cexit_add(b, g, h, n, 0); b = g = h = n = 0;
 }
 
 static UINT64 g_ckx_ns;                       /* §fx-kx — exit 한 번의 게스트 모드 몫 (아래 fx_exit_share 가 잰다 · 0 = 아직 못 잼) */
@@ -472,7 +501,7 @@ static void dec_step(int eng, const hyb_acc_t *a, UINT64 xs, UINT64 busy_us, UIN
             if (!kern_heavy) cexit_learn(busy_us, g, us(a->t_hdl), xs, a->mmc + a->ioc);    /* §cexit-meas — 이 HV 틱의 exit 한 번 값 */
             {   UINT64 ex = dk * g_ckx_ns / 1000u; g = g > ex ? g - ex : 0; }                 /* §fx-kx — exit 마다 붙는 게스트 모드 몫은 JIT 에 없다 */
         }
-        else { UINT64 ex = xs * g_cexit_ns / 1000u + (a->mmc + a->ioc) * g_ccoal_ns / 1000u;   /* perf 없음 — c_exit 추정 · §noperf-coal: 링에 쌓인 쓰기의 커널 몫도 */
+        else { UINT64 ex = xs * g_cexit_ns / 1000u + (a->mmc + a->ioc) * g_ccoal_ns / 1000u + us(a->t_simd);   /* perf 없음 — c_exit 추정 · §noperf-coal: 링에 쌓인 쓰기의 커널 몫도 */
                g = busy_us > ex ? busy_us - ex : 0; }
         oth = halt_us + g * g_k_pct / 100u + xs * g_cjit_ns / 1000u;
         g_est_cmp += g * g_k_pct / 100u; g_est_dev += xs * g_cjit_ns / 1000u;
@@ -576,7 +605,7 @@ static void dec_step(int eng, const hyb_acc_t *a, UINT64 xs, UINT64 busy_us, UIN
  *   ③ 폴링을 빼지 않는다 (사용자: 창이 프레임 이하로 짧으면 폴링 때 JIT 이 오히려 안전하다).
  *   §irq-keepup (HV 가 게스트 타이머를 못 따라감) 은 100 ms 틱 판정에 남는다 — JIT 에서 그 보류 중이면 HV 로 안 간다.
  *   HYB_FAST=0 = 예전 100 ms 틱 판정 (대조축). */
-typedef struct { UINT64 t, halt, xs, dev, coal, pa, pg, run, hdl, kx, pf, ioc, mmc, cpu; } fx_base_t;
+typedef struct { UINT64 t, halt, xs, dev, coal, pa, pg, run, hdl, kx, pf, ioc, mmc, cpu, simd; } fx_base_t;
 /* ★§fx-cpu (12-17 · 바쁜 호스트의 Doom: HYBRID 48 ↔ JIT ~200 fps) — 창의 «바쁨» 은 벽시계 − HLT 였다.  코어를 나눠 쓰는 호스트 (박스 러너의 보통 조건) 에선
  *   다른 프로그램에 뺏긴 시간이 게스트가 일한 시간이 되고, HV 쪽은 그것을 «게스트 계산» 으로 남겨 k 배 한다: 평면 쓰기 초당 64 만 개 (= 커널 몫 0.7 s)
  *   의 나머지 0.25 s → «JIT 이면 1.2 s» → 폭풍 창을 초당 1 개밖에 못 알아봤다.  vCPU 스레드가 실제로 쓴 CPU 시간으로 잰다 (권한 필요 없음 · HV 창마다 한 번).
@@ -656,7 +685,7 @@ static void fx_take(fx_base_t *b, UINT64 now, BOOLEAN perf)
     const hyb_acc_t *t = &g_tot, *c = &g_acc;
     b->t = now; b->cpu = 0;
     b->halt = t->t_halt + c->t_halt;
-    b->run = t->t_run + c->t_run; b->hdl = t->t_hdl + c->t_hdl;
+    b->run = t->t_run + c->t_run; b->hdl = t->t_hdl + c->t_hdl; b->simd = t->t_simd + c->t_simd;
     UINT64 x = 0; for (int i = 0; i < HYB_X_N; i++) x += t->x[i] + c->x[i];
     b->xs = x;
     b->dev = t->io1 + c->io1 + t->mmr + c->mmr + t->mmw + c->mmw + t->mmb + c->mmb + (t->ios_bytes + c->ios_bytes) / 4096u
@@ -760,6 +789,35 @@ static void hf_left_hv(UINT64 now)
         g_hf_mult = g_hf_mult * 2u > g_hf_cap ? g_hf_cap : g_hf_mult * 2u; g_hf_last = now; g_hf_n++;
         if (g_hf_mult > g_hf_max) g_hf_max = g_hf_mult;
     } else { g_hf_mult = 1; g_hf_ok++; }
+}
+/* ★§fx-futile-calc (12-30 · 사용자) — «계산 루프» (1 ms 창 하나) 로 간 HV 가 잇달아 헛걸음이면, 다음부터는 끊기지 않고 이어진 계산 창들의 이득이
+ *   C_rt × m × 배수만큼 쌓여야 간다.  평소 (배수 0) 는 예전 그대로 창 하나에 간다 — 잦은 왕복이 이득인 장면 (도스 Heretic 초당 62 번 · 헛걸음 25 % ·
+ *   잇단 것 최대 4) 을 늦추지 않는다.  최근 0.1 초 순합 (HYB_RT_NETJ) 은 화면 쓰기 창이 계산 창을 지워 Heretic 을 JIT 에 가둔다 (−33 %).
+ *   헛걸음 = HV 가 직접 잰 Σ(JIT 이었다면 − 지금) < C_rt.  FREE 번까지는 봐주고, 그 뒤 헛걸음마다 배수 1 · 2 · 4 … CAP · 이득 낸 왕복이면 0 · 헛걸음 없는
+ *   1 초마다 반 (JIT 에 갇히지 않게).  배수가 있는 동안은 8 ms 창 («폭풍 아님») 도 같은 이득을 내야 간다.
+ *   보기: BM98 (XP · WHPX) — 1 ms 계산으로 떠나는 JIT 이 §fx-futile 문턱을 ×16 으로 올려 HV 에 31 ms 씩 갇힘 (헛걸음 100 % · 번마다 −18 ms).
+ *   `HYB_FX_FUTILE_CALC=0` = 예전 길. */
+static UINT64  g_fc_on = (UINT64)-1, g_fc_free, g_fc_cap, g_fc_run, g_fc_mult, g_fc_last, g_fc_n, g_fc_max, g_fc_hold;
+static INT64   g_fc_gain;                       /* 이번 HV 머무름의 이득 (µs) */
+static UINT64  g_fc_streak;                     /* JIT: 이어진 계산 창들의 이득 (µs) */
+static BOOLEAN g_fc_calc;                       /* 계산 루프로 간 HV 인가 */
+static UINT64 fc_need_us(UINT64 now)            /* 0 = 창 하나면 간다 */
+{
+    if (g_fc_on == (UINT64)-1) { g_fc_on = knob("HYB_FX_FUTILE_CALC", 1); g_fc_free = knob("HYB_FX_FUTILE_CALC_FREE", 4); g_fc_cap = knob("HYB_FX_FUTILE_CALC_CAP", 16); }
+    if (!g_fc_on || !g_fc_mult || !g_rt_on) return 0;
+    fb_init();
+    if (now - g_fc_last > g_fb_decay_tsc) { g_fc_mult /= 2u; g_fc_last = now; }
+    return g_rt_m * g_rt_ns * g_fc_mult / 100000u;
+}
+static void fc_left_hv(UINT64 now)
+{
+    const BOOLEAN calc = g_fc_calc; const INT64 gain = g_fc_gain;
+    g_fc_calc = FALSE; g_fc_gain = 0; g_fc_streak = 0;
+    if (!g_fc_on || g_fc_on == (UINT64)-1 || (!calc && !g_fc_mult)) return;
+    if (gain * 1000 >= (INT64)g_rt_ns) { g_fc_run = 0; g_fc_mult = 0; return; }
+    if (++g_fc_run <= g_fc_free) return;
+    g_fc_mult = !g_fc_mult ? 1u : g_fc_mult * 2u > g_fc_cap ? g_fc_cap : g_fc_mult * 2u; g_fc_last = now; g_fc_n++;
+    if (g_fc_mult > g_fc_max) g_fc_max = g_fc_mult;
 }
 /* ★§rt-align-meas (12-15) — 미뤄진 →HV 동안 게스트는 JIT 으로 계속 돈다.  그 손해를 →HV 를 정한 창 (계산 단계) 의 비율로 늘려 세면
  *   그사이 게스트가 JIT 이 이기는 단계로 넘어간 경우 (Cirrus Quake: 계산 → VRAM 쓰기) 를 손해로 친다 — C_rt 11–18 ms 로 부풀어 HV 에 남았다
@@ -869,10 +927,16 @@ static void fx_hv_exit(void)
 #endif
     /* 게스트 시간을 못 잼 (perf_event_paranoid > 1 — Ubuntu 기본값 4) — c_exit 추정.  ★§noperf-coal (12-17): 링에 쌓인 쓰기 (exit 아님 · 커널
      *   에뮬 몫 · 비우기) 를 안 빼면 Doom2 의 평면 쓰기 폭풍이 «게스트 계산» 으로 보여 HV 에 남았다 (310 → 10 fps). */
-    else { const UINT64 ex = np_cost(busy, FX_SC(us(c.hdl - g_fxS.hdl)), xs, c.coal - g_fxS.coal, c.ioc - g_fxS.ioc, c.kx - g_fxS.kx, c.pf - g_fxS.pf); g = busy > ex ? busy - ex : 0; }
+    /* ★§simd-cost (12-31): x87/MMX/SSE 로 장치에 쓰면 KVM 이 못 해 우리가 대신한다 (§simd-mmio) — FPU 상태를 통째로 옮겨 exit 하나가 보통의 두 배다.
+     *   그 시간을 안 빼면 «게스트 계산» 으로 보인다: Win98 Test Drive 6 주행 (꼭짓점을 fstp 로) 이 HV 에 갇혀 새 그림 초당 1–2 (JIT_ONLY 60). */
+    else { UINT64 sd = FX_SC(us(c.simd - g_fxS.simd)); if (sd > busy) sd = busy;
+           const UINT64 ex = sd + np_cost(busy - sd, FX_SC(us(c.hdl - g_fxS.hdl)), xs, c.coal - g_fxS.coal, c.ioc - g_fxS.ioc, c.kx - g_fxS.kx, c.pf - g_fxS.pf); g = busy > ex ? busy - ex : 0; }
+    const UINT64 cb0 = g_fxS.coal;
     UINT64 hdl_us = FX_SC(us(c.hdl - g_fxS.hdl)), run_us = FX_SC(us(c.run - g_fxS.run)), g_fxS_kx = g_fxS.kx, dpf = c.pf - g_fxS.pf;
     UINT64 g_fxS_ioc = g_fxS.ioc, g_fxS_mmc = g_fxS.mmc;
+    const BOOLEAN first = g_fxS.t == g_fx_open_t;    /* 넘어온 직후 창 */
     g_fxS = c;
+    if (c.pa && !first && c.coal == cb0) cexit_window(busy, g < busy ? g : busy, hdl_us, xs);   /* §cexit-win */
     /* ★§fx-warm (12-10 · 대조 벤치 Y3) — JIT → HV 직후 창은 전환이 남긴 데우기 (더티 로그가 다시 쓰기 보호한 페이지의 첫 쓰기 폴트 ·
      *   TLB · 캐시) 를 HV 비용으로 센다.  Quake demo2 타임데모: HYBRID 의 HV 창은 perf 게스트 몫 3–6 % (HV_ONLY 같은 장면 40–63 %) ·
      *   KVM pf_fast 초당 1.9 만 (HV_ONLY 0) → «JIT 이었다면 5 배 빠름» 으로 보고 초당 ~200 번 오감 (733 fps · HV 930).
@@ -911,6 +975,7 @@ static void fx_hv_exit(void)
     {   static UINT64 kxj = (UINT64)-1; if (kxj == (UINT64)-1) kxj = knob("HYB_FX_KXJIT_NS", 0);
         UINT64 dkx = c.kx - g_fxS_kx, inner = dkx > xs + dpf ? dkx - xs - dpf : 0;
         if (kxj && dpa) oth += inner * kxj / 1000u; }
+    g_fc_gain += (INT64)oth - (INT64)cur;                   /* §fx-futile-calc */
     if (g_hf_probe) g_hf_gain += (INT64)oth - (INT64)cur;   /* §fx-futile-hv */
     if (cur * 100u > oth * g_fx_up) {
         /* ★§hyb-rt — 손해가 왕복 비용의 m 배만큼 쌓여야 넘어간다 (왕복이 싼 호스트는 첫 창에서 · 비싼 호스트는 손해의 세기에 따라 늦게) */
@@ -1010,20 +1075,24 @@ static void fx_jit_tick(void *arg, UINT64 sched)
         INT64 e = rs_add(&g_rsJ, now, bs >= g_fx_minbusy_us ? (INT64)g_rj_cur - (INT64)g_rj_hv : 0);   /* §rt-span */
         rj_hold = e <= 0 || (UINT64)e * 1000u * 100u < g_rt_m * g_rt_ns;
     }
+    const UINT64 need = fc_need_us(now);                                 /* §fx-futile-calc */
+    if (bs >= g_fx_minbusy_us && rs <= g_fx_calm) g_fc_streak += g_rj_cur > g_rj_hv ? g_rj_cur - g_rj_hv : 0; else g_fc_streak = 0;
+    const BOOLEAN fc_hold = need && g_fc_streak < need;
     fx_base_t g_fxP = g_fxS;
     g_fxS = c;
     if (g_keep_hold) { g_fx_keep++; g_fxL = c; return; }
-    if (bs >= g_fx_minbusy_us && rs <= g_fx_calm && !rj_hold) {
+    if (bs >= g_fx_minbusy_us && rs <= g_fx_calm && !rj_hold && !fc_hold) {
         {   static UINT32 lj = (UINT32)-1; if (lj == (UINT32)-1) lj = (UINT32)knob("HYB_FX_LOG", 0);
             if (lj) { lj--; serial_printf("[hyb-fx] JIT→HV 창 busy %lu dev %lu coal %lu → 지금 %lu · HV 였다면 %lu\n",
                                           bs, c.dev - g_fxP.dev, c.coal - g_fxP.coal, g_rj_cur, g_rj_hv); } }
-        fx_switch(VCPU_CPU_HV_ONLY, 1); return;
+        g_fc_calc = TRUE; fx_switch(VCPU_CPU_HV_ONLY, 1); return;
     }
     if (now - g_fxL.t < g_fx_long_tsc) return;
     UINT64 rl = fx_rjit(&g_fxL, &c, &bl);
     g_fxL = c;
     if (rl >= g_fx_storm) { g_fx_n[3]++; return; }
     if (rj_hold) { g_rt_hold++; return; }
+    if (need && (g_rj_cur <= g_rj_hv || g_rj_cur - g_rj_hv < need)) { g_fc_hold++; return; }   /* §fx-futile-calc — 긴 창의 이득 */
     if (now - g_fx_open_t < g_fx_long_tsc * hf_mult(now)) { g_hf_hold++; return; }   /* §fx-futile-hv */
     g_hf_probe = TRUE; g_hf_gain = 0;
     fx_switch(VCPU_CPU_HV_ONLY, 2);
@@ -1053,7 +1122,8 @@ static void fx_init(void)
 #else
                   fx_dflt(0, 0, 1) ? "정품 · §kpit-win" : "정품");
 #endif
-    if (g_fx_tmr < 0) g_fx_tmr = timer_register_bsp(fx_jit_tick, NULL, sh);
+    /* §win-spin-late (12-30) — 판정용이라 1–3 ms 늦어도 된다 (HV 위는 §win-spin-lazy · 여긴 JIT 위).  HYB_FX_SPIN=1 = 예전. */
+    if (g_fx_tmr < 0) { g_fx_tmr = timer_register_bsp(fx_jit_tick, NULL, sh); if (!knob("HYB_FX_SPIN", 0)) timer_set_nospin(g_fx_tmr, TRUE); }
     serial_printf("[hybrid] §hyb-fast — HV→JIT: exit 자리에서 %lu µs 창 · 지금/JIT이었다면 > %lu.%02lu× · JIT→HV: %lu µs 창 R' ≤ %lu.%02lu (계산 루프) · %lu µs 창 R' < %lu.%02lu (폭풍 아님)\n",
                   knob("HYB_FAST_HV_US", 1000), g_fx_up / 100, g_fx_up % 100, sh, g_fx_calm / 100, g_fx_calm % 100,
                   knob("HYB_FAST_LONG_US", 8000), g_fx_storm / 100, g_fx_storm % 100);
@@ -1068,6 +1138,8 @@ static void fx_print(void)
     g_fb_n = 0; g_fb_ok = 0; g_fb_max = 0;
     if (g_hf_n || g_hf_ok || g_hf_hold) serial_printf("[hyb-fast] §fx-futile-hv 헛걸음 %lu 번 · 이득 낸 떠보기 %lu 번 · 기다림 최대 ×%lu · 미룬 창 %lu\n", g_hf_n, g_hf_ok, g_hf_max, g_hf_hold);
     g_hf_n = g_hf_ok = g_hf_max = g_hf_hold = 0;
+    if (g_fc_n || g_fc_mult || g_fc_hold) serial_printf("[hyb-fast] §fx-futile-calc 헛걸음 %lu 번 · 배수 지금 ×%lu · 최대 ×%lu · 미룬 긴 창 %lu\n", g_fc_n, g_fc_mult, g_fc_max, g_fc_hold);
+    g_fc_n = g_fc_max = g_fc_hold = 0;
     if (g_rt_cnt || g_rt_hold)
         serial_printf("[hyb-rt] 왕복 %lu 번 · 평균 %lu µs · 배운 C_rt %lu µs (표본 %lu) · 손해 모자라 보류한 창 %lu\n",
                       g_rt_cnt, g_rt_cnt ? g_rt_sum_ns / g_rt_cnt / 1000u : 0, g_rt_ns / 1000u, g_rt_n, g_rt_hold);
@@ -1433,7 +1505,7 @@ static void hyb_meter_start(int ms)
 {
     if (g_hyb_meter) { dev_tap_set(DEV_TAP_HYB, TRUE); return; }
     t_hyb_vcpu = TRUE;
-    {   const char *e = getenv("HYB_METER"); g_meter_print = (e && *e && atoi(e) > 0); }
+    {   const char *e = getenv("HYB_METER"); g_meter_print = (e && *e && atoi(e) > 0); g_hyb_cb_time = g_meter_print; }
     if (!g_pf_tried) {                    /* perf 계수기는 한 번만 연다 (끄고 다시 켜도 같은 fd) */
         g_pf_tried = TRUE;
         g_pf_all = perf_open(FALSE, -1);
@@ -1491,7 +1563,7 @@ static void hyb_meter_stop(void)
 void hyb_meter_engine_changed(void) { if (g_hyb_meter) g_mixed = TRUE; g_fx_eng = -1;
     if ((int)vcpu_cpu() != VCPU_CPU_JIT_ONLY) {
         fx_tmr_lazy(FALSE);                                          /* §fx-lazy — 지금 엔진을 떠나 JIT 로 간다 */
-        hf_left_hv(tsc_rdtsc());                                     /* §fx-futile-hv */
+        fc_left_hv(tsc_rdtsc()); hf_left_hv(tsc_rdtsc());                                     /* §fx-futile-hv */
         /* ★§fx-openj (12-17) — JIT 창은 첫 1 ms 틱이 열기만 해서 «넘어온 직후» 가 안 재였다.  Cirrus Quake (프레임 2.5 ms) 는 JIT 이 크게 이기는
          *   화면 복사가 바로 거기라 이득이 안 보여 헛걸음으로 (191 번 중 184) → §fx-futile 문턱 ×16.  넘어오는 순간 연다.  `HYB_FX_OPENJ=0` = 예전. */
         static int oj = -1; if (oj < 0) oj = knob("HYB_FX_OPENJ", fx_dflt(1, 0, 1)) != 0;

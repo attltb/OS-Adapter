@@ -213,6 +213,7 @@ BOOLEAN disk_image_is_ref(const char *image);
 BOOLEAN disk_image_host_path(const char *image, char *out, UINTN cap, BOOLEAN writable);
 /* Another process (machine) holds the image's lock (§pool-lock).  Ours = FALSE. */
 BOOLEAN disk_image_busy_elsewhere(const char *path);
+BOOLEAN disk_image_busy(const char *path);              /* … or by this program itself */
 /* The first image this boot left out because another machine held it ("" = none). */
 const char *disk_lock_refused(void);
 /* The machine its .osaw says holds that image ("" = not known). */

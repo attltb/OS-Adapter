@@ -75,7 +75,7 @@ rm -rf -- build/setup-log; mkdir -p "$L"
 payload() {   # the install folder's boot/, no period ROM in it.  What git does not carry is linked in.
     cd "$R"
     cp build/appliance-bzImage "$WL/build/"; touch "$WL/build/appliance-bzImage"
-    rm -rf -- "$WL/build/appliance-modules"; cp -a build/appliance-modules "$WL/build/"
+    rsync -a --delete build/appliance-modules "$WL/build/"      # (only what changed: §disk-wear)
     local d; for d in appliance/busybox/busybox-*.tar.bz2 appliance/firmware/linux-firmware-*; do
         [ ! -e "$d" ] || [ -e "$WL/$d" ] || ln -s "$R/$d" "$WL/$d"
     done
@@ -88,8 +88,14 @@ payload() {   # the install folder's boot/, no period ROM in it.  What git does 
     tools/ship-names.py build/payload
 }
 manager() { cd "$R"; tools/manager-vm-build.sh; }
-gtk() {       # builds the wizard and walks it, on a package without itself
-    cd "$WL"; tools/make-deb.sh --payload build/payload --tool build/osa-install --out "$L/wizardless.deb"
+gtk() {       # builds the wizard and walks it, on a package without itself.  The 520 MB of driver and codec libraries, which the wizard
+              # only copies and the VM never starts, are zeros of the same size: it installs and moves the folder some twenty times,
+              # and QEMU writes no zeros (§disk-wear: 14 GB a run).  Not left out: «cancel» needs a copy that takes its time.
+              # The whole package = tools/pkg-vm-test.sh.
+    cd "$WL"; rm -rf -- build/payload-slim; cp -al build/payload build/payload-slim
+    local f n; find build/payload-slim/{MESA,FFMPEG,OSAGPU.SQF} -type f -size +100k -printf '%s %p\n' |
+        while read -r n f; do rm -f -- "$f"; truncate -s "$n" "$f"; done
+    tools/make-deb.sh --payload build/payload-slim --tool build/osa-install --out "$L/wizardless.deb"; rm -rf -- build/payload-slim
     cd "$R"; tools/setup-gtk-vm-test.sh "$L/wizardless.deb"
     rm -f -- "$L/wizardless.deb"
 }
@@ -127,7 +133,7 @@ win() {
 }
 iscc() {      # build/isrc is also what tools/make-sources.py --windows takes
     cd "$WW"
-    rm -rf -- build/isrc; mkdir -p build/isrc; cp -r build/win build/isrc/win; ln -s "$WL/build/payload" build/isrc/payload
+    rm -rf -- build/isrc; mkdir -p build/isrc; cp -rl build/win build/isrc/win; ln -s "$WL/build/payload" build/isrc/payload
     local p=$PWD/build/isrc
     # C.UTF-8: under a Korean locale Inno stops in Wine with «Runtime error 217»
     WINEPREFIX=$INNO LC_ALL=C.UTF-8 WINEDEBUG=-all wine 'C:\Inno7\ISCC.exe' "/DSrc=Z:${p//\//\\}" installer/windows/os-adapter.iss

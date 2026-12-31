@@ -172,11 +172,36 @@ extern char r0_pf_entry[], r0_mf_entry[], r0_xm_entry[];
 extern uint64_t g_win_gs_cur;                            /* mmu.c — the window of the current mode (FS base here, §win-fs) */
 
 /* ── the mirror ── */
+/* ★§r0-qpc (12-30) — the page ntdll's QueryPerformanceCounter reads when Windows itself runs on Hyper-V (the reference TSC
+ *   page — always, with WHPX on) is the hypervisor's own: mapping it into the VM succeeds, but the first read from inside never
+ *   ends — the hypervisor takes the fault again and again, VP 1 never exits, and ending the program then took the whole PC down
+ *   (bugcheck 133h).  Who read it: winpthreads' timed waits (Voodoo command queue full → pthread_cond_clockwait · Win98
+ *   Test Drive 6); our own clock is on the TSC (§win-clock).  Inside, a page of zeroes stands there: sequence 0 = «not valid»
+ *   → ntdll asks NtQueryPerformanceCounter, and that system call goes out like any other. */
+static uint64_t hv_clock_page(void)
+{
+    static uint64_t pg = ~0ull;
+    if (pg == ~0ull) {
+        typedef LONG (WINAPI *qsi_fn)(ULONG, void *, ULONG, ULONG *);
+        qsi_fn f = (qsi_fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
+        void *va = NULL; ULONG n = 0;
+        const LONG st = f ? f(0xC5 /* SystemHypervisorSharedPageInformation */, &va, sizeof va, &n) : -1;
+        pg = st >= 0 ? (uint64_t)(uintptr_t)va & ~0xFFFull : 0;
+        r0_log("[ring0] §r0-qpc: Hyper-V's clock page at %llx (status %lx)\n", (unsigned long long)pg, (unsigned long)st);
+    }
+    return pg;
+}
 static int mirror(uint64_t va)
 {
     MEMORY_BASIC_INFORMATION mbi;
     if (!VirtualQuery((void *)(uintptr_t)va, &mbi, sizeof mbi)) return 0;
     if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) return 0;
+    const uint64_t ck = hv_clock_page();
+    if (ck && (va & ~0xFFFull) == ck) {                                /* §r0-qpc */
+        static void *zero;
+        if (!zero && !(zero = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE))) return 0;
+        return SUCCEEDED(q_WHvMapGpaRange(g_p, zero, ck + R0_GPA_OFF, 4096, WHvMapGpaRangeFlagRead));
+    }
     UINT32 fl = WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagExecute;     /* ring-0 code runs from data pages too (JIT arena) */
     DWORD pr = mbi.Protect & 0xFF;
     if (pr == PAGE_READWRITE || pr == PAGE_EXECUTE_READWRITE || pr == PAGE_WRITECOPY || pr == PAGE_EXECUTE_WRITECOPY)
@@ -929,6 +954,7 @@ static uint64_t t_win(uint64_t base)
     (void)base;
     return v + (w == 0xFA17 ? 1 : 0);
 }
+static uint64_t t_qpc(uint64_t v) { LARGE_INTEGER t; (void)v; QueryPerformanceCounter(&t); return (uint64_t)t.QuadPart; }
 void ring0_selftest(void)
 {
     P("[ring0] §ring0 on Windows — self test\n");
@@ -974,6 +1000,9 @@ void ring0_selftest(void)
         P("[ring0] ⑥ window (FS base = window 0): read %s · write %s · unmapped → in-VM #PF → hook %s (%llu)\n",
           (r & ~1ull) == 0x5A ? "OK" : "FAIL", back == 0x1122334455667788ull ? "OK" : "FAIL", (r & 1) ? "OK" : "FAIL",
           (unsigned long long)g_tfaults); }
+    {   QueryPerformanceCounter(&a);                                /* §r0-qpc */
+        uint64_t in = ring0_call(t_qpc, 0); QueryPerformanceCounter(&b);
+        P("[ring0]   QueryPerformanceCounter inside: %s\n", in >= (uint64_t)a.QuadPart && in <= (uint64_t)b.QuadPart ? "OK (within the call's span)" : "★OUTSIDE"); }
     {   /* ⑦ exit 없이 VM 안에서 1 초 돌기 — VP 실행 시간 / 벽시계 (호스트 인터럽트 등 exit 와 무관한 몫) · 그다음 시스템콜 2,000 회 */
         typedef HRESULT (WINAPI *ctr_fn)(WHV_PARTITION_HANDLE, UINT32, WHV_PROCESSOR_COUNTER_SET, VOID *, UINT32, UINT32 *);
         ctr_fn f = (ctr_fn)(void *)GetProcAddress(GetModuleHandleW(L"WinHvPlatform.dll"), "WHvGetVirtualProcessorCounters");

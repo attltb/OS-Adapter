@@ -111,6 +111,15 @@ static BOOLEAN any_auto(BOOLEAN free_only)
 BOOLEAN com_pass_has_auto(void)  { return any_auto(FALSE); }
 BOOLEAN com_pass_auto_free(void) { return any_auto(TRUE); }
 
+int com_pass_paths(char (*path)[USBDEV_ID_LEN])
+{
+    int n = 0;
+    pthread_mutex_lock(&g_use_mtx);
+    for (int i = 0; i < COM_PORT_MAX; i++) if (g_use[i].on && g_use[i].path[0]) snprintf(path[n++], USBDEV_ID_LEN, "%s", g_use[i].path);
+    pthread_mutex_unlock(&g_use_mtx);
+    return n;
+}
+
 int com_pass_of(const char *path, BOOLEAN *named)
 {
     int at = -1;
@@ -267,7 +276,7 @@ static void *pass_main(void *arg)
                 char *sfx = strstr(name, " (tty");
                 if (sfx) *sfx = 0;
                 snprintf(msg, sizeof msg, "%s -> guest, COM%d", name, c->port + 1);
-                say(msg);
+                if (!usb_auto_said_in_front(name)) say(msg);
             }
             UINT8 lcr, mcr; UINT32 baud;
             com_lock();

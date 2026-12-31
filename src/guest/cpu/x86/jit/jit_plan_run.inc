@@ -379,9 +379,38 @@ void jit_pace_set_hybrid(BOOLEAN on)
         }
     }
 }
+#ifdef _WIN32
+/* §wheel-vcpu (host/win/compat.c) — HYBRID's JIT stretch: G is the clock and the wheel holds the deadlines, so there is no budget to
+ *   keep.  While the wheel waits for a fast guest timer the budget is «three quarters of what is left», in cycles at the rate this
+ *   stretch has been running (measured here): the vCPU is back in C ~6 times before a 1 ms deadline and wakes the wheel on it. */
+extern INT64 osa_wheel_watch(void);
+extern void osa_wheel_unwatch(void);
+static BOOLEAN wheel_watch_arm(jit_cpu_t *c)
+{
+    static UINT64 t0, c0, rate = 1u << 16;         /* cycles per TSC tick, 16.16 */
+    const INT64 left = osa_wheel_watch();
+    const UINT64 now = tsc_rdtsc(), dt = now - t0;
+    if (!left) return FALSE;
+    if (dt > 20u * tsc_per_us) {
+        const UINT64 dc = c->cyc - c0;
+        if (dt < 5000u * tsc_per_us && dc < (1ull << 40)) { rate = (rate + ((dc << 16) / dt)) / 2u; if (rate < 256u) rate = 256u; }
+        t0 = now; c0 = c->cyc;
+    }
+    UINT64 w = (UINT64)left * 3u / 4u;
+    if (w < 10u * tsc_per_us) w = 10u * tsc_per_us;
+    w = (w * rate) >> 16;
+    if (w < 500u) w = 500u;
+    if (w > 0x7FFFFFFFu) w = 0x7FFFFFFFu;
+    c->cyc_left = (INT64)w; c->cyc_mark = c->cyc_left;
+    return TRUE;
+}
+#endif
 static void jit_pace_wait_g(jit_cpu_t *c)
 {
     UINT64 g, w, slack = (UINT64)g_pace_quant_us * tsc_per_us, debt = (UINT64)g_pace_debt_us * tsc_per_us;
+#ifdef _WIN32
+    if (g_gt_left && g_gt_hyb && wheel_watch_arm(c)) return;                 /* §wheel-vcpu */
+#endif
     if (__builtin_expect(g_gt_left, 0)) { c->cyc_left = 0x7FFFFFFF; c->cyc_mark = c->cyc_left; return; }   /* §gt-leave */
     pace_sync(c);
     if (!g_gt_cpu) gt_start(c);

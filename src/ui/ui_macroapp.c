@@ -78,13 +78,19 @@ static UINT32  nvr, vr_cap, lfv_cap;
 static char    open_name[META_NAME_MAX];    /* "" = nothing open */
 static BOOLEAN have_file;
 
-typedef struct { UINT32 off; char *del; UINT32 dlen; char *ins; UINT32 ilen; UINT32 cur0, anc0; BOOLEAN typing; } undo_t;
+typedef struct { UINT32 off; char *del; UINT32 dlen; char *ins; UINT32 ilen; UINT32 cur0, anc0; BOOLEAN typing;
+                 INT32 *gone; UINT32 ngone; } undo_t;       /* gone: lmap entries this change ended — {saved line, where it was} */
 static undo_t  undo[UNDO_MAX];
 static INT32   nundo, undo_pos, saved_pos;   /* saved_pos = undo_pos at the last save · -1 = never again */
 
 static char   *clip; static UINT32 clip_len;
 
-typedef struct { UINT32 line; char msg[240]; } err_t;
+/* Where the lines of the text as the engine read it (the last load or save) are now — its errors and rules name those
+ * (2026-12-30: a red line stays on its text when lines come or go above it).  -1 = deleted; undo brings it back. */
+static INT32  *lmap;
+static UINT32  nlmap, lmap_cap;
+
+typedef struct { UINT32 sline; INT32 line; char msg[240]; } err_t;   /* sline: as read · line: now (-1 = its line is gone) */
 static err_t   errs[MAX_ERRS];
 static UINT32  nerrs;
 static char    file_msg[240];               /* an error with no line (the file did not load, …) */
@@ -342,7 +348,60 @@ static UINT32 off_at_rcol(UINT32 r, UINT32 col)
 /* Editing — every change is one replace(), and undo keeps it                                       */
 /* ================================================================================================ */
 
-static void undo_free(undo_t *u) { free(u->del); free(u->ins); u->del = u->ins = NULL; }
+static void undo_free(undo_t *u) { free(u->del); free(u->ins); free(u->gone); u->del = u->ins = NULL; u->gone = NULL; u->ngone = 0; }
+
+static INT32 line_now(UINT32 sline) { return sline < nlmap ? lmap[sline] : (INT32)sline; }
+static void errs_place(void) { for (UINT32 i = 0; i < nerrs; i++) errs[i].line = line_now(errs[i].sline); }
+
+/* the text is as the engine reads it: every line where it is */
+static void lmap_reset(void)
+{
+    if (nlines > lmap_cap) {
+        INT32 *n = realloc(lmap, (nlines + 1024) * sizeof *n);
+        if (!n) { nlmap = 0; return; }
+        lmap = n; lmap_cap = nlines + 1024;
+    }
+    nlmap = nlines;
+    for (UINT32 i = 0; i < nlmap; i++) lmap[i] = (INT32)i;
+    for (INT32 i = 0; i < nundo; i++) { free(undo[i].gone); undo[i].gone = NULL; undo[i].ngone = 0; }   /* of the older text */
+}
+
+static UINT32 count_nl(const char *p, UINT32 n) { UINT32 k = 0; for (UINT32 i = 0; i < n; i++) if (p[i] == '\n') k++; return k; }
+
+/* before [off, off + dlen) becomes ins (buf · ls still the old): the lines move; the ones that end go in u->gone */
+static void lmap_change(undo_t *u, UINT32 off, UINT32 dlen, const char *ins, UINT32 ilen)
+{
+    const INT32 k = (INT32)count_nl(buf + off, dlen), m = (INT32)count_nl(ins, ilen);
+    if (k == m) return;                                              /* line for line (an indent · Replace All) */
+    const INT32 l0 = (INT32)line_of(off), l1 = l0 + k;
+    UINT32 b = ls[l0];
+    while (b < off && (buf[b] == ' ' || buf[b] == '\t')) b++;
+    const BOOLEAN bol = b == off;                                    /* at the line's start: what is on it goes along */
+    const BOOLEAN whole1 = off + dlen == line_end((UINT32)l1) && off + dlen > ls[l1];   /* nothing of the last line is left */
+    INT32 *g = NULL; UINT32 ng = 0;
+    for (UINT32 i = 0; i < nlmap; i++) {
+        const INT32 v = lmap[i];
+        if (v < l0) continue;                                        /* -1 too */
+        if (v > l1) { lmap[i] = v + m - k; continue; }
+        if (k ? v == l1 && !whole1 : bol) { lmap[i] = l0 + m; continue; }
+        if (v == l0 && !bol) continue;
+        if (!k) continue;
+        if (!g) g = malloc((size_t)(k + 1) * 2 * sizeof *g);
+        if (g && ng <= (UINT32)k) { g[2 * ng] = (INT32)i; g[2 * ng + 1] = v; ng++; }
+        lmap[i] = -1;
+    }
+    if (g) { free(u->gone); u->gone = g; u->ngone = ng; }
+}
+
+/* undo · redo: the change backwards, and the lines the change had ended are where they were */
+static void lmap_back(undo_t *u, UINT32 off, UINT32 dlen, const char *ins, UINT32 ilen)
+{
+    INT32 *g = u->gone; const UINT32 n = u->ngone;
+    u->gone = NULL; u->ngone = 0;
+    lmap_change(u, off, dlen, ins, ilen);
+    for (UINT32 i = 0; i < n; i++) if ((UINT32)g[2 * i] < nlmap) lmap[g[2 * i]] = g[2 * i + 1];
+    free(g);
+}
 
 static void undo_clear(void)
 {
@@ -383,10 +442,11 @@ static BOOLEAN replace(UINT32 off, UINT32 dlen, const char *ins, UINT32 ilen, BO
     }
     undo_t *u = &undo[nundo++]; undo_pos = nundo;
     u->off = off; u->del = dup_n(buf + off, dlen); u->dlen = dlen; u->ins = dup_n(ins, ilen); u->ilen = ilen;
-    u->cur0 = cur; u->anc0 = anc; u->typing = typing;
+    u->cur0 = cur; u->anc0 = anc; u->typing = typing; u->gone = NULL; u->ngone = 0;
 apply:
+    lmap_change(&undo[undo_pos - 1], off, dlen, ins, ilen);
     raw_replace(off, dlen, ins, ilen);
-    reindex();
+    reindex(); errs_place();
     cur = anc = off + ilen;
     want_col = rcol(row_of(cur), cur);
     keep_caret_visible();
@@ -398,8 +458,9 @@ static void do_undo(void)
 {
     if (!undo_pos) return;
     undo_t *u = &undo[--undo_pos];
+    lmap_back(u, u->off, u->ilen, u->del, u->dlen);
     raw_replace(u->off, u->ilen, u->del, u->dlen);
-    reindex();
+    reindex(); errs_place();
     cur = u->cur0; anc = u->anc0;
     if (cur > len) cur = len;
     if (anc > len) anc = len;
@@ -410,8 +471,9 @@ static void do_redo(void)
 {
     if (undo_pos >= nundo) return;
     undo_t *u = &undo[undo_pos++];
+    lmap_back(u, u->off, u->dlen, u->ins, u->ilen);
     raw_replace(u->off, u->dlen, u->ins, u->ilen);
-    reindex();
+    reindex(); errs_place();
     cur = anc = u->off + u->ilen;
     want_col = rcol(row_of(cur), cur); keep_caret_visible(); dirty_view = TRUE;
 }
@@ -568,7 +630,7 @@ static void collect_errors(void)
             }
         }
         if (line && nerrs < MAX_ERRS) {
-            errs[nerrs].line = line - 1;
+            errs[nerrs].sline = line - 1; errs[nerrs].line = line_now(line - 1);
             snprintf(errs[nerrs].msg, sizeof errs[nerrs].msg, "%s%s%s", ri.file_error ? "" : ri.name, ri.file_error ? "" : ": ", hit);
             one_line(errs[nerrs].msg);
             nerrs++;
@@ -609,7 +671,7 @@ static BOOLEAN load_file(const char *name)
     have_file = TRUE;
     undo_clear();
     cur = anc = 0; want_col = 0; top = 0;
-    reindex();
+    reindex(); lmap_reset();
     collect_errors();
     const INT32 i = file_index(name);
     if (i >= 0) list_sel = (UINT32)i;
@@ -624,7 +686,7 @@ static BOOLEAN save_file(void)
     path_of(path, sizeof path, open_name);
     meta_mkdir(MACRO_DIR);
     if (EFI_ERROR(meta_write_file(path, buf, len))) { ui_modal_info("Save", "The file could not be written."); return FALSE; }
-    saved_pos = undo_pos;
+    saved_pos = undo_pos; lmap_reset();
     const BOOLEAN ok = macro_reload();              /* the engine reads them again (running actions end) */
     list_dir();
     if (!ok) ui_toast_show("Saved - the macro engine did not answer");
@@ -1237,7 +1299,7 @@ static void replace_all(const char *from, const char *to)
 /* Menu actions                                                                                     */
 /* ================================================================================================ */
 
-static void a_new(void)    { ui_modal_input("New Script", "", 8); pend = P_NEW; }
+static void a_new(void)    { ui_modal_input_upper("New Script", "", 8); pend = P_NEW; }
 static void a_save(void)   { save_file(); }
 static BOOLEAN pick_target(void)           /* the list's selected script, or the one in the editor */
 {
@@ -1258,7 +1320,7 @@ static void a_close(void)  { if (!focus_list) ask_unsaved(N_LIST); }
 static void a_rename(void) { if (!pick_target()) return;
                              if (!focus_list && modified()) { ui_modal_info("Rename", "Save the changes first (Ctrl+S)."); return; }
                              char b[16]; snprintf(b, sizeof b, "%s", tgt_name); if (strlen(b) > 4) b[strlen(b) - 4] = 0;
-                             ui_modal_input("Rename Script", b, 8); pend = P_RENAME; }
+                             ui_modal_input_upper("Rename Script", b, 8); pend = P_RENAME; }
 static void a_delete(void) { if (!pick_target()) return; char b[300]; snprintf(b, sizeof b, "Delete %s?  Its rules go away.", tgt_name);
                              ui_modal_confirm("Delete Script", b); pend = P_DELETE; }
 static void a_reload(void) { ask_unsaved(N_RELOAD); }
@@ -1478,7 +1540,7 @@ static void put(surface_t *s, UINT32 col, UINT32 row, const char *t, UINT32 fg, 
     ui_draw_string(s, col, row, b, fg, bg);
 }
 
-static const err_t *err_on(UINT32 l) { for (UINT32 i = 0; i < nerrs; i++) if (errs[i].line == l) return &errs[i]; return NULL; }
+static const err_t *err_on(UINT32 l) { for (UINT32 i = 0; i < nerrs; i++) if (errs[i].line == (INT32)l) return &errs[i]; return NULL; }
 
 static void draw_frame(surface_t *s)
 {
@@ -1491,15 +1553,16 @@ static void draw_frame(surface_t *s)
         snprintf(t, sizeof t, " %u:%u ", l + 1, dcol(l, cur) + 1);
         put(s, SB_X - 1 - (UINT32)strlen(t), ROW_TOP, t, UI_PAL_BODY_TEXT, UI_PAL_BODY_BG, 16);
         /* the bottom border: the caret line's error, else the first one, else a file-level one */
-        const err_t *e = err_on(l);
+        const err_t *e = err_on(l), *e1 = NULL; UINT32 ne = 0;         /* the ones whose line is still here · the topmost */
+        for (UINT32 i = 0; i < nerrs; i++) if (errs[i].line >= 0) { ne++; if (!e1 || errs[i].line < e1->line) e1 = &errs[i]; }
         char m[300] = "";
         if (nblanks) {                                                  /* §11.11 — before the Lua error it causes */
             snprintf(m, sizeof m, " %u blank%s left - F2 on one fills it ", nblanks, nblanks == 1 ? "" : "s");
             put(s, 2, ROW_BOT, m, CGA_BLACK, BLANK_BG, SB_X - 3);
             m[0] = 0;
         }
-        else if (e) snprintf(m, sizeof m, " %u: %s ", e->line + 1, e->msg);
-        else if (nerrs) snprintf(m, sizeof m, " %u error%s - line %u: %s ", nerrs, nerrs == 1 ? "" : "s", errs[0].line + 1, errs[0].msg);
+        else if (e) snprintf(m, sizeof m, " %d: %s ", e->line + 1, e->msg);
+        else if (ne) snprintf(m, sizeof m, " %u error%s - line %d: %s ", ne, ne == 1 ? "" : "s", e1->line + 1, e1->msg);
         else if (file_msg[0]) snprintf(m, sizeof m, " %s ", file_msg);
         if (m[0]) put(s, 2, ROW_BOT, m, CGA_YELLOW, CGA_RED, SB_X - 3);
     }
@@ -1551,13 +1614,21 @@ static void draw_list(surface_t *s)
 #define LOG_W     (SB_X - LOG_X)                  /* a log line wraps at this width */
 #define LOG_IND   9                               /* continuation rows start under the text */
 
+/* a script's line (1-based · 0 = none) as the engine names it → where it is in the open, changed text */
+static UINT32 line_here(const char *file, UINT32 line)
+{
+    if (!line || !have_file || !ieq(open_name, file)) return line;
+    const INT32 l = line_now(line - 1);
+    return l < 0 ? 0 : (UINT32)l + 1;
+}
+
 /* a script's line in the editor — asks first when another one has changes */
 static void go_to_script(const char *file, UINT32 line)
 {
     list_dir();
     const INT32 i = file_index(file);
     if (i < 0) { ui_toast_show("That script is not in the folder now"); return; }
-    if (have_file && ieq(open_name, file)) { view = V_SCRIPTS; focus_list = FALSE; if (line) goto_line(line); dirty_view = TRUE; return; }
+    if (have_file && ieq(open_name, file)) { view = V_SCRIPTS; focus_list = FALSE; if ((line = line_here(file, line))) goto_line(line); dirty_view = TRUE; return; }
     pend_file = (UINT32)i; pend_line = line;
     ask_unsaved(N_OPEN);
 }
@@ -1612,7 +1683,8 @@ static void draw_rules(surface_t *s)
         UINT32 sfg; const char *st = rule_state(&ri, &sfg);
         if (hi) sfg = st[0] == 'E' ? CGA_RED : fg;
         put(s, 3, y, ri.file_error ? "(the file)" : ri.name, fg, bg, 16);
-        if (ri.line) snprintf(t, sizeof t, "%s:%u", ri.file, ri.line); else snprintf(t, sizeof t, "%s", ri.file);
+        const UINT32 rl = line_here(ri.file, ri.line);
+        if (rl) snprintf(t, sizeof t, "%s:%u", ri.file, rl); else snprintf(t, sizeof t, "%s", ri.file);
         put(s, 20, y, t, fg, bg, 15);
         put(s, 36, y, ri.file_error ? "-" : ri.trigger, fg, bg, 22);
         put(s, 59, y, st, sfg, bg, 8);

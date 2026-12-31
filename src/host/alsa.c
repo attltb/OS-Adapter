@@ -31,6 +31,9 @@
  */
 #define _GNU_SOURCE
 #include "host/usbdev.h"
+#include "host/seat.h"
+#include "host/audio_mix.h"          /* §multi — a card another machine plays on */
+#include "tools/tsc.h"
 #include "guest/sound/audio.h"
 #include "tools/debug/config.h"   /* DEBUG_AUDIODBG — host_audio_get_diag gate */
 #include "tools/debug/debug_printf.h"   /* DBG_CLS_ALSA */
@@ -154,8 +157,36 @@ int host_audio_output_card(void)
     return snd_pcm_info(g_pcm, pi) < 0 ? -1 : snd_pcm_info_get_card(pi);
 }
 
+/* §multi — the device a PCM name means, card << 8 | device; -1 = not a card's */
+static int pcm_key(const char *name)
+{
+    const char *c = strstr(name, "CARD="), *d = strstr(name, "DEV=");
+    int card = -1, dev = d ? atoi(d + 4) : 0;
+    if (c) {
+        char id[32]; int i = 0;
+        for (c += 5; *c && *c != ',' && i < 31; c++) id[i++] = *c;
+        id[i] = 0;
+        card = snd_card_get_index(id);
+    } else if (sscanf(name, "plughw:%d,%d", &card, &dev) < 1 && sscanf(name, "hw:%d,%d", &card, &dev) < 1) return -1;
+    return card < 0 ? -1 : card << 8 | dev;
+}
+static int g_key = -1;                   /* the device we play on (or, joined, that the other one does) */
+static int g_joined;
+static UINT64 g_join_moved;              /* when the other one last took from our ring (µs) */
+static UINT32 g_join_q;
+static UINT64 us_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (UINT64)t.tv_sec * 1000000ull + (UINT64)t.tv_nsec / 1000; }
+static int busy_join(int err, const char *name)
+{
+    if (err != -EBUSY || !mix_join(pcm_key(name))) return 0;
+    g_joined = 1; g_key = pcm_key(name); g_pcm = NULL; g_join_moved = us_now(); g_join_q = 0;
+    fprintf(stderr, "[alsa] %s: another machine plays there - our sound goes with its own\n", name);
+    return 1;
+}
+
 static int alsa_open_playback(void)
 {
+    if (g_joined) { mix_leave(); g_joined = 0; }
+    g_key = -1;
     static int again;                                       /* §out-live (host/audio.h) */
     const char *dev = again ? NULL : getenv("AUDIO_DEVICE");
     again = 1;
@@ -171,7 +202,10 @@ static int alsa_open_playback(void)
         for (int t = 0; t < 2; t++) {
             const char *want = try[t];
             if (!want[0] || (t == 1 && !strcmp(want, try[0]))) continue;
-            if (snd_pcm_open(&g_pcm, want, SND_PCM_STREAM_PLAYBACK, 0) >= 0) {
+            const int we = snd_pcm_open(&g_pcm, want, SND_PCM_STREAM_PLAYBACK, 0);
+            if (busy_join(we, want)) return 0;
+            if (we >= 0) {
+                g_key = pcm_key(want);
                 snprintf(g_out_id, sizeof g_out_id, "%s", want);
                 fprintf(stderr, "[alsa] using %s (%s)\n", want, t ? "this computer's Host Audio" : "Host Audio");
                 const char *k = strstr(want, "CARD=");   /* unmute a real card, as below */
@@ -210,7 +244,9 @@ static int alsa_open_playback(void)
         if (usbdev_card_is_guests(c)) continue;      /* §usb-iso */
         snprintf(hw, sizeof hw, "plughw:%d", c);
         e = snd_pcm_open(&g_pcm, hw, SND_PCM_STREAM_PLAYBACK, 0);
+        if (busy_join(e, hw)) return 0;
         if (e >= 0) {
+            g_key = pcm_key(hw);
             fprintf(stderr, "[alsa] using %s\n", hw);
             alsa_unmute_card(c);                     /* QEMU/real codec boots muted */
             return 0;
@@ -300,6 +336,14 @@ BOOLEAN host_audio_setup_output(UINT32 sample_rate, UINT8 bits, UINT8 channels)
     if (lm && atoi(lm) > 0) cushion_ms = (unsigned)atoi(lm);
     g_target_frames = (unsigned long)sample_rate * cushion_ms / 1000;
 
+    if (g_joined) {
+        if (g_target_frames > sample_rate * 60 / 1000) g_target_frames = sample_rate * 60 / 1000;     /* (the other one's cushion comes on top) */
+        g_buf_frames = g_target_frames * 2;
+        g_buf_bytes  = g_buf_frames * FRAME_BYTES;
+        g_written_frames = 0;
+        g_started = 0;
+        return TRUE;
+    }
     int err = snd_pcm_set_params(g_pcm, SND_PCM_FORMAT_S16_LE,
                              SND_PCM_ACCESS_RW_INTERLEAVED,
                              channels, sample_rate, 1 /*soft_resample*/,
@@ -310,6 +354,7 @@ BOOLEAN host_audio_setup_output(UINT32 sample_rate, UINT8 bits, UINT8 channels)
         return FALSE;
     }
 
+    mix_have(g_key);
     snd_pcm_uframes_t buf = 0, per = 0;
     snd_pcm_get_params(g_pcm, &buf, &per);
     g_buf_frames = buf ? buf : sample_rate / 10;
@@ -339,6 +384,7 @@ UINT32 host_audio_get_buf_size(void) { return (UINT32)g_buf_bytes; }
 /* Real frames currently queued in ALSA (pre-start: everything written). */
 static UINT64 queued_frames(void)
 {
+    if (g_joined) return mix_queued();
     if (!g_started) return g_written_frames;
     snd_pcm_sframes_t d = 0;
     if (snd_pcm_delay(g_pcm, &d) < 0 || d < 0) d = 0;
@@ -348,7 +394,7 @@ static UINT64 queued_frames(void)
 
 UINT32 host_audio_get_play_pos(void)
 {
-    if (!g_pcm) return 0;
+    if (!g_pcm && !g_joined) return 0;
     /* Report a synthetic buffered level (see REPORT_* above): steer audio.c to
      * converge on g_target_frames regardless of its own tiny 3-tick target —
      * fill below, drain above, hold within a one-tick deadband. */
@@ -364,10 +410,35 @@ UINT32 host_audio_get_play_pos(void)
 
 void host_audio_start_output(void) { /* deferred — started in host_audio_write once cushion built */ }
 
+/* §multi — into the ring of the one that has the device; it is gone when nothing is taken for a tenth of a second: ours now */
+static UINT32 joined_write(const void *data, UINT32 frames)
+{
+    const UINT32 n = mix_put(data, frames, (UINT32)g_buf_frames), q = mix_queued();
+    const UINT64 t = us_now();
+    g_written_frames += n;
+    if (q < g_join_q + n || q < g_target_frames) g_join_moved = t;
+    g_join_q = q;
+    if (t - g_join_moved > 100000) {
+        g_join_moved = t;
+        if (!host_audio_setup_output(AUDIO_RATE, 16, 2)) { g_pcm = NULL; return 0; }
+        if (!g_joined) fprintf(stderr, "[alsa] the other machine is gone: the device is ours\n");
+        g_xrun_reset = 1;
+        return 0;
+    }
+    return n * FRAME_BYTES;
+}
+
 UINT32 host_audio_write(const void *data, UINT32 size)
 {
+    if (g_joined && size) return joined_write(data, size / FRAME_BYTES);
     if (!g_pcm || !size) return 0;
     snd_pcm_uframes_t frames = size / FRAME_BYTES;
+    static INT16 mixed[8192 * 2];
+    if (seat_on() && frames <= 8192 && snd_pcm_avail_update(g_pcm) >= (snd_pcm_sframes_t)frames) {
+        memcpy(mixed, data, size);
+        mix_add(g_key, mixed, (UINT32)frames);
+        data = mixed;
+    }
 
     snd_pcm_sframes_t r = snd_pcm_writei(g_pcm, data, frames);
     if (r == -EAGAIN) { g_eagains++; return 0; }      /* buffer full — retry next tick */
@@ -418,6 +489,7 @@ int host_audio_consume_xrun_reset(void) { int r = g_xrun_reset; g_xrun_reset = 0
 UINT32 host_audio_flush_silence(UINT32 lead_bytes)
 {
     g_flushes++;
+    if (g_joined) mix_drop();
     if (g_pcm) {
         snd_pcm_drop(g_pcm);
         snd_pcm_prepare(g_pcm);

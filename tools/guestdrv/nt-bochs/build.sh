@@ -32,5 +32,6 @@ i686-w64-mingw32-gcc -O2 -Wall -mwindows -static-libgcc -o "$out/bochsreg.exe" b
 python3 pefix.py "$out/bochsreg.exe"
 cp bochsvbe.inf "$out/"
 rm -f "$out/bochsvbe.iso"
-xorriso -as mkisofs -quiet -V OSA_BOCHSVBE -J -r -o "$out/bochsvbe.iso" "$out/bochsvbe.inf" "$out/bochsvid.sys" "$out/bochsdsp.dll" "$out/bochsreg.exe"
+sed 's/\r$//; s/$/\r/' README.TXT > "$out/README.TXT"; sed 's/\r$//; s/$/\r/' "$root/LICENSE" > "$out/COPYING.TXT"
+xorriso -as mkisofs -quiet -V OSA_BOCHSVBE -J -r -o "$out/bochsvbe.iso" "$out/bochsvbe.inf" "$out/bochsvid.sys" "$out/bochsdsp.dll" "$out/bochsreg.exe" "$out/README.TXT" "$out/COPYING.TXT"
 ls -la "$out"/bochsvid.sys "$out"/bochsdsp.dll "$out"/bochsreg.exe "$out"/bochsvbe.iso

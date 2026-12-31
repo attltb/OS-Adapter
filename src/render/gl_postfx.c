@@ -80,8 +80,9 @@ typedef struct {
     GLint          last_filter;
 } gl_head_t;
 
-#define GL_HEADS 2
+#define GL_HEADS 3            /* 0 · 1 = the guest's monitors · 2 = the log screen (gl_postfx_draw_plain) */
 static gl_head_t g_head[GL_HEADS] = {
+    { .mode = STRETCH_MODE_INTEGER, .cap = SCALE_CAP_AUTO, .scan_dim = 256, .mask_dim = 256, .last_filter = -1 },
     { .mode = STRETCH_MODE_INTEGER, .cap = SCALE_CAP_AUTO, .scan_dim = 256, .mask_dim = 256, .last_filter = -1 },
     { .mode = STRETCH_MODE_INTEGER, .cap = SCALE_CAP_AUTO, .scan_dim = 256, .mask_dim = 256, .last_filter = -1 },
 };
@@ -442,6 +443,11 @@ void gl_postfx_draw_ext(unsigned tex, UINT32 tw, UINT32 th, UINT32 ox, UINT32 oy
 void gl_postfx_draw(const surface_t *src, UINT32 fbw, UINT32 fbh)
 {
     gl_postfx_draw_head(0, src, fbw, fbh);
+}
+
+void gl_postfx_draw_plain(const surface_t *src, UINT32 fbw, UINT32 fbh)
+{
+    gl_postfx_draw_head(2, src, fbw, fbh);      /* no policy is ever set on it: whole pixels, no AA, no CRT */
 }
 
 void gl_postfx_draw_head(UINT32 head, const surface_t *src, UINT32 fbw, UINT32 fbh)

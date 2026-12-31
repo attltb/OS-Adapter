@@ -282,6 +282,7 @@ static void *timer_thread_main(void *p)
     }
 
     timer_hw_mark_wheel_thread();
+    { extern void host_pin_keep_wide(void); host_pin_keep_wide(); }                    /* §multi-cores */
 #ifdef _WIN32
     osa_thread_time_critical();                  /* §win-timer-spin — SCHED_FIFO's stand-in */
     { extern void host_wheel_thread_register(void); host_wheel_thread_register(); }   /* §wheel-core — its own core */

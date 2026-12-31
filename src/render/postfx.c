@@ -332,6 +332,8 @@ static void blit_dst_driven(const surface_t *src,
 
 /* ---- Public ------------------------------------------------------- */
 
+void postfx_invalidate(void) { last_draw = NULL; }
+
 void postfx_blit(const surface_t *src)
 {
     if (!src || !src->pixels) return;

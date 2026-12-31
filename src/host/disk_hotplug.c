@@ -120,7 +120,7 @@ static void gone(known_t *k)
 static void fill_live(host_disk_t *d, const char *path)
 {
     struct timespec t = { 0 };
-    d->auto_kept = d->auto_full = d->auto_new = d->auto_removed = FALSE;
+    d->auto_kept = d->auto_full = d->auto_new = d->auto_removed = d->auto_held = FALSE;
     host_disk_enum_fill(d, path);
     d->plugged_live = clock_gettime(CLOCK_BOOTTIME, &t) != 0 || t.tv_sec >= 20;
 }

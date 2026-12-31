@@ -55,6 +55,7 @@
 #define BUDGET_STEP      100000                  /* instructions between budget checks … */
 #define BUDGET_STEPS     100                     /* … 10 M per resume: a loop that never waits is stopped */
 #define KEY_GAP_US       30000u                  /* between key events (guest time) */
+#define KEY_CUT_US       20000u                  /* up between a press cut short and the next: more than one 60 Hz frame, for a game that polls */
 #define SCR_CAP          (256u * 128u)
 
 /* ================================================================================================ */
@@ -187,6 +188,7 @@ typedef struct {
     int        wait;
     UINT64     until;                    /* W_SLEEP (guest) · W_HOSTSLEEP (host) · W_TEXT / W_EVENT deadline */
     BOOLEAN    timed;
+    UINT32     run;                      /* W_KEYS: the run it waits for (0 = none) */
     char       wtext[TEXT_MAX];
     int        wrow, wcol;
     BOOLEAN    wnocase;
@@ -250,6 +252,8 @@ static pthread_cond_t  g_done = PTHREAD_COND_INITIALIZER;
 static BOOLEAN g_thread_up, g_engine_up;
 static volatile BOOLEAN g_enabled = TRUE;
 static BOOLEAN g_req_reload, g_req_stop, g_req_conds;
+static volatile BOOLEAN g_frame_watch;   /* a trigger or a wait looks at the screen: a new frame wakes the engine (§11.31) */
+static BOOLEAN g_frame_new;              /* under g_mtx */
 static UINT32  g_reload_seq, g_reload_done;
 static BOOLEAN g_loaded_snap;
 
@@ -339,32 +343,125 @@ static UINT16 key_by_name(const char *s)
     return 0;
 }
 
-/* the macro's key queue — events with the guest-time gap after each */
+/* What the macros type: a run per press() · type_text() · key_down() · mouse_path() …, each with its own guest-time gaps
+ * (§11.28).  Runs of different rules go on side by side — a rhythm game's two notes at once are two keys at once — except
+ * where the guest would read something nobody asked for, and then the later one waits for the earlier:
+ *   alone — a chord with a modifier, a text: no other keys meanwhile (one rule's Ctrl+C and another's S is not Ctrl+S)
+ *   the same key — it has to come up before it goes down again
+ *   mouse — one path at a time; keys do not mind it
+ * A rule started over (mode = "restart") cuts its run short: what is down comes up now, and after KEY_CUT_US the new one
+ * goes — a note that comes while the last is still held.  A run outlives its task otherwise (an error): it ends as written. */
 typedef struct { UINT16 key; UINT8 down; UINT32 after_us; INT16 dx, dy; INT8 dz; } kev_t;
 #define KQ_MOUSE 0xFFFFu                         /* a mouse report (mouse_path · mouse_wheel) in the same timed queue */
-static kev_t  *kq;
-static size_t  kq_n, kq_head, kq_cap;
-static UINT64  kq_due;
+typedef struct krun {
+    struct krun *next;                           /* oldest first */
+    UINT32  id;
+    kev_t  *ev;
+    size_t  n, head, cap;
+    UINT64  due;
+    BOOLEAN on, alone, mouse;                    /* on: it has begun */
+    UINT8   keys[512 / 8];                       /* the ones it touches */
+} krun_t;
+static krun_t *g_runs;
+static krun_t *g_new;                            /* being filled — a Lua error half way leaves it for run_new to drop */
+static UINT32  g_run_id;
 static UINT8   g_held[512 / 8];         /* keys the macro holds down (released when it stops) */
 static UINT8   g_mbuttons;              /* mouse buttons the macro holds */
 
 static UINT16 key_index(UINT16 k) { return k == KBD_KEY_PAUSE ? 0 : (UINT16)((KBD_KEY_IS_E0(k) ? 256 : 0) + KBD_KEY_CODE(k)); }
 
+static void run_free(krun_t *r) { if (r) { free(r->ev); free(r); } }
+
+static void run_new(BOOLEAN alone)
+{
+    run_free(g_new);
+    g_new = calloc(1, sizeof *g_new);
+    if (g_new) g_new->alone = alone;
+}
+
 static void kq_push(UINT16 key, BOOLEAN down, UINT32 after_us)
 {
-    if (kq_n == kq_cap) {
-        size_t nc = kq_cap ? kq_cap * 2 : 256;
-        kev_t *n = realloc(kq, nc * sizeof *kq);
+    krun_t *r = g_new;
+    if (!r) return;
+    if (r->n == r->cap) {
+        size_t nc = r->cap ? r->cap * 2 : 16;
+        kev_t *n = realloc(r->ev, nc * sizeof *n);
         if (!n) return;
-        kq = n; kq_cap = nc;
+        r->ev = n; r->cap = nc;
     }
-    kq[kq_n++] = (kev_t){ key, (UINT8)down, after_us, 0, 0, 0 };
+    r->ev[r->n++] = (kev_t){ key, (UINT8)down, after_us, 0, 0, 0 };
+    if (key == KQ_MOUSE) r->mouse = TRUE;
+    else { const UINT16 i = key_index(key); r->keys[i / 8] |= (UINT8)(1u << (i % 8)); }
 }
 
 static void kq_push_mouse(INT16 dx, INT16 dy, INT8 dz, UINT32 after_us)
 {
     kq_push(KQ_MOUSE, FALSE, after_us);
-    if (kq_n && kq[kq_n - 1].key == KQ_MOUSE) { kq[kq_n - 1].dx = dx; kq[kq_n - 1].dy = dy; kq[kq_n - 1].dz = dz; }
+    if (g_new && g_new->n && g_new->ev[g_new->n - 1].key == KQ_MOUSE) {
+        kev_t *e = &g_new->ev[g_new->n - 1];
+        e->dx = dx; e->dy = dy; e->dz = dz;
+    }
+}
+
+/* the filled run joins the others; its id (0 = nothing in it) */
+static UINT32 run_go(void)
+{
+    krun_t *r = g_new; g_new = NULL;
+    if (!r || !r->n) { run_free(r); return 0; }
+    if (!++g_run_id) ++g_run_id;
+    r->id = g_run_id;
+    krun_t **p = &g_runs;
+    while (*p) p = &(*p)->next;
+    *p = r;
+    return r->id;
+}
+
+static BOOLEAN run_alive(UINT32 id)
+{
+    for (const krun_t *r = g_runs; r; r = r->next) if (r->id == id) return TRUE;
+    return FALSE;
+}
+
+/* cut a run short (§11.29): only what lifts the keys it holds is left */
+static void run_cut(UINT32 id)
+{
+    krun_t **p = &g_runs;
+    while (*p && (*p)->id != id) p = &(*p)->next;
+    krun_t *r = *p;
+    if (!r) return;
+    if (!r->on) { *p = r->next; run_free(r); return; }                 /* it has not begun */
+    if (r->head == r->n) {                                             /* all out — only its last gap is on */
+        const UINT32 gap = r->ev[r->n - 1].after_us;
+        if (!r->mouse && gap > KEY_CUT_US) r->due -= (UINT64)(gap - KEY_CUT_US) * tsc_per_us;
+        return;
+    }
+    UINT8 held[512 / 8] = { 0 };
+    for (size_t i = 0; i < r->head; i++) {
+        if (r->ev[i].key == KQ_MOUSE) continue;
+        const UINT16 k = key_index(r->ev[i].key);
+        if (r->ev[i].down) held[k / 8] |= (UINT8)(1u << (k % 8)); else held[k / 8] &= (UINT8)~(1u << (k % 8));
+    }
+    size_t n = r->head;
+    for (size_t i = r->head; i < r->n; i++) {
+        const kev_t e = r->ev[i];
+        if (e.key == KQ_MOUSE || e.down) continue;
+        const UINT16 k = key_index(e.key);
+        if (!(held[k / 8] & (1u << (k % 8)))) continue;
+        held[k / 8] &= (UINT8)~(1u << (k % 8));
+        r->ev[n] = e; r->ev[n++].after_us = 0;
+    }
+    if (n > r->head) r->ev[n - 1].after_us = KEY_CUT_US;
+    r->n = n;
+    r->due = 0;
+}
+
+/* may b not go on beside the older a? */
+static BOOLEAN run_clash(const krun_t *a, const krun_t *b)
+{
+    if (a->mouse || b->mouse) return a->mouse && b->mouse;
+    if (a->alone || b->alone) return TRUE;
+    for (size_t i = 0; i < sizeof a->keys; i++) if (a->keys[i] & b->keys[i]) return TRUE;
+    return FALSE;
 }
 
 /* The recorder's names (macro_rec.c): a key's name as press() reads it · the character it types. */
@@ -393,7 +490,7 @@ static void key_out(UINT16 key, BOOLEAN down)
 
 static void release_all_input(void)
 {
-    kq_n = kq_head = 0;
+    while (g_runs) { krun_t *r = g_runs; g_runs = r->next; run_free(r); }
     for (UINT16 i = 1; i < 512; i++)
         if (g_held[i / 8] & (1u << (i % 8))) key_out(i >= 256 ? KBD_KEY_E0(i - 256) : i, FALSE);
     if (g_mbuttons) { g_mbuttons = 0; mouse_dev_report(0, 0, 0, 0); }
@@ -902,7 +999,13 @@ static int parse_chord(lua_State *s, const char *chord, UINT16 *keys, int cap)
     return n;
 }
 
-static int keys_wait(lua_State *s, task_t *t) { t->wait = W_KEYS; t->nargs = 0; return lua_yield(s, 0); }
+static int keys_wait(lua_State *s, task_t *t) { t->run = run_go(); t->wait = W_KEYS; t->nargs = 0; return lua_yield(s, 0); }
+
+static BOOLEAN is_modifier(UINT16 k)
+{
+    const UINT16 c = KBD_KEY_CODE(k);
+    return k != KBD_KEY_PAUSE && (c == 0x1D || c == 0x38 || (!KBD_KEY_IS_E0(k) && (c == 0x2A || c == 0x36)) || (KBD_KEY_IS_E0(k) && (c == 0x5B || c == 0x5C)));
+}
 
 static int f_press(lua_State *s)
 {
@@ -910,6 +1013,9 @@ static int f_press(lua_State *s)
     const char *chord = luaL_checkstring(s, 1);
     const UINT32 hold = (UINT32)(luaL_optnumber(s, 2, 0.03) * 1e6);
     UINT16 k[8]; int n = parse_chord(s, chord, k, 8);
+    BOOLEAN alone = FALSE;                                /* ctrl+c — but a lone Shift is a key like any other (games) */
+    for (int i = 0; i < n; i++) if (n > 1 && is_modifier(k[i])) alone = TRUE;
+    run_new(alone);
     for (int i = 0; i < n; i++) kq_push(k[i], TRUE, i == n - 1 ? hold : KEY_GAP_US / 3);
     for (int i = n - 1; i >= 0; i--) kq_push(k[i], FALSE, KEY_GAP_US);
     return keys_wait(s, t);
@@ -920,6 +1026,7 @@ static int f_type_text(lua_State *s)
     task_t *t = need_task(s, "type_text");
     size_t len; const char *str = luaL_checklstring(s, 1, &len);
     const UINT32 gap = (UINT32)(luaL_optnumber(s, 2, KEY_GAP_US / 1e6) * 1e6);
+    run_new(TRUE);
     for (size_t i = 0; i < len; i++) {
         BOOLEAN sh; UINT16 k = char_key((unsigned char)str[i], &sh);
         if (!k) luaL_error(s, "type_text: no key types '%c' (byte %d) — US layout ASCII only", str[i] >= 32 && str[i] < 127 ? str[i] : '?', (unsigned char)str[i]);
@@ -935,6 +1042,7 @@ static int f_key(lua_State *s, BOOLEAN down)
 {
     task_t *t = need_task(s, down ? "key_down" : "key_up");
     UINT16 k[8]; int n = parse_chord(s, luaL_checkstring(s, 1), k, 8);
+    run_new(FALSE);
     for (int i = 0; i < n; i++) kq_push(k[i], down, KEY_GAP_US / 3);
     return keys_wait(s, t);
 }
@@ -950,6 +1058,7 @@ static int f_mouse_move(lua_State *s)
     const lua_Integer big = llabs(dx) > llabs(dy) ? llabs(dx) : llabs(dy), n = (big + 199) / 200;
     if (n > 1) {
         task_t *t = need_task(s, "mouse_move");
+        run_new(FALSE);
         for (lua_Integer i = 1; i <= n; i++)
             kq_push_mouse((INT16)(dx * i / n - dx * (i - 1) / n), (INT16)(dy * i / n - dy * (i - 1) / n), 0, 12000);
         return keys_wait(s, t);
@@ -1071,6 +1180,7 @@ static int f_mouse_path(lua_State *s)
     luaL_checktype(s, 1, LUA_TTABLE);
     const lua_Integer n = (lua_Integer)lua_rawlen(s, 1);
     if (n % 3) luaL_error(s, "mouse_path: give dx, dy, ms for each move (%d numbers)", (int)n);
+    run_new(FALSE);
     for (lua_Integer i = 1; i + 2 <= n; i += 3) {
         lua_rawgeti(s, 1, i); lua_rawgeti(s, 1, i + 1); lua_rawgeti(s, 1, i + 2);
         lua_Integer dx = luaL_checkinteger(s, -3), dy = luaL_checkinteger(s, -2), ms = luaL_checkinteger(s, -1);
@@ -1089,6 +1199,7 @@ static int f_mouse_wheel(lua_State *s)
     task_t *t = need_task(s, "mouse_wheel");
     lua_Integer n = luaL_checkinteger(s, 1);
     n = n < -100 ? -100 : n > 100 ? 100 : n;
+    run_new(FALSE);
     kq_push_mouse(0, 0, (INT8)n, KEY_GAP_US);
     return keys_wait(s, t);
 }
@@ -1841,6 +1952,7 @@ static void kill_tasks(int rule)   /* -1 = all */
         if (tasks[i].used && (rule < 0 || tasks[i].rule == rule)) {
             if (rule < 0) rules[tasks[i].rule].queued = 0;
             if (tasks[i].on_stack) { tasks[i].killed = TRUE; tasks[i].why = "it was stopped"; continue; }   /* its C call is on the stack */
+            if (tasks[i].wait == W_KEYS) run_cut(tasks[i].run);
             task_end(&tasks[i]);
         }
     if (rule < 0) release_all_input();
@@ -2331,6 +2443,7 @@ static void tick(void)
         for (int k = 0; k < rules[r].ntrig; k++)
             if (rules[r].trig[k].kind == T_SCREEN && rules[r].on && !rules[r].trig[k].img->err[0]) cany = TRUE;
     for (int i = 0; i < MAX_TASKS && !cany; i++) if (tasks[i].used && tasks[i].wait == W_SCREEN) cany = TRUE;
+    g_frame_watch = cany;
     UINT32 fseq = 0;
     if (cany && guest_present_seq() != g_frame_seq && frame_look(look_images, NULL, &fseq)) {
         g_frame_seq = fseq;
@@ -2389,20 +2502,31 @@ static void tick(void)
         t->wait = W_RUN; resume(t);
     }
 
-    /* keys — one event per due time.  Not while the user still holds a modifier on the host keyboard (the chord
+    /* keys — one event per due time of each run.  Not while the user still holds a modifier on the host keyboard (the chord
      * that started this rule, typically): the guest would read our «e» as their Ctrl+Alt+E.  2 s at most. */
     static UINT64 s_mod_since;
     BOOLEAN user_mods = kbd_dev_is_pressed(0x1D) || kbd_dev_is_pressed(KBD_KEY_E0(0x1D)) || kbd_dev_is_pressed(0x38)
                      || kbd_dev_is_pressed(KBD_KEY_E0(0x38)) || kbd_dev_is_pressed(0x2A) || kbd_dev_is_pressed(0x36);
-    if (!user_mods || kq_head >= kq_n) s_mod_since = 0;
+    if (!user_mods || !g_runs) s_mod_since = 0;
     else if (!s_mod_since) s_mod_since = tsc_rdtsc();
     else if (tsc_to_us(tsc_rdtsc() - s_mod_since) > 2000000) user_mods = FALSE;
-    if (kq_head < kq_n && g >= kq_due && !user_mods && !kbd_dev_guest_blocked()) {
-        const kev_t e = kq[kq_head++];
-        if (e.key == KQ_MOUSE) mouse_dev_report(e.dx, e.dy, e.dz, g_mbuttons);
-        else key_out(e.key, e.down);
-        kq_due = g + (UINT64)e.after_us * tsc_per_us;
-        if (kq_head == kq_n) kq_head = kq_n = 0;
+    const BOOLEAN keys_go = !user_mods && !kbd_dev_guest_blocked();
+    for (krun_t **p = &g_runs; *p; ) {
+        krun_t *r = *p;
+        if (!r->on && keys_go) {
+            r->on = TRUE;
+            for (const krun_t *a = g_runs; a != r; a = a->next) if (run_clash(a, r)) { r->on = FALSE; break; }
+        }
+        if (r->on && g >= r->due) {
+            if (r->head == r->n) { *p = r->next; run_free(r); continue; }     /* its last gap is over */
+            if (keys_go) {
+                const kev_t e = r->ev[r->head++];
+                if (e.key == KQ_MOUSE) mouse_dev_report(e.dx, e.dy, e.dz, g_mbuttons);
+                else key_out(e.key, e.down);
+                r->due = g + (UINT64)e.after_us * tsc_per_us;
+            }
+        }
+        p = &r->next;
     }
 
     /* sleeps · timeouts · finished key runs */
@@ -2414,7 +2538,7 @@ static void tick(void)
         switch (t->wait) {
         case W_SLEEP:     go = g >= t->until; break;
         case W_HOSTSLEEP: go = h >= t->until; break;
-        case W_KEYS:      go = kq_n == 0 && g >= kq_due; break;
+        case W_KEYS:      go = !run_alive(t->run); break;
         case W_MEM:       if (t->timed && g >= t->until) { lua_pushnil(t->co); t->nargs = 1; go = TRUE; } break;
         case W_TEXT:
         case W_SCREEN:    if (t->timed && g >= t->until) { lua_pushboolean(t->co, 0); t->nargs = 1; go = TRUE; } break;
@@ -2452,7 +2576,7 @@ static void tick(void)
 
 static BOOLEAN anything_running(void)
 {
-    if (kq_n) return TRUE;
+    if (g_runs) return TRUE;
     for (int i = 0; i < MAX_TASKS; i++) if (tasks[i].used) return TRUE;
     return FALSE;
 }
@@ -2465,9 +2589,10 @@ static void *engine(void *arg)
     for (;;) {
         /* 3 ms while keys go out, else 10 ms — the guest-time granularity of every wait */
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += (kq_n ? 3 : 10) * 1000000L;
+        ts.tv_nsec += (g_runs ? 3 : 10) * 1000000L;
         if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-        if (!g_req_reload && !g_req_stop && !g_req_conds && !g_qn) pthread_cond_timedwait(&g_cv, &g_mtx, &ts);
+        if (!g_req_reload && !g_req_stop && !g_req_conds && !g_qn && !g_frame_new) pthread_cond_timedwait(&g_cv, &g_mtx, &ts);
+        g_frame_new = FALSE;
 
         const BOOLEAN reload = g_req_reload, stop = g_req_stop, conds = g_req_conds;
         g_req_conds = FALSE;
@@ -2512,6 +2637,7 @@ static void *engine(void *arg)
             persist_save();
         }
         points_watch(g_enabled && L != NULL);
+        if (!g_enabled || !L) g_frame_watch = FALSE;
         if (changed) { publish(); s_pub = tsc_rdtsc(); }
 
         pthread_mutex_lock(&g_mtx);
@@ -2698,6 +2824,17 @@ BOOLEAN macro_reload(void)
     const BOOLEAN ok = (INT32)(g_reload_done - seq) >= 0;
     pthread_mutex_unlock(&g_mtx);
     return ok;
+}
+
+/* The guest's next picture is out (render_ctx publish · its thread): the engine looks at it now, not at its next turn up to
+ * 10 ms later.  Nobody watching = one load. */
+void macro_frame_published(void)
+{
+    if (!g_frame_watch) return;
+    pthread_mutex_lock(&g_mtx);                       /* held for copies only — never while Lua runs */
+    g_frame_new = TRUE;
+    wake();
+    pthread_mutex_unlock(&g_mtx);
 }
 
 void macro_screen_changed(void)

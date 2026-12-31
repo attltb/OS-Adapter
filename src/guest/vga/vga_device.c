@@ -1087,8 +1087,9 @@ BOOLEAN vga_card_is_s3(void) { return g_vga_is_s3; }
  * the only card whose VBIOS promises VBE 3.0 + LFB; the three period cards
  * report what their real ROMs report (VBE 1.2, banked).  docs/device/VBE-ROM-DIFF.md */
 static BOOLEAN g_vga_is_std = FALSE;
-/* §std-16m — the std card itself (`video = std`), not the cards built on it (bochs-display · virtio-vga · VMware SVGA II):
- * 16 MB and DISPI up to 2560 × 1600, as QEMU's std VGA (2026-12-06 user) */
+/* §std-16m — the std card itself (`video = std`) and bochs-display (12-31 user: the second monitor at 1600 × 1200 in 32-bit
+ * colour), not the other cards built on it (virtio-vga · VMware SVGA II): 16 MB and DISPI up to 2560 × 1600, as QEMU's
+ * std VGA (2026-12-06 user) */
 static BOOLEAN g_vga_std_big = FALSE;
 /* The card sits on the VL-Bus (486 boards): no PCI function — CR36 says VLB and the
  * linear window comes from CR59/CR5A (vbe.c vbe_lfb_reeval). */
@@ -1667,7 +1668,7 @@ void vga_device_pci_init(void)
                                       devcfg_video_card_n(&scfg->devs, VGA_CARD_IDX) == VIDEO_CARD_VIRTIO_VGA ||
                                       (want_v3 && !is_v3));
     g_vga_is_std = !is_s3 && want_std && stdvbios_blob_len == SEAVGABIOS_ROM_SIZE;
-    g_vga_std_big = g_vga_is_std && devcfg_video_card_n(&scfg->devs, VGA_CARD_IDX) == VIDEO_CARD_STD;
+    g_vga_std_big = g_vga_is_std && (g_vga_is_bdisp || devcfg_video_card_n(&scfg->devs, VGA_CARD_IDX) == VIDEO_CARD_STD);
     if (g_vga_std_big) vga_vram_size_set(VBE_DISPI_STD_VIDEO_MEMORY_MB * 1024u * 1024u);   /* the BAR decodes 16 MB */
     if (!is_s3 && want_std && !g_vga_is_std)
         serial_print("[VGA] basic card requested but its VBIOS is not embedded "
@@ -1676,7 +1677,7 @@ void vga_device_pci_init(void)
                 : g_vga_is_std ? &std_card_ops : &cirrus_card_ops;
     serial_printf("[VGA] video card: %s\n",
                   is_v3             ? "3dfx Voodoo3 2000 (PCI · 16 MB)"
-                  : g_vga_is_bdisp  ? "Bochs Display (DISPI framebuffer · no VGA)"
+                  : g_vga_is_bdisp  ? "Bochs Display (DISPI framebuffer · no VGA · 16 MB)"
                   : g_vga_is_vvga   ? "VirtIO VGA (Standard VGA + virtio-gpu 2D)"
                   : g_vga_is_vmsvga ? "VMware SVGA II (Standard VGA + SVGA 2D · 16 MB)"
                   : g_vga_std_big   ? "Standard VGA (Bochs VBE 3.0 · 16 MB · up to 2560x1600)"

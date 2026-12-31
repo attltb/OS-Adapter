@@ -30,7 +30,7 @@ QEMU_BASE=(qemu-system-x86_64 -enable-kvm -cpu host -m 2G -smp 2 -machine q35,sm
            -global driver=cfi.pflash01,property=secure,value=on
            -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE"
            -drive if=pflash,format=raw,unit=1,file="$W/vars.fd"
-           -drive file="$W/disk.qcow2",if=virtio,format=qcow2 -vga std -display none)
+           -drive file="$W/disk.qcow2",if=virtio,format=qcow2,cache=unsafe -vga std -display none)
 
 qmp() { python3 - "$W/qmp.sock" "$1" <<'PY'
 import json, socket, sys
@@ -97,7 +97,7 @@ runcmd:
   - [ /root/moktest.sh ]
 EOF
     xorriso -as mkisofs -quiet -output "$W/seed.iso" -volid cidata -joliet -rock "$W/seed" 2>/dev/null
-    timeout 900 "${QEMU_BASE[@]}" -drive file="$W/seed.iso",media=cdrom -drive file="$W/deb.ext4",if=virtio,format=raw \
+    timeout 900 "${QEMU_BASE[@]}" -drive file="$W/seed.iso",media=cdrom -drive file="$W/deb.ext4",if=virtio,format=raw,cache=unsafe \
         -serial file:"$W/boot1.log" -nic user,model=virtio-net-pci -no-reboot >/dev/null 2>&1 || true
     tr -d '\r' < "$W/boot1.log" | grep -a '^MOKTEST' | grep -v "^MOKTEST|  \(Sourcing\|Generating\|Found linux\|Found initrd\|Warning: os\|Systems on\|Check GRUB\|Adding boot\|done\)"
     ;;

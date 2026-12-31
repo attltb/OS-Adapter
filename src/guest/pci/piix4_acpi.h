@@ -70,6 +70,7 @@ BOOLEAN piix4_acpi_apmc_smi_enabled(void);
  * Called from the host SCI ISR when the physical power button is pressed.
  */
 void piix4_acpi_pwrbtn_press(void);
+BOOLEAN piix4_acpi_button_known(void);
 
 /* These ports belong to an ISA card even if the PM block lands on them (§pm-awe).  Before POST. */
 void piix4_acpi_leave_ports(UINT16 first, UINT16 count);

@@ -29,6 +29,7 @@
  */
 #include "net.h"
 #include "net_backend.h"
+#include "host/runreg.h"
 #include "config/setup_cfg.h"   /* [network] mode / ipx / mac */
 #include "tools/debug/debug_printf.h"   /* DBG_CLS_NET / DBG_CLS_IPX */
 
@@ -38,6 +39,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 
 static struct {
@@ -155,6 +159,16 @@ static int parse_mac(const char *s, UINT8 out[6])
 
 /* First non-lo interface's MAC, as a string.  Only a SEED ingredient — we never
  * present the host's address to the guest, we hash it. */
+#ifdef _WIN32
+/* No /sys here: the id Windows gave itself when it was installed — it stays when a network card is changed. */
+static int host_nic_mac(char *out, size_t n)
+{
+    DWORD len = (DWORD)n;
+    out[0] = 0;
+    return RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", "MachineGuid",
+                        RRF_RT_REG_SZ, NULL, out, &len) == ERROR_SUCCESS && out[0];
+}
+#else
 static int host_nic_mac(char *out, size_t n)
 {
     DIR *d = opendir("/sys/class/net");
@@ -179,6 +193,7 @@ static int host_nic_mac(char *out, size_t n)
     closedir(d);
     return got;
 }
+#endif
 
 /* ── §mac-derive ───────────────────────────────────────────────────────────
  * With network.nic_mac = auto, DERIVE the card's address instead of shipping one
@@ -198,6 +213,7 @@ static int host_nic_mac(char *out, size_t n)
  *   2. OS_ADAPTER_DISK + host NIC MAC — the dev-box fallback.  Including the disk
  *      path means two prun nodes on ONE machine get different MACs for free,
  *      which is exactly the two-node case that needed the knob before.
+ *      On Windows (the box runner): Windows' own MachineGuid in the NIC's place.
  *   3. neither → the historical constant, and we SAY it is the constant.
  *
  * 52:54 keeps the QEMU-convention look and, more importantly, has the
@@ -218,7 +234,11 @@ static void derive_mac(UINT8 out[6], const char **how)
     } else if ((disk && *disk) | host_nic_mac(nic, sizeof nic)) {
         snprintf(seed, sizeof seed, "osa-nic|dev|%s|%s",
                  (disk && *disk) ? disk : "", nic);
+#ifdef _WIN32
+        *how = "windows-id";
+#else
         *how = "disk+nic";
+#endif
     } else {
         *how = NULL;
         return;
@@ -269,6 +289,19 @@ void host_net_get_mac(UINT8 mac[6])
             UINT8 d[6];
             derive_mac(d, &how);
             if (how) memcpy(cached, d, 6);
+            /* §multi — the seed is this computer's, so two machines running at once would get the same address.  The first
+             * one keeps the address it always had; the next one's comes from its name too (the same one every time). */
+            const char *mn = getenv("OSA_MACHINE");
+            if (how && mn && !runreg_claim_mac(cached)) {
+                char seed[300];
+                for (int k = 0; k < 32; k++) {               /* k > 0: a machine of the same name in another folder runs too */
+                    snprintf(seed, sizeof seed, k ? "%s#%d" : "%s", mn, k);
+                    UINT32 h = crc32_compute(seed, (UINTN)strlen(seed));
+                    for (int i = 0; i < 4; i++) cached[2 + i] = d[2 + i] ^ (UINT8)(h >> (24 - 8 * i));
+                    if (runreg_claim_mac(cached)) break;
+                }
+                how = "this computer + the machine's name: another running machine has the usual one";
+            }
         }
         g_mac_how = how;
         fprintf(stderr, "[netmux] card MAC %02x:%02x:%02x:%02x:%02x:%02x [%s]\n",

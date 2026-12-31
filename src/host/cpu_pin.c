@@ -24,24 +24,48 @@
 #define _GNU_SOURCE
 #include <sched.h>
 #include <pthread.h>
+#include <errno.h>
+#include <semaphore.h>
+#include <time.h>
 #include <dirent.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <sys/syscall.h>
+#include <sys/resource.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <cpuid.h>
 #include "tools/serial.h"
 #include "host/cpu_pin.h"
+#include "host/runreg.h"
 
 static cpu_set_t g_pin_orig;          /* 시작 때의 프로세스 지정 (exec 앞에서 되돌린다) */
 static cpu_set_t g_pin_others;        /* vCPU 가 아닌 스레드의 코어 */
 static pid_t     g_pin_vcpu_tid;      /* 0 = 꺼짐 */
 static int       g_pin_core = -1;
+static cpu_set_t g_pin_wide;          /* §multi-cores — g_pin_others when nothing is narrowed: the threads that never move */
+static pid_t     g_pin_keep[4];       /* … those threads (host_pin_keep_wide) */
+static pthread_t g_pin_vcpu_th;
+static cpu_set_t g_pin_sib[64];       /* a core's SMT threads, itself too */
+static sem_t     g_pin_nudge;
+static int       g_pin_nudge_on;
+static int       g_pin_root;          /* bare metal */
+static int       g_pin_lends;         /* §multi-cores — bare metal, a 3D machine in the back: our threads but the virtual CPU are niced */
+#define PIN_NICE 11                   /* (a value nobody else here uses: only what we set is taken back) */
+static struct pin_thr { pid_t tid; UINT64 ns; unsigned pct; int core; } g_pin_thr[64];      /* … the front one: its threads' use */
+static int       g_pin_nthr;
+static int pin_read_cpulist(const char *path, cpu_set_t *out);
 
 static pid_t pin_gettid(void) { return (pid_t)syscall(SYS_gettid); }
+
+/* tid 0 = the calling thread */
+static void pin_nice(pid_t tid, int low)
+{
+    const int nice = low ? PIN_NICE : 0, had = low ? 0 : PIN_NICE;
+    if (getpriority(PRIO_PROCESS, (id_t)tid) == had) setpriority(PRIO_PROCESS, (id_t)tid, nice);
+}
 
 /* vCPU 가 아닌 스레드를 «나머지» 코어로.  이미 맞는 스레드는 건드리지 않는다. */
 static unsigned pin_sweep(void)
@@ -49,22 +73,139 @@ static unsigned pin_sweep(void)
     DIR *d = opendir("/proc/self/task");
     struct dirent *de;
     unsigned moved = 0;
+    const pid_t me = pin_gettid();
     if (!d) return 0;
     while ((de = readdir(d)) != NULL) {
         pid_t tid = (pid_t)atoi(de->d_name);
         cpu_set_t cur;
-        if (tid <= 0 || tid == g_pin_vcpu_tid) continue;
-        if (sched_getaffinity(tid, sizeof cur, &cur) == 0 && CPU_EQUAL(&cur, &g_pin_others)) continue;
-        if (sched_setaffinity(tid, sizeof g_pin_others, &g_pin_others) == 0) moved++;
+        if (tid <= 0) continue;
+        const cpu_set_t *to = &g_pin_others;
+        for (int i = 0; i < 4; i++) if (__atomic_load_n(&g_pin_keep[i], __ATOMIC_ACQUIRE) == tid) to = &g_pin_wide;
+        if (g_pin_root) pin_nice(tid, g_pin_lends && to == &g_pin_others && tid != me && tid != g_pin_vcpu_tid);     /* (me: who takes it back) */
+        cpu_set_t one;
+        for (int i = 0; i < g_pin_nthr; i++) if (g_pin_thr[i].tid == tid && g_pin_thr[i].core >= 0) {
+            CPU_ZERO(&one); CPU_SET(g_pin_thr[i].core, &one); to = &one;
+        }
+        if (tid == g_pin_vcpu_tid && g_pin_core >= 0) continue;
+        if (sched_getaffinity(tid, sizeof cur, &cur) == 0 && CPU_EQUAL(&cur, to)) continue;
+        if (sched_setaffinity(tid, sizeof *to, to) == 0) moved++;
     }
     closedir(d);
     return moved;
 }
 
+/* §multi-cores — what our threads but the virtual CPU used since the last time, in % of one core */
+static unsigned pin_load(void)
+{
+    static UINT64 cpu0, t0;
+    struct timespec a, b, n;
+    clockid_t vc;
+    if (!g_pin_vcpu_tid) return 0;                                      /* (the first call: before the keeper) */
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &a) || pthread_getcpuclockid(g_pin_vcpu_th, &vc) || clock_gettime(vc, &b)) return 0;
+    clock_gettime(CLOCK_MONOTONIC, &n);
+#define PIN_NS(x) ((UINT64)(x).tv_sec * 1000000000ull + (UINT64)(x).tv_nsec)
+    const UINT64 cpu = PIN_NS(a) - PIN_NS(b), t = PIN_NS(n);
+    static unsigned last;
+    if (t0 && t - t0 < 300000000ull) return last;                       /* (nudged: too short to tell) */
+    if (t0 && cpu >= cpu0) last = (unsigned)((cpu - cpu0) * 100u / (t - t0));
+    cpu0 = cpu; t0 = t;
+    return last;
+}
+
+/* §multi-cores — the front machine, bare metal: more busy threads than free cores = the lightest of them, one for each core that is
+ * lent (its owner's threads are niced: ours gets about two thirds of it). */
+static void pin_borrow(int cores, UINT64 lent)
+{
+    static UINT64 t0;
+    static struct pin_thr now[64];
+    struct timespec c;
+    struct dirent *de;
+    int n = 0, busy = 0, away = 0;
+    DIR *d;
+    if (!lent) { g_pin_nthr = 0; t0 = 0; return; }
+    clock_gettime(CLOCK_MONOTONIC, &c);
+    const UINT64 t = PIN_NS(c), dt = t - t0;
+    if (t0 && dt < 300000000ull) return;                                /* (nudged: too short to tell) */
+    if (!(d = opendir("/proc/self/task"))) return;
+    while ((de = readdir(d)) != NULL && n < 64) {
+        const pid_t tid = (pid_t)atoi(de->d_name);
+        int keep = tid <= 0 || tid == g_pin_vcpu_tid;
+        for (int i = 0; i < 4; i++) keep |= g_pin_keep[i] == tid;
+        if (keep || clock_gettime((clockid_t)((~(unsigned)tid << 3) | 6u), &c)) continue;          /* (a thread's CPU clock) */
+        struct pin_thr *p = &now[n++];
+        *p = (struct pin_thr){ tid, PIN_NS(c), 0, -1 };
+        for (int i = 0; t0 && i < g_pin_nthr; i++) if (g_pin_thr[i].tid == tid && p->ns >= g_pin_thr[i].ns) {
+            p->pct = (unsigned)((p->ns - g_pin_thr[i].ns) * 100u / dt);
+            if (g_pin_thr[i].core >= 0 && (lent >> g_pin_thr[i].core & 1) && p->pct >= 15u) { p->core = g_pin_thr[i].core; away++; }
+        }
+        busy += p->pct >= 30u || p->core >= 0;
+    }
+    closedir(d);
+    for (int i = 0; i < n && busy - away < cores; i++) if (now[i].core >= 0) { now[i].core = -1; away--; }      /* a free core is better */
+    for (int core = 0; core < 64 && busy - away > cores; core++) {
+        int taken = !(lent >> core & 1), pick = -1;
+        for (int i = 0; i < n; i++) taken |= now[i].core == core;
+        for (int i = 0; !taken && i < n; i++)
+            if (now[i].core < 0 && now[i].pct >= 30u && (pick < 0 || now[i].pct < now[pick].pct)) pick = i;
+        if (pick >= 0) { now[pick].core = core; away++; }
+    }
+    memcpy(g_pin_thr, now, sizeof now);
+    g_pin_nthr = n; t0 = t;
+}
+#undef PIN_NS
+
+/* §multi — 다른 머신의 vCPU 코어에도 우리 다른 스레드를 두지 않는다 (남는 코어가 있을 때) · 켜지고 꺼질 때마다 달라진다 */
+static void pin_others_update(void)
+{
+    const UINT64 other = runreg_other_cores();
+    cpu_set_t o = g_pin_orig, w, own, f;
+    if (g_pin_core >= 0) CPU_CLR(g_pin_core, &o);
+    w = o;
+    for (UINT64 m = other, c = 0; m; m >>= 1, c++) if (m & 1) CPU_CLR((int)c, &w);
+    if (g_pin_core < 0 || !CPU_COUNT(&w)) w = o;
+    g_pin_wide = w;
+    /* §multi-cores (cpu_share.c) — in the back, while the front machine needs the shared cores: our own core and its SMT thread.
+     * A machine that found no core of its own goes to the ones of the other machines in the back. */
+    CPU_ZERO(&own);
+    if (g_pin_core >= 0) { if (g_pin_core < 64) own = g_pin_sib[g_pin_core]; CPU_SET(g_pin_core, &own); }
+    else for (int c = 0; c < 64; c++) if ((other & ~runreg_front_core()) >> c & 1) CPU_SET(c, &own);
+    CPU_AND(&f, &own, &g_pin_orig);
+    if (g_pin_core >= 0) CPU_SET(g_pin_core, &f);                       /* (an isolated core is not in the start-up set) */
+    /* the physical cores without a virtual CPU */
+    int cores = 0;
+    cpu_set_t seen;
+    CPU_ZERO(&seen);
+    for (int c = 0; c < 64; c++) if ((other >> c & 1) || c == g_pin_core) CPU_OR(&seen, &seen, &g_pin_sib[c]);
+    for (int c = 0; c < CPU_SETSIZE; c++) if (CPU_ISSET(c, &g_pin_orig) && !CPU_ISSET(c, &seen)) {
+        cores++;
+        CPU_SET(c, &seen);
+        if (c < 64) CPU_OR(&seen, &seen, &g_pin_sib[c]);
+    }
+    const unsigned load = pin_load();
+    const int as = host_pin_share(cores, load), narrow = as == PIN_BACK && CPU_COUNT(&f);
+    static int light;
+    if (!narrow || !g_pin_root || g_pin_core < 0) g_pin_lends = 0;
+    else if (load >= 30u) { g_pin_lends = 1; light = 0; }
+    else if (load >= 10u) light = 0;
+    else if (++light >= 4) g_pin_lends = 0;                             /* (the game ended) */
+    runreg_set_load(load, g_pin_lends);
+    if (g_pin_root) pin_borrow(cores, as == PIN_FRONT ? runreg_lent_cores() : 0);
+    g_pin_others = narrow ? f : w;
+}
+void host_pin_keep_wide(void)
+{
+    const pid_t t = pin_gettid();
+    for (int i = 0; i < 4; i++) {
+        pid_t none = 0;
+        if (g_pin_keep[i] == t || __atomic_compare_exchange_n(&g_pin_keep[i], &none, t, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
+    }
+}
+void host_pin_nudge(void) { if (__atomic_load_n(&g_pin_nudge_on, __ATOMIC_ACQUIRE)) sem_post(&g_pin_nudge); }
+
 void host_pin_to_others(int tid)
 {
     if (!g_pin_vcpu_tid) return;
-    sched_setaffinity((pid_t)tid, sizeof g_pin_others, &g_pin_others);
+    sched_setaffinity((pid_t)tid, sizeof g_pin_wide, &g_pin_wide);
 }
 
 /* /proc/interrupts 의 LOC(로컬 타이머) 줄에서 코어 c 의 값 — 없으면 0 */
@@ -87,6 +228,7 @@ static void *pin_keeper(void *arg)
     unsigned t = 0; UINT64 loc0 = 0;
     (void)arg;
     for (;;) {
+        pin_others_update();
         /* 어플라이언스엔 셸이 없다 — 시작 10 s 뒤 vCPU 코어의 틱 비율을 한 번 (nohz_full 이 실제로 틱을 세웠나) */
         if (g_pin_core >= 0 && t == 5u) loc0 = pin_loc_count(g_pin_core);
         if (g_pin_core >= 0 && t == 15u)
@@ -94,7 +236,10 @@ static void *pin_keeper(void *arg)
                           (UINT64)g_pin_core, (UINT64)((pin_loc_count(g_pin_core) - loc0) / 10u));
         t++;
         pin_sweep();
-        sleep(1);
+        struct timespec to;
+        clock_gettime(CLOCK_REALTIME, &to);
+        to.tv_sec++;
+        while (sem_timedwait(&g_pin_nudge, &to) != 0 && errno == EINTR) {}
     }
     return NULL;
 }
@@ -232,6 +377,35 @@ static void uclamp_apply(void)
 }
 
 static void pin_start(void);
+static int pin_keep(void)                /* the keeper thread · 0 = it could not be made */
+{
+    pthread_t th;
+    g_pin_vcpu_tid = pin_gettid();
+    g_pin_vcpu_th = pthread_self();
+    sem_init(&g_pin_nudge, 0, 0);
+    if (pthread_create(&th, NULL, pin_keeper, NULL) != 0) { g_pin_vcpu_tid = 0; return 0; }
+    pthread_detach(th);
+    __atomic_store_n(&g_pin_nudge_on, 1, __ATOMIC_RELEASE);
+    return 1;
+}
+int host_cores(void)
+{
+    const char *e = getenv("HOST_CORES");                  /* tests */
+    if (e && atoi(e) > 0) return atoi(e);
+    int n = 0;
+    cpu_set_t sib, seen;
+    CPU_ZERO(&seen);
+    for (int i = 0; i < CPU_SETSIZE; i++) {
+        char p[96];
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", i);
+        if (CPU_ISSET(i, &seen)) continue;
+        CPU_ZERO(&sib);
+        if (pin_read_cpulist(p, &sib) <= 0) continue;      /* none there · off */
+        CPU_OR(&seen, &seen, &sib);
+        n++;
+    }
+    return n;
+}
 void host_vcpu_pin_start(void) { pin_start(); uclamp_apply(); se_apply(); }
 
 static void pin_start(void)
@@ -239,13 +413,18 @@ static void pin_start(void)
     const char *v = getenv("VCPU_PIN");
     cpu_set_t vset;
     int n = 0, last = -1, i;
-    pthread_t th;
+    g_pin_root = getenv("OSA_APPLIANCE") != NULL;
 
     cpu_set_t iso;
     int niso, iso_last = -1;
     if (sched_getaffinity(0, sizeof g_pin_orig, &g_pin_orig) != 0) return;
     for (i = 0; i < CPU_SETSIZE; i++) if (CPU_ISSET(i, &g_pin_orig)) { n++; last = i; }
     if (v && strcmp(v, "0") == 0) { serial_printf("[pin] VCPU_PIN=0 — 코어 고정 끔\n"); return; }
+    for (i = 0; i < 64; i++) {
+        char p[96];
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", i);
+        if (pin_read_cpulist(p, &g_pin_sib[i]) <= 0) CPU_SET(i, &g_pin_sib[i]);
+    }
     {   cpu_set_t nz; int nnz;                                           /* §vcpu-isol — 후보 = isolated ∪ nohz_full */
         niso = pin_read_cpulist("/sys/devices/system/cpu/isolated", &iso);
         nnz  = pin_read_cpulist("/sys/devices/system/cpu/nohz_full", &nz);
@@ -264,26 +443,42 @@ static void pin_start(void)
             return;
         }
         g_pin_core = c;
-    } else if (iso_last >= 0 && n >= 1) {                                /* §vcpu-isol — 격리 코어가 vCPU 의 자리 */
+    } else if (iso_last >= 0 && n >= 1 && !(iso_last < 64 && (runreg_other_cores() >> iso_last & 1))) {                                /* §vcpu-isol — 격리 코어가 vCPU 의 자리 */
         g_pin_core = iso_last;
         serial_printf("[pin] 격리 코어 (isolated ∪ nohz_full) — vCPU 는 코어 %u · 장치 IRQ → 하우스키핑 %u 개 코어: %u 개 옮김\n",
                       (UINT64)iso_last, (UINT64)n, (UINT64)pin_steer_irqs(&g_pin_orig));
     } else {
+        if (iso_last >= 0) for (last = -1, i = 0; i < CPU_SETSIZE; i++) if (CPU_ISSET(i, &g_pin_orig)) last = i;   /* §multi — 격리 코어는 다른 머신이 쓴다 */
         if (n < 3) { serial_printf("[pin] 쓸 수 있는 코어 %u 개 — 3 개 미만이라 고정 안 함\n", (UINT64)n); return; }
         g_pin_core = last;
+        /* §multi — 다른 머신의 vCPU 가 이미 있는 코어는 피한다 (모두 «마지막 코어» 를 고르면 둘이 하나를 나눠 쓴다).  그 코어의 SMT 형제도
+         * 되도록 피하고, 빈 코어가 없으면 고정하지 않는다 — 스케줄러가 나눈다. */
+        const UINT64 used = runreg_other_cores();
+        if (used) {
+            cpu_set_t near; int c1 = -1, c2 = -1;
+            CPU_ZERO(&near);
+            for (i = 0; i < 64; i++) if (used >> i & 1) CPU_OR(&near, &near, &g_pin_sib[i]);
+            for (i = 0; i < CPU_SETSIZE; i++) if (CPU_ISSET(i, &g_pin_orig) && !(i < 64 && (used >> i & 1))) { c2 = i; if (!CPU_ISSET(i, &near)) c1 = i; }
+            if (n - __builtin_popcountll(used) < 2) {
+                serial_printf("[pin] 다른 머신이 코어를 쓰고 있어 (%lx) 남는 코어가 없다 — 고정 안 함\n", used);
+                g_pin_core = -1;
+                pin_others_update();
+                pin_keep();              /* §multi-cores — it gives way in the back all the same */
+                return;
+            }
+            g_pin_core = c1 >= 0 ? c1 : c2;
+        }
     }
-    g_pin_others = g_pin_orig;
-    CPU_CLR(g_pin_core, &g_pin_others);
+    pin_others_update();
     CPU_ZERO(&vset); CPU_SET(g_pin_core, &vset);
-    g_pin_vcpu_tid = pin_gettid();
     /* ★지킴이를 «먼저» 만든다 — 메인이 아직 전체 지정일 때 만들어야 지킴이가 vCPU 코어를 물려받지 않는다. */
-    if (pthread_create(&th, NULL, pin_keeper, NULL) != 0) { g_pin_vcpu_tid = 0; return; }
-    pthread_detach(th);
+    if (!pin_keep()) return;
     if (sched_setaffinity(0, sizeof vset, &vset) != 0) {
         serial_printf("[pin] vCPU 스레드 고정 실패 — 끔\n");
         g_pin_vcpu_tid = 0;
         return;
     }
+    runreg_set_core(g_pin_core);
     serial_printf("[pin] vCPU 스레드 %u → 코어 %u · 나머지 스레드 → 코어 %u 개 (1 초마다 다시 적용)\n",
                   (UINT64)g_pin_vcpu_tid, (UINT64)g_pin_core, (UINT64)CPU_COUNT(&g_pin_others));
     pin_set_governor(g_pin_core);
@@ -293,5 +488,6 @@ static void pin_start(void)
 void host_vcpu_pin_release(void)
 {
     if (!g_pin_vcpu_tid) return;
+    if (g_pin_root) pin_nice(0, 0);
     sched_setaffinity(0, sizeof g_pin_orig, &g_pin_orig);   /* exec 이 이 지정을 새 이미지에 물려준다 */
 }

@@ -39,7 +39,7 @@ done
     || { sed -n '2,20p' "$0"; exit 1; }
 case "$VDIR" in /*) ;; *) VDIR="/$VDIR" ;; esac
 
-W=$(mktemp -d -p build install-disk.XXXXXX)
+W=$(tools/scratch.sh install-disk $(( $(du -sm "$INST" | cut -f1) * 2 + 200 )) $$)      # memory when it fits (§disk-wear)
 trap 'rm -rf "$W"' EXIT
 
 # ---- the host volume ----------------------------------------------------------

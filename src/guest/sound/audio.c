@@ -158,11 +158,56 @@ void audio_alarm(UINT32 ms)
     if (__atomic_load_n(&g_alarm_frames, __ATOMIC_RELAXED) < n) __atomic_store_n(&g_alarm_frames, n, __ATOMIC_RELAXED);
 }
 static void audio_tick(void *arg, UINT64 sched);
+extern void host_pin_keep_wide(void);    /* host/cpu_pin.h */
+#ifdef _WIN32
+extern void osa_thread_sound(void);      /* host/win/compat.c */
+#endif
 static void audio_tick_quiesceable(void *arg, UINT64 sched)
 {
+#ifdef _WIN32
+    { static __thread int up; if (!up) { up = 1; osa_thread_sound(); } }
+#endif
+    host_pin_keep_wide();                /* §multi-cores — not onto the virtual CPU's core: other machines may play through us */
     guest_dev_enter();
     audio_tick(arg, sched);
     guest_dev_leave();
+}
+
+/* `frames` of out_buf → the rings of the diagnostics and the host's device. */
+static UINT32 speaker_out(UINT32 frames, BOOLEAN alarm)
+{
+    /* ---- Mirror to capture ring (DEBUG_MODE only — no-op otherwise) ---- */
+    audio_capture_push(out_buf, frames);
+#if DEBUG_AUDIODBG
+    outcap_push(out_buf, frames);   /* dev-box mixed-output ring (Ctrl+Alt+A WAV) */
+#endif /* DEBUG_AUDIODBG */
+
+    /* ---- §host-vol — bare metal's volume: the speaker only (the recording and the rings above took the mix as it is),
+     * a straight ramp over the tick so a step does not click; the alarm plays at full. */
+    {
+        static INT32 g_prev = -1;
+        const INT32 g1 = alarm ? 32768 : (INT32)host_vol_gain_q15();
+        const INT32 g0 = g_prev < 0 ? g1 : g_prev;
+        g_prev = g1;
+        if (g0 != 32768 || g1 != 32768)
+            for (UINT32 f = 0; f < frames; f++) {
+                const INT32 g = g0 + (INT32)((INT64)(g1 - g0) * (INT64)(f + 1) / (INT64)frames);
+                for (UINT32 c = 0; c < AUDIO_CHANNELS; c++) {
+                    INT16 *p = &out_buf[f * AUDIO_CHANNELS + c];
+                    *p = (INT16)(((INT64)*p * g) / 32768);
+                }
+            }
+    }
+
+    /* ---- Write to HDA ---- */
+    UINT32 bytes = frames * AUDIO_FRAME_SIZE;
+    UINT32 written = host_audio_write(out_buf, bytes);
+    if (!written && host_audio_consume_xrun_reset()) {   /* it had run dry: the stream is empty now, and takes this very batch */
+        write_pos = 0;
+        written = host_audio_write(out_buf, bytes);
+    }
+    write_pos = (write_pos + written) % host_audio_get_buf_size();
+    return written;
 }
 
 static void audio_tick(void *arg, UINT64 sched)
@@ -307,8 +352,21 @@ static void audio_tick(void *arg, UINT64 sched)
      * share above (§g-mix), so nothing here moves guest state. */
     UINT32 frames;
     if (missed_deadline) {
-        /* Long gap: don't write the whole backlog in one shot (it would overrun
-         * the host ring).  One nominal tick; audio_out drops what piles up. */
+        /* ★§late-tick — the device played on meanwhile, out of its cushion, and the sources made the same stretch above (it is
+         * guest time): hand it over now.  It used to be one nominal tick, and audio_out dropped the rest — so every late tick
+         * took a bite out of the cushion, which only grows back by 2 ms in 50.  Real Windows · 4 cores · Win98 Quake II: ticks up
+         * to 65 ms late, a few a second → the device ran dry 32 times in 45 s, holes of 80-190 ms (2027-01-01).
+         * No more than the cushion lost, no more than there is: after a long stop (a load, a pause) nothing is made up. */
+        static int on = -1;
+        if (on < 0) { const char *e = getenv("AUDIO_LATE"); on = !(e && *e == '0'); }
+        UINT32 owed = w_raw > AUDIO_FRAMES_PER_TICK ? w_raw - AUDIO_FRAMES_PER_TICK : 0;
+        const UINT32 most = AUDIO_RATE / 10u;             /* 100 ms — past it the device ran dry long ago */
+        if (owed > most) owed = most;
+        while (on && owed) {
+            const UINT32 n = aout_backlog(out_buf, owed < MAX_FRAMES ? owed : MAX_FRAMES);
+            if (!n || !speaker_out(n, FALSE)) break;
+            owed -= n;
+        }
         frames = AUDIO_FRAMES_PER_TICK;
     } else {
         UINT64 f = ((UINT64)elapsed_us * AUDIO_RATE) / 1000000ull;
@@ -338,33 +396,7 @@ static void audio_tick(void *arg, UINT64 sched)
         __atomic_store_n(&g_alarm_frames, left, __ATOMIC_RELAXED);
     }
 
-    /* ---- Mirror to capture ring (DEBUG_MODE only — no-op otherwise) ---- */
-    audio_capture_push(out_buf, frames);
-#if DEBUG_AUDIODBG
-    outcap_push(out_buf, frames);   /* dev-box mixed-output ring (Ctrl+Alt+A WAV) */
-#endif /* DEBUG_AUDIODBG */
-
-    /* ---- §host-vol — bare metal's volume: the speaker only (the recording and the rings above took the mix as it is),
-     * a straight ramp over the tick so a step does not click; the alarm plays at full. */
-    {
-        static INT32 g_prev = -1;
-        const INT32 g1 = alarm ? 32768 : (INT32)host_vol_gain_q15();
-        const INT32 g0 = g_prev < 0 ? g1 : g_prev;
-        g_prev = g1;
-        if (g0 != 32768 || g1 != 32768)
-            for (UINT32 f = 0; f < frames; f++) {
-                const INT32 g = g0 + (INT32)((INT64)(g1 - g0) * (INT64)(f + 1) / (INT64)frames);
-                for (UINT32 c = 0; c < AUDIO_CHANNELS; c++) {
-                    INT16 *p = &out_buf[f * AUDIO_CHANNELS + c];
-                    *p = (INT16)(((INT64)*p * g) / 32768);
-                }
-            }
-    }
-
-    /* ---- Write to HDA ---- */
-    UINT32 bytes = frames * AUDIO_FRAME_SIZE;
-    UINT32 written = host_audio_write(out_buf, bytes);
-    write_pos = (write_pos + written) % buf_size;
+    const UINT32 written = speaker_out(frames, alarm);
 
     /* §steer-check — 세 계측(tee·xrun·큐)이 전부 정상인데 소리가 깨지는 경우가
      * 실재한다(2026-08-24, 스냅샷 중간 로드).  그때 남는 후보는 「내용은 맞는데

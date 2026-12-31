@@ -891,6 +891,7 @@ static void draw_topbar_embed(surface_t *s)
     case LOG_SRC_E9:  filter = "0xE9";  break;
     case LOG_SRC_402: filter = "0x402"; break;
     case LOG_SRC_MACRO: filter = "Macro"; break;
+    case LOG_SRC_KERNEL: filter = "Kernel"; break;
     default:          filter = "All";   break;
     }
     UINT32 fcol = 1;   /* `╔` 다음 칸부터 */
@@ -954,6 +955,7 @@ static void draw_line(surface_t *s, UINT32 row, UINT32 v_idx)
     if (src == LOG_SRC_402)      fg_text = CGA_LIGHT_GREEN;
     else if (src == LOG_SRC_E9)  fg_text = CGA_LIGHT_CYAN;
     else if (src == LOG_SRC_MACRO) fg_text = CGA_YELLOW;
+    else if (src == LOG_SRC_KERNEL) fg_text = UI_LOG_KERNEL;
 
     /* line 텍스트 — codepoint 단위로 끊어 그림 (UTF-8 → CP437 transliterate).
      * ring 에서 lookahead 4 byte 가 wrap 가능하므로 작은 stage 버퍼로 복사.
@@ -1276,6 +1278,7 @@ static EFI_STATUS export_write_line(meta_file_t *f, UINT32 li)
     case LOG_SRC_E9:  prefix = "[e9  ] "; break;
     case LOG_SRC_402: prefix = "[402 ] "; break;
     case LOG_SRC_MACRO: prefix = "[mac ] "; break;
+    case LOG_SRC_KERNEL: prefix = "[kern] "; break;
     default:          prefix = "[??? ] "; break;
     }
     EFI_STATUS st = meta_write(f, prefix, 7);
@@ -1443,6 +1446,7 @@ static void dd_act_filter_udos(void)  { source_filter_set(LOG_SRC_HV);  }
 static void dd_act_filter_e9(void)    { source_filter_set(LOG_SRC_E9);  }
 static void dd_act_filter_402(void)   { source_filter_set(LOG_SRC_402); }
 static void dd_act_filter_macro(void) { source_filter_set(LOG_SRC_MACRO); }
+static void dd_act_filter_kernel(void) { source_filter_set(LOG_SRC_KERNEL); }
 static void dd_act_find_fwd(void)     { prompt_find(FALSE); }
 static void dd_act_find_bwd(void)     { prompt_find(TRUE);  }
 static void dd_act_find_next(void)    { do_find(FALSE);     }
@@ -1454,6 +1458,7 @@ static BOOLEAN view_chk_udos(void) { return hl_state.source_filter == LOG_SRC_HV
 static BOOLEAN view_chk_e9(void)   { return hl_state.source_filter == LOG_SRC_E9;  }
 static BOOLEAN view_chk_402(void)  { return hl_state.source_filter == LOG_SRC_402; }
 static BOOLEAN view_chk_macro(void) { return hl_state.source_filter == LOG_SRC_MACRO; }
+static BOOLEAN view_chk_kernel(void) { return hl_state.source_filter == LOG_SRC_KERNEL; }
 
 static const dd_item_t edit_items[] = {
     { DD_ACTION,    "Select All",  "Ctrl+A", NULL, dd_act_select_all },
@@ -1468,6 +1473,7 @@ static const dd_item_t view_items[] = {
     { DD_ACTION,    "0xE9",  NULL, view_chk_e9,   dd_act_filter_e9   },
     { DD_ACTION,    "0x402", NULL, view_chk_402,  dd_act_filter_402  },
     { DD_ACTION,    "Macro", NULL, view_chk_macro, dd_act_filter_macro },
+    { DD_ACTION,    "Kernel", NULL, view_chk_kernel, dd_act_filter_kernel },
 };
 
 static const dd_item_t search_items[] = {
@@ -1481,7 +1487,7 @@ static const dd_item_t search_items[] = {
 #define DD_N_MAIN 3
 static const dd_menu_t dd_main[DD_N_MAIN] = {
     { edit_items,   4, 1  },     /* E_dit  col 1 */
-    { view_items,   4, 7  },     /* V_iew  col 7 */
+    { view_items,   sizeof view_items / sizeof view_items[0], 7 },     /* V_iew  col 7 */
     { search_items, 5, 13 },     /* S_earch col 13 */
 };
 

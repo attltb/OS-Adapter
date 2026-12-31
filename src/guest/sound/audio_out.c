@@ -128,6 +128,20 @@ static UINT32 rs_pull(INT16 *out, UINT32 n, double r_long)
     return done;
 }
 
+UINT32 aout_backlog(INT16 *out, UINT32 n)
+{
+    const UINT32 lvl = f_level();
+    if (ws_on || !primed || lvl <= RS_TARGET) return 0;
+    if (n > lvl - RS_TARGET) n = lvl - RS_TARGET;
+    const UINT32 w = (UINT32)(rs_frac >> 16);     /* the place between two frames rs_pull stopped at */
+    for (UINT32 i = 0; i < n; i++, f_rd++)
+        for (UINT32 c = 0; c < 2; c++) {
+            INT32 s0 = f_at(f_rd, c), s1 = f_at(f_rd + 1, c);
+            out[i * 2u + c] = (INT16)(s0 + (((s1 - s0) * (INT32)w) >> 16));
+        }
+    return n;
+}
+
 /* ---- WSOLA ----------------------------------------------------------------- */
 static void ws_start(void)
 {

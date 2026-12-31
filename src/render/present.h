@@ -33,6 +33,9 @@ void present_now(void);
  * present guard — host_display_ensure runs inside it. */
 void present_paint_no_flush(void);
 
+/* This program's picture now, small (w × h, 4:3 · XRGB): the switcher's cards (ui/ui_switcher.c).  FALSE = none yet. */
+BOOLEAN present_small(UINT32 *dst, UINT32 w, UINT32 h);
+
 /* Reentrant present — callback (snapshot save/load progress) 안에서 호출.
  * lock 무시 + present_frame 직접.  single-thread BSP 가정이라 race 없음.
  * 외부에서 일반 호출 금지. */

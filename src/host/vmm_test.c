@@ -50,6 +50,7 @@
 #include "driver/kbd_dev.h"      /* kbd_dev_key_down/up — synthesize the hotkey chord */
 #include "driver/mouse_dev.h"    /* mouse_dev_report — synthesize a headless mouse click */
 #include "render/render_ctx.h"   /* hypervisor_surface — Layer-1 menu pixel audit */
+#include "render/logscreen.h"
 #include "render/present.h"      /* present_output_is_published_guest — §passthrough */
 #include "guest/vga/vga_device.h" /* vga_device_render_count — mode-set frame dump */
 #include "guest/vga/vga_trace.h"  /* vgatrace / note directives */
@@ -202,57 +203,65 @@ static UINT64 hyp_surface_nonzero(void)
  * PUBLISHED guest frame, which is a complete frame by construction (render_ctx.c
  * advances the published index only after the copy). Tear-free, but guest-only
  * (no UI overlay).  ★**Use it whenever the question is "did the GUEST tear".**
+ * `SHOT_SRC=both` adds the second card's frame beside the usual one (<path>.c1).
  * The default stays composite_surface so existing uses are unchanged. */
 static volatile sig_atomic_t g_shot_req;
 static const char *g_shot_path;
 static void shot_sig(int s) { (void)s; g_shot_req = 1; }
+/* §dual-head — the second card's published frame, to SHOT_PATH (`SHOT_SRC=c1`) or beside it as <SHOT_PATH>.c1 (`both`). */
+static void shot_dump_c1(int beside)
+{
+    extern surface_t c1_guest_present_current(void);
+    extern void      c1_guest_present_release(void);
+    if (!vga_card_dual()) return;
+    surface_t pub = c1_guest_present_current();
+    if (pub.pixels && pub.used.w && pub.used.h) {
+        UINT32 w = pub.used.w, h = pub.used.h;
+        char out[600], tmp[620];
+        snprintf(out, sizeof out, "%s%s", g_shot_path, beside ? ".c1" : "");
+        snprintf(tmp, sizeof tmp, "%s.tmp", out);
+        FILE *f = fopen(tmp, "wb");
+        if (f) {
+            fprintf(f, "P6\n%u %u\n255\n", w, h);
+            for (UINT32 y = 0; y < h; y++)
+                for (UINT32 x = 0; x < w; x++) {
+                    UINT32 c = pub.pixels[(size_t)(pub.used.y + y) * pub.stride + (pub.used.x + x)];
+                    unsigned char rgb[3] = { (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff };
+                    fwrite(rgb, 1, 3, f);
+                }
+            fclose(f);
+            rename(tmp, out);
+            printf("[shot] video card 2 → %s (%ux%u)\n", out, w, h);
+            fflush(stdout);
+        }
+    }
+    c1_guest_present_release();
+}
 static void shot_dump_tick(void *a, UINT64 sched)
 {
     (void)sched;
     (void)a;
     if (!g_shot_req || !g_shot_path) return;
     g_shot_req = 0;
-    static int src_pub = -1, src_c1 = 0;
+    static int src_pub = -1, src_c1 = 0, src_both = 0;
     if (src_pub < 0) {
         const char *e = getenv("SHOT_SRC");
         src_pub = (e && e[0] == 'p') ? 1 : 0;
         src_c1  = (e && e[0] == 'c' && e[1] == '1');   /* §dual-head — the second card's published frame */
+        src_both = (e && e[0] == 'b');                  /* the usual shot + the second card's beside it */
         if (src_pub) printf("[shot] source = published guest frame (tear-free)\n");
         if (src_c1)  printf("[shot] source = video card 2 (c1) published frame\n");
     }
     surface_t pub;
     surface_t *s = &composite_surface;
-    if (src_c1) {
-        extern surface_t c1_guest_present_current(void);
-        extern void      c1_guest_present_release(void);
-        if (!vga_card_dual()) return;
-        pub = c1_guest_present_current();
-        if (pub.pixels && pub.used.w && pub.used.h) {
-            UINT32 w = pub.used.w, h = pub.used.h;
-            char tmp[600]; snprintf(tmp, sizeof tmp, "%s.tmp", g_shot_path);
-            FILE *f = fopen(tmp, "wb");
-            if (f) {
-                fprintf(f, "P6\n%u %u\n255\n", w, h);
-                for (UINT32 y = 0; y < h; y++)
-                    for (UINT32 x = 0; x < w; x++) {
-                        UINT32 c = pub.pixels[(size_t)(pub.used.y + y) * pub.stride + (pub.used.x + x)];
-                        unsigned char rgb[3] = { (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff };
-                        fwrite(rgb, 1, 3, f);
-                    }
-                fclose(f);
-                rename(tmp, g_shot_path);
-                printf("[shot] video card 2 → %s (%ux%u)\n", g_shot_path, w, h);
-                fflush(stdout);
-            }
-        }
-        c1_guest_present_release();
-        return;
-    }
+    if (src_both || src_c1) shot_dump_c1(src_both);
+    if (src_c1) return;
     /* §passthrough — 합성을 건너뛴 프레임에서는 composite_surface 가 낡았다.
      * 그때는 노브와 무관하게 게시 버퍼가 «화면에 있는 것» 이다.
      * ★static src_pub 을 덮어쓰면 안 된다 — 한 번 passthrough 를 본 뒤로 UI 가
      * 떠도 계속 게스트만 찍게 된다.  판정은 이 호출에서만 유효한 지역값으로. */
     int use_pub = src_pub || present_output_is_published_guest();
+    if (!src_pub && logscreen_surface()) { s = logscreen_surface(); use_pub = 0; }   /* the debug console is open */
     if (use_pub) { pub = gv_present_current(); s = &pub; }   /* §dual-head — the shown card's frame */
     if (!s->pixels) { if (use_pub) gv_present_release(); return; }
     UINT32 w = s->used.w ? s->used.w : s->w;
@@ -674,6 +683,10 @@ static void key_pump_tick(void *a, UINT64 sched)
             kbd_dev_key_up(0x1D);                    /* Ctrl up */
             usleep(200000);
             printf("[key] ui: Ctrl+Alt+Pause\n");
+        } else if (!strcmp(line, "reset")) {         /* a cold reset, as port CF9 asks for it */
+            extern void host_reset_cold(void);
+            serial_printf("[key] reset\n");
+            host_reset_cold();                       /* does not return */
         } else if (!strcmp(line, "altf4")) {
             /* Alt+F4 chord (Alt HELD) — Win3.1 Program Manager "End session"
              * (follow with `enter` to confirm), to drive a headless exit-to-DOS

@@ -32,4 +32,8 @@ typedef char      CHAR8;
 #define TRUE  1
 #define FALSE 0
 
+#ifndef JIT_ABI
+#define JIT_ABI   /* the calling convention does not change a struct */
+#endif
+
 #endif

@@ -51,6 +51,7 @@ void host_enter_s3(void);
 
 /* host/drm.c §vt-graphics puts the VT back in KD_TEXT; the window tiers have no VT */
 __attribute__((weak)) void host_vt_text_restore(void) {}
+void seat_quit(void);                    /* host/seat.c — another program lights the screen before this one goes */
 
 static void reexec_app(const char *why)
 {
@@ -58,6 +59,7 @@ static void reexec_app(const char *why)
      * wrote into NVRAM has to reach the disk NOW or it never will.  A period
      * BIOS reboots straight out of its own "Save & Exit Setup" — that reset
      * IS this path. */
+    { extern void runreg_resetting(void); runreg_resetting(); }   /* §multi — back in a moment (its disks are let go meanwhile) */
     cmos_flush_if_dirty();
     /* §vidcap — the recording's file is finished (Cues · Duration), not cut off by the image swap.
      * After a reset the next image starts a new file (vidcap_carry below · DESIGN-VIDEO-CAPTURE §7.1). */
@@ -244,6 +246,8 @@ void host_end(const char *why)
     }
     alarm(10);
     printf("\n[sdl] %s — ending run\n", why);
+    seat_quit();                                                       /* §multi */
+    { extern void runreg_leave(void); runreg_leave(); }                /* §multi — turned off, not a crash */
     cmos_flush_if_dirty();
     { extern void disk_io_drain(void); disk_io_drain(); }              /* §disk-async — writes the guest was told are done */
     { extern EFI_STATUS meta_log_flush(void); meta_log_flush(); }
@@ -293,6 +297,8 @@ void host_power_off(void)
         unsetenv("OSA_MANAGER_META");
         reexec_app("power off -> back to OS Adapter Manager");
     }
+    seat_quit();                                          /* §multi */
+    { extern void runreg_leave(void); runreg_leave(); }   /* §multi */
     { extern void vidcap_shutdown(const char *why); vidcap_shutdown("power off"); }   /* §vidcap — finish the file */
     { extern void hyb_rec_dump(const char *why); hyb_rec_dump("power off"); }   /* §hyb-rec */
     { extern void log_ring_drain_sync(void); log_ring_drain_sync(); }   /* §log-ring — _exit 앞에 */
@@ -325,6 +331,8 @@ void host_enter_s3(void)
                         "to really sleep the host); guest-side FWV redirect only\n");
         return;
     }
+    { extern unsigned char seat_others(void);             /* §multi — the others run on: this machine only naps */
+      if (seat_others()) { fprintf(stderr, "[S3] other programs run: the computer stays awake\n"); return; } }
     fprintf(stderr, "[S3] suspending host: echo mem > /sys/power/state …\n");
     fflush(NULL);
     int fd = open("/sys/power/state", O_WRONLY | O_CLOEXEC);

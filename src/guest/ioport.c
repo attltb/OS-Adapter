@@ -368,7 +368,7 @@ void ioport_dispatch(const ioport_io_t *io)
             g_io_n[io->port][io->is_in ? 0 : 1]++;
             ioport_dispatch_live(io);
             g_io_host[io->port] += tsc_rdtsc() - t0;      /* §pace-flog — 포트별 호스트 시간 */
-        } else if ((g_dev_tap & DEV_TAP_HYB) && t_hyb_vcpu) {   /* §fx-share — 장치 함수 시간 (계측 판만) */
+        } else if (g_hyb_cb_time && t_hyb_vcpu) {   /* §fx-share — 장치 함수 시간 (계측 판만) */
             UINT64 t0 = tsc_rdtsc(); ioport_dispatch_live(io); hyb_meter_add_cb(tsc_rdtsc() - t0);
         } else
             ioport_dispatch_live(io);

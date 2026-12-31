@@ -131,6 +131,7 @@ void kbd_dev_note_guest_scancode(UINT8 sc);
 /* Emit a BREAK for everything the ledger holds.  Does not clear it — the ledger
  * empties itself as the guest reads those bytes back. */
 void kbd_dev_emit_guest_held_breaks(void (*sc_consumer)(UINT8));
+void kbd_dev_emit_all_breaks(void (*sc_consumer)(UINT8));      /* … and for what is down now: the guest runs on */
 
 BOOLEAN kbd_dev_guest_holds_any(void);
 

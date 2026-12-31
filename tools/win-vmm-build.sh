@@ -31,7 +31,7 @@ O=build/win-obj
 mkdir -p "$O" build/win
 
 # the Linux host backends — the box runner replaces them (src/host/win/unported.c holds their symbols meanwhile)
-WIN_DROP="kvm host/ring0 host/alsa host/pcspkr host/input_enum host/mouse_cpi
+WIN_DROP="kvm host/ring0 host/alsa host/audio_mix host/pcspkr host/input_enum host/mouse_cpi
           host/cpu_pin host/hugepage host/net_bridge
           host/optical_dev_linux host/shmem host/vhost_user host/gl_dmabuf
           fs/posix_host guest/port/prt_usb guest/port/prt_host host/com_host"

@@ -36,6 +36,8 @@ BOOLEAN debug_freeze_take(char *reason_out, int cap, BOOLEAN *freeze_out);
 
 /* BSP only, guest stopped: write the full bundle; if freeze, spin afterwards. */
 void    debug_freeze_service(const char *reason, BOOLEAN freeze);
+/* BSP only, guest stopped: a detector thinks the guest is stuck — one bundle a run, the guest goes on (FREEZE_HALT=1 stops it). */
+void    debug_freeze_suspect(const char *reason);
 
 /* Arm the off-BSP heartbeat watchdog (call once at VM init). */
 void    debug_freeze_init(void);
@@ -44,6 +46,7 @@ void    debug_freeze_init(void);
 static inline void    debug_freeze_request(const char *r, BOOLEAN f) { (void)r; (void)f; }
 static inline BOOLEAN debug_freeze_take(char *r, int c, BOOLEAN *f)  { (void)r; (void)c; (void)f; return FALSE; }
 static inline void    debug_freeze_service(const char *r, BOOLEAN f) { (void)r; (void)f; }
+static inline void    debug_freeze_suspect(const char *r) { (void)r; }
 static inline void    debug_freeze_init(void) { }
 #endif
 

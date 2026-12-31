@@ -100,12 +100,12 @@ static void poll_note(UINT32 v)
 extern UINT32   bcore_overlay_addr(void);
 extern void     bcore_vsync(void);
 static BOOLEAN  g_engine;           /* the engine is up (banshee_engine_start) */
-/* BANSHEE_TRACE=1 — every register-space / I/O-BAR access except status reads (driver bring-up). */
+/* BANSHEE_TRACE=1 — every register-space / I/O-BAR access except status reads (driver bring-up) · 2 = those too · 3 = only the DAC's (gamma) and vidProcCfg. */
 static int      g_trace = -1;
 static void trc(const char *what, UINT32 a, UINT32 v, UINT32 size)
 {
     if (g_trace < 0) { const char *e = getenv("BANSHEE_TRACE"); g_trace = e && *e ? (int)(*e - '0') : 0; }
-    if (!g_trace) return;
+    if (!g_trace || (g_trace == 3 && ((a & 0x1ffff00) || (a & 0xfc) < 0x4c || (a & 0xfc) > 0x5c))) return;
     static UINT32 n;
     if (++n > 20000) return;
     serial_printf("[bns-trc] %a %x = %x (%u)\n", what, (UINT64)a, (UINT64)v, (UINT64)size);
@@ -272,6 +272,7 @@ static void bns_who(const char *what, UINT32 val)
     #undef WHO_SYM
 }
 
+static UINT32 g_start_said;       /* vidDesktopStartAddr lines since the last screen size */
 #define W(field, name) do { bns_log(name, B.field, val); B.field = val; } while (0)
 
 static void bns_ext_outl(UINT32 off, UINT32 val)
@@ -332,14 +333,21 @@ static void bns_ext_outl(UINT32 off, UINT32 val)
         break;
     case Video_vidChromaKeyMin:            B.vidChromaKeyMin = val; break;
     case Video_vidChromaKeyMax:            B.vidChromaKeyMax = val; break;
-    case Video_vidScreenSize:              bns_who("vidScreenSize", val); W(vidScreenSize, "vidScreenSize"); if (g_engine) bcore_screen_size(val); break;
+    case Video_vidScreenSize:              bns_who("vidScreenSize", val); if (B.vidScreenSize != val) g_start_said = 0; W(vidScreenSize, "vidScreenSize"); if (g_engine) bcore_screen_size(val); break;
     case Video_vidOverlayStartCoords:      B.ovlStart = val; break;
     case Video_vidOverlayEndScreenCoords:  B.ovlEnd = val; break;
     case Video_vidOverlayDudx:             B.ovlDudx = val & 0xffffff; break;
     case Video_vidOverlayDudxOffsetSrcWidth: B.ovlDudxOffsetSrcWidth = val; break;
     case Video_vidOverlayDvdy:             B.ovlDvdy = val & 0xffffff; break;
     case Video_vidOverlayDvdyOffset:       B.ovlDvdyOffset = val; break;
-    case Video_vidDesktopStartAddr:        val &= 0xffffff; W(vidDesktopStartAddr, "vidDesktopStartAddr"); break;
+    case Video_vidDesktopStartAddr:        val &= 0xffffff;
+        /* a program that flips pages writes it every frame (Voodoo3 Glide · DirectDraw): the first 8 per screen size, unless traced */
+        if (B.vidDesktopStartAddr != val && (g_trace > 0 || g_start_said < 8)) {
+            bns_log("vidDesktopStartAddr", B.vidDesktopStartAddr, val);
+            if (++g_start_said == 8 && g_trace <= 0) serial_printf("[banshee] vidDesktopStartAddr: page flips -- no more of these until the screen size changes\n");
+        }
+        B.vidDesktopStartAddr = val;
+        break;
     case Video_vidDesktopOverlayStride:    W(vidDesktopOverlayStride, "vidDesktopOverlayStride"); break;
     default: break;                        /* status · strapInfo read-only; 0xB0-0xDF take no dword (86Box) */
     }

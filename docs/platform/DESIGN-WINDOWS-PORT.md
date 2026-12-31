@@ -185,8 +185,8 @@ w98v × 세 엔진) 와 2 (HYBRID 기본 = NEW ↔ `HYB_RT_NET=0`) — **믿는 
    (Disk Pool — 12-30 부터 OS Adapter Folder · Downloads · Home Folder · 드라이브) · 플로피 목록이 4 MB 넘는 .img 를 뺌.  ★고친 것: 윈도우 `realpath` 는 `D:\a\b` · `D:\` 를 주어
    매체 파일이 모두 «A machine cannot reach the drive» 로 거절됐다 → `/` 로 바꿔 견주고 대소문자 무시 (`ui_manager.c` `slash_path`).
    Wine 의 드라이브엔 GPT / MBR 식별자가 없어 풀 밖 파일은 거기서 끝났다 (`[manager] media …: on volume 0 (C:), which has no GPT / MBR identity`).
-   - ☐ 풀 밖 파일 (다운로드 폴더의 ISO · 다른 드라이브 · USB): `gpt:<guid>:/…` 로 적히나 · 그 머신을 켜면 CD / A: 로 부팅하나.
-   - ☐ 풀 안 CD (.iso · .cue 묶음) 로 만든 머신을 박스 러너로 켜서 CD 부팅 (Wine 엔 WHPX 가 없어 머신은 못 켰다).
+   - ✅ 풀 밖 파일 (12-31 · Windows 10 · 0.8.2 설치판): 다운로드 폴더의 ISO · USB 막대의 ISO 가 `gpt:<guid>:/…` 로 적히고 TinyCore 가 CD 로 바탕 화면까지 (Linux 구성 · P4).  플로피 (A:) 는 안 봄.
+   - ✅ 풀 안 .cue 묶음 (같은 날): 한 줄로 보이고 CD 부팅.
 
 윈도우와 무관 (12-16 – 12-18): §cl-blt-order (WHPX 엔 쌓는 쓰기 링이 없다) · §kpit-win 의 커널 8254 쪽 · §dmx-nest (KVM PIT) · §avic-off (KVM 모듈) ·
 §ram-huge · §a20-low (리눅스 메모리 — 윈도우의 큰 쪽은 «메모리에 페이지 잠금» 권한이 필요해 보통 사용자에겐 없다) · §noperf-coal · §multi-gpu · §sata-bg · §lib-ram ·
@@ -366,6 +366,11 @@ JIT 은 레지스터 밖 상태 (CR2 · DR6/7 · EFER · MSR · FPU 이미지 ·
   그 스레드를 기다리는데, vCPU · 휠이 코어 둘을 갖고 남은 둘에서 다른 프로그램과 같은 우선순위로 다퉜다.  0.3 초마다 프로세스 몇 개를 띄우는 셸 루프만으로
   끊겼다 (XP · HV · Quake 2 800×600 · 2200G · 병합 전부터).  한 판 안에서 우선순위만 번갈아 바꿈 (5 초에 33 ms 넘은 장): 그대로 5–17 · 그 스레드만 +1 0 · 우리 스레드 전부 +1 0–2.
   같은 부하, 고친 빌드 ↔ `PT_PRIO=0`: OpenGL 0–1 ↔ 6–9 장 · 제한 없음 156–162 ↔ 135–139 fps · Glide 59–60 (보인 것 58–59) ↔ 55–56 (50–52) fps · JIT_ONLY 둘 다 59 (0 ↔ 0–1 장).
+- ★**§r0-qpc** (12-30 · `ring0_win.c` `hv_clock_page`): 링 0 VM 안에서 `QueryPerformanceCounter` 를 부르면 영영 안 돌아왔다.  ntdll 이 읽는 Hyper-V
+  시계 페이지는 하이퍼바이저 것이라, 비추기 (`WHvMapGpaRange`) 는 성공하는데 첫 읽기가 끝나지 않는다 (exit 없음 · 취소는 먹지만 다시 들어가면 같은 자리).
+  우리 시계는 TSC (§win-clock) 라 안 걸렸고, winpthreads 의 시간 제한 대기가 안에서 부른다 — Voodoo 명령 큐가 꽉 찰 때 (Win98 Test Drive 6 의 로고).
+  그 상태에서 앱을 끝내자 윈도우 전체가 멈춤 (버그체크 133h · 한 번; 취소를 몇 번 넣은 뒤 끝낸 판은 멀쩡).  고침: 그 자리에 0 으로 찬 페이지 → ntdll 이
+  시스템콜로 간다.  `JIT_RING0=selftest` 에 줄 추가.  찾은 법: 전체 덤프 + `r0_watchdog` (R0_WD=1).
 - ★**§wheel-core** (12-19 · `cpu_pin_win.c`): 타이머 휠 스레드도 코어 하나에 고정하고, 우리 다른 스레드의 **선호 코어**는 그 코어 밖으로 옮긴다.
   DOS Cirrus Doom2 HYBRID 에서 소리와 화면이 같이 50–700 ms 멈춤 (사용자가 들음 · 한 판에 몇 번 · PC 의 다른 부하에 따라 들쭉날쭉).
   WPR CPU 기록: 오디오 일꾼 (우선순위 13) 은 제때 깨워졌는데 80–180 ms 동안 «실행 가능» 으로만 머묾.  그 선호 코어 = TIME_CRITICAL 휠이
@@ -479,6 +484,23 @@ VRAM 을 지우며 고리를 덮음 → 0 이 명령 만 개 → STOP 0xEA).  �
   스레드는 잠들지 않고 시계를 돌며 기다린다 (`OSA_TIMER_SPIN=0` = 끔 · `TIMER_LAT=1`).  휠 스레드 = `THREAD_PRIORITY_TIME_CRITICAL`.
   §pin-order: vCPU 고정은 나머지 스레드를 먼저 그 코어에서 빼고 묶는다 (반대면 부팅 전 2–5 s 검은 화면).  큰 페이지 (§win-huge): 권한은 잡지만
   이 PC 는 물리 메모리 조각남으로 2 MB 하나 넘게 실패 → 4 KB.
+  ★§win-spin-late (12-30): 1–3 ms 늦어도 되는 짧은 타이머는 `timer_set_nospin` 으로 헛돌기에서 뺀다 — SB16 스트림 1 ms 눈금 (블록 ≥ 8 ms 일 때만 ·
+  `SB16_SPIN=1` = 예전) · Hybrid 의 판정 1 ms 창 (`HYB_FX_SPIN=1` = 예전).  소리가 나는 동안 늘 코어 하나를 TIME_CRITICAL 로 돌려, 4 코어 PC 에선
+  Voodoo 스레드 셋이 남은 두 코어에 몰렸다 (JIT_ONLY 는 게스트 타이머를 vCPU 가 발화해 안 걸렸다).  Win98 Test Drive 6 출발선 (Ryzen 3 2200G ·
+  같은 주행에서 번갈아): Hybrid 18.7 → 27.3 · JIT_ONLY 26–28 새 그림/s · 소리 구멍 0 · 잃은 블록 IRQ 0 (`SELFCHECK=1`).  Super Tetris (Win98 · Hybrid · 예전에 소리가 깨졌던 곳) = 사용자가 들어 보고 문제 없음.  도스: Heretic · PCPBench 같음 ·
+  Quake 1 000 → 1 050.  CT5880 (XP) 의 1 ms 눈금은 그대로 — BM98 은 헛돌기를 꺼도 19–20 이라 원인이 아니다.
+  ★§wheel-vcpu (2027-01-01 · `compat.c` · `jit_plan_run.inc` `wheel_watch_arm`): Hybrid 가 JIT 으로 도는 동안은 헛돌지 않는다 — 어차피 쉬지 않는 vCPU 가
+  사이클 예산을 «남은 시간의 3/4» 으로 걸어 1 ms 마감 전에 여섯 번쯤 C 로 돌아와 시계를 보고, 때가 되면 자고 있는 휠을 깨운다.  3 ms 이어서 JIT 이면
+  맡고, HLT · HV 로 갈 때 돌려준다.  주기 0.5 ms 미만 (도스 게임의 IRQ0 샘플 DAC) 은 예전처럼 헛돈다.  `WHEEL_VCPU=0` = 예전.
+  까닭: 게임이 켠 PIT 1 ms 때문에 휠이 코어 하나를 다 써 Voodoo 스레드 셋이 두 코어에 몰렸다 (JIT_ONLY 는 vCPU 가 마감을 쥐어 안 걸렸다).
+  Win98 Quake II (Voodoo2 · 윈도우 10 · Ryzen 3 2200G · 4 코어 · timedemo): Hybrid 끔 28.8–30.0 → 켬 54.0–54.4 fps · JIT_ONLY 55.4–56.2.
+
+  ★§late-tick (2027-01-01 · `audio.c` · `audio_out.c` `aout_backlog` · `compat.c` `osa_thread_sound`): 같은 장면에서 소리가 끊겼다 — HDMI 로 녹음한 441 Hz 톤에
+  45 초 동안 구멍 48–84 곳 (80–190 ms) · 장치가 바닥난 것 32 번.  소리 틱 (4 ms) 이 3D 카드의 그리기 스레드 셋에 밀려 최대 65 ms 늦었고, 늦은 틱은 4 ms 분만
+  쓰고 나머지를 버려 여유분 (80 ms) 이 늦을 때마다 깎였다.  이제 ① 늦은 틱은 그 사이 게스트가 만든 소리를 바로 넘긴다 (모든 플랫폼 · `AUDIO_LATE=0` = 예전) ② 윈도우에서 소리
+  스레드는 가장 높은 우선순위 (타이머 휠과 같음 · `SOUND_PRIO=0` = 예전).  구멍 48 → 0 (둘 다 켬 두 번 · 하나씩만 켜도 0) · fps 그대로.  리눅스에서 코어를 일부러 채운 판: 17 → 0.
+  ★재는 법: 게스트의 `SNDREC32 /play` 로 톤 · 저쪽 HDMI 를 녹음.  ALSA `null` 출력으로 재면 안 된다 — 대기량을 늘 0 으로 답해 0.22 초마다 9 ms 가 빈다 (시험 출력에서만).
+  대가 (`TIMER_LAT=1` · 2 초에 ~6 700 번): 50 µs 넘게 늦은 넘김 0 → ~6 % · 0.5 ms 넘게 0 → ~1 %.
 - **디스크**: 이미지 = 파일 · 패스스루 (§win-box) = 관리자 Start → `osa-install box-check` (osa-disks 가 붙인 이미지는 떼고) → 디스크마다 UAC 로
   `osa-install open-disk` (★Start 마다 묻는다) → 도우미가 볼륨을 FSCTL_LOCK_VOLUME + DISMOUNT (열린 파일 있으면 거절 · 윈도우가 든 디스크는 늘
   거절) · 핸들을 관리자에 상속 복제 → `KVM_HOST_DISKS=\\.\PhysicalDriveN:h=…:v=…` → 관리자로 돌아오면 닫아 볼륨이 돌아간다.  ★리눅스와 다른 정책

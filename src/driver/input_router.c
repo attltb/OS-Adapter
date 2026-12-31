@@ -24,6 +24,8 @@
 #include "driver/mouse_dev.h"
 #include "driver/early_del.h"
 #include "driver/hotkey.h"
+#include "guest/kbd/i8042.h"
+#include "ui/ui_switcher.h"
 #include "ui/ui.h"
 #include "ui/ui_snapshot.h"
 #include "config/setup_cfg.h"
@@ -281,6 +283,7 @@ static void run_action(UINT32 i, const setup_cfg_t *cfg)
     case HOTKEY_ACTION_MOUSE_RELEASE: fb_request_mouse_release();       break;
     case HOTKEY_ACTION_MACRO_STOP:   macro_kill_toggle();               break;   /* DESIGN-MACRO §7 */
     case HOTKEY_ACTION_FULLSCREEN:   fb_request_fullscreen();           break;
+    case HOTKEY_ACTION_SWITCHER:     ui_switcher_toggle();              break;
     case HOTKEY_ACTION_VOL_UP:       input_router_volume_key(1);        break;
     case HOTKEY_ACTION_VOL_DOWN:     input_router_volume_key(-1);       break;
     case HOTKEY_ACTION_VOL_MUTE:     input_router_volume_key(0);        break;
@@ -333,7 +336,7 @@ static void run_action(UINT32 i, const setup_cfg_t *cfg)
 static BOOLEAN hotkey_is_host_level(UINT32 i)
 {
     return i == HOTKEY_ACTION_OPEN_MENU || i == HOTKEY_ACTION_MOUSE_RELEASE || i == HOTKEY_ACTION_FULLSCREEN
-        || i == HOTKEY_ACTION_VOL_UP || i == HOTKEY_ACTION_VOL_DOWN || i == HOTKEY_ACTION_VOL_MUTE;
+        || i == HOTKEY_ACTION_SWITCHER || i == HOTKEY_ACTION_VOL_UP || i == HOTKEY_ACTION_VOL_DOWN || i == HOTKEY_ACTION_VOL_MUTE;
 }
 
 static BOOLEAN check_hotkeys(void)
@@ -430,6 +433,13 @@ static BOOLEAN check_hotkeys(void)
             hotkey_binding_t hb = setup_cfg_hotkey(cfg, (hotkey_action_t)i);   /* (auto) → the user's (§4.2) */
             if (rec && i == HOTKEY_ACTION_OPEN_MENU && !hb.key) hb = hotkey_default_binding(HOTKEY_ACTION_OPEN_MENU);
             const hotkey_binding_t *b = &hb;
+            if (ui_switcher_active() && i != HOTKEY_ACTION_SWITCHER && (i < HOTKEY_ACTION_VOL_UP || i > HOTKEY_ACTION_VOL_MUTE)) {
+                router.prev_user_chord[i] = b->key && kbd_dev_is_pressed(b->key);      /* §multi — not while the switcher is up */
+                continue;
+            }
+            /* Just given this key (Manager ▶ Settings): the press that gave it is not the first use of it. */
+            static hotkey_binding_t s_had[HOTKEY_ACTION_COUNT];
+            if (!hotkey_same(&s_had[i], b)) { s_had[i] = *b; router.prev_user_chord[i] = b->key && kbd_dev_is_pressed(b->key); }
             /* Unbound (key==0) 은 항상 false — prev 도 false 로 안정.    */
             BOOLEAN keyd  = (b->key != 0) && kbd_dev_is_pressed(b->key);
             BOOLEAN chord = keyd && b->mods == cur_mods;
@@ -483,7 +493,7 @@ static BOOLEAN check_hotkeys(void)
         }
         /* §mac-hotkey — the rules' own hotkey("…") chords (tools/macro.c), on the same gate as the guest
          * hotkeys; the key is taken out of the guest's view the same way. */
-        if (dispatch_user && !ui_setup_hotkey_capturing()) {
+        if (dispatch_user && !ui_switcher_active() && !ui_setup_hotkey_capturing()) {
             UINT16 rk = 0;
             if (macro_hotkey_poll(cur_mods, fired, kbd_dev_is_pressed, &rk)) {
                 if (rk && rk != KBD_KEY_PAUSE) kbd_dev_force_release(rk);
@@ -517,7 +527,7 @@ static void on_kbd_dev_update(void)
      * 이미 enter 시엔 OBF flush + held-key break 주입, exit 시엔 make
      * 주입으로 게스트 상태 정리를 끝낸 뒤라, 이 notify 에서 같이 도착
      * 한 chord 바이트를 drain 하면 그게 전부 중복/오염이 된다. */
-    if (hotkey_fired) {
+    if (hotkey_fired || ui_switcher_active()) {
         kbd_dev_clear_scancode_queue();
         return;
     }
@@ -552,6 +562,10 @@ static void on_kbd_dev_update(void)
  * sees everything, so the menu chord can be rebound. */
 static void on_kbd_dev_key_event(UINT16 key, BOOLEAN down)
 {
+    if (ui_switcher_active()) {                             /* §multi — the switcher's; chords are hotkeys, not its keys */
+        if (!(ctrl_held() && alt_held())) ui_switcher_key(key, down);
+        return;
+    }
     /* Boot phase DEL latch (early_del).  vmm_main's boot path checks it
      * to decide whether to enter pre-VM Setup.  Editing-block Delete is
      * E0 0x53; numpad "." with NumLock off is 0x53.  Both should trigger
@@ -616,8 +630,28 @@ static INT32 clamp_i32(INT32 v, INT32 lo, INT32 hi)
     return v;
 }
 
+/* §multi — the switcher opens over a guest that runs on: what it believes is held is let go of (as after a host screen). */
+void input_router_leave_guest(void)
+{
+    if (ui_is_guest_paused() || ui_mode() == UI_MODE_BOOT) return;
+    kbd_dev_clear_scancode_queue();
+    kbd_dev_emit_all_breaks(i8042_inject_kbd_byte);
+    i8042_raise_kbd_irq_now();
+    input_router_guest_release_held();
+    mouse_dev_clear();
+    mouse_dev_report(0, 0, 0, 0);
+    if (router.guest_mouse_service) router.guest_mouse_service();
+}
+
 static void on_mouse_dev_update(void)
 {
+    if (ui_switcher_active()) {
+        INT16 x, y;
+        INT8  z;
+        UINT8 b;
+        if (mouse_dev_get_deltas(&x, &y, &z, &b)) ui_switcher_mouse(x, y, z, b);
+        return;
+    }
     if (!ui_is_guest_paused()) {
         if (router.guest_mouse_service)
             router.guest_mouse_service();

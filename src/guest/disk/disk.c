@@ -1,3 +1,4 @@
+#include "host/runreg.h"
 #include "tools/evpoint.h"   /* disk.read · disk.write (DESIGN-MACRO §5.3) */
 #include "guest/usb/usb_auto.h"
 #include "host/disk_optical.h"
@@ -1005,6 +1006,9 @@ BOOLEAN disk_image_busy_elsewhere(const char *path)
     return busy;
 }
 
+/* the same, a disk THIS program runs on counted too (§multi: the switcher starts a machine from inside another) */
+BOOLEAN disk_image_busy(const char *path) { return path && path[0] && (lock_find(path) >= 0 || disk_image_busy_elsewhere(path)); }
+
 const char *disk_lock_refused(void) { return g_lock_refused; }
 const char *disk_lock_holder(void)  { return g_lock_holder; }
 
@@ -1103,7 +1107,10 @@ static void bind_hdd_image(emu_disk_t *slot, const hdd_slot_t *topo_slot)
 static BOOLEAN passthrough_refused(const emu_disk_t *slot, host_disk_t *hd)
 {
     char why[160];
-    if (!host_disk_host_in_use(hd, why, sizeof why)) return FALSE;
+    if (!host_disk_host_in_use(hd, why, sizeof why)) {
+        if (runreg_claim_disk(host_disk_blockdev_path(hd))) return FALSE;       /* §multi */
+        snprintf(why, sizeof why, "another running machine has it");
+    }
     serial_printf("  [HDD] ★ hdd.%d: passthrough of %a refused — %a; slot left EMPTY\n",
                   (INT64)slot->topo_index, hd->model, why);
     return TRUE;

@@ -184,6 +184,9 @@ voodoo_wake_timer(void *priv)
     thread_set_event(voodoo->wake_fifo_thread); /*Wake up FIFO thread if moving from idle*/
 }
 
+extern int  voodoo_host_stats_on;       /* OSA_VOODOO_STATS (voodoo_host.c) */
+extern void voodoo_host_lfb_note(void);
+
 void
 voodoo_queue_command(voodoo_t *voodoo, uint32_t addr_type, uint32_t val)
 {
@@ -214,15 +217,11 @@ voodoo_queue_command(voodoo_t *voodoo, uint32_t addr_type, uint32_t val)
         voodoo->fifo_full_spin_checks += fifo_wait_spins;
     }
 
-#ifdef _WIN32
-    /* Reset only after an empty signal to avoid heavy ResetEvent churn on Windows. */
+    /* Reset only after an empty signal: a reset is a mutex round trip (Linux) or a system call (Windows) per write. */
     if (ATOMIC_LOAD(voodoo->fifo_empty_signaled)) {
         ATOMIC_STORE(voodoo->fifo_empty_signaled, 0);
         thread_reset_event(voodoo->fifo_empty_event);
     }
-#else
-    thread_reset_event(voodoo->fifo_empty_event);
-#endif
 
     fifo->val        = val;
     fifo->addr_type  = addr_type;
@@ -230,6 +229,8 @@ voodoo_queue_command(voodoo_t *voodoo, uint32_t addr_type, uint32_t val)
 
     if (((addr_type & FIFO_TYPE) == FIFO_WRITEW_FB) ||
         ((addr_type & FIFO_TYPE) == FIFO_WRITEL_FB)) {
+        if (__builtin_expect(voodoo_host_stats_on > 0, 0))
+            voodoo_host_lfb_note();
         fifo->target_buf = voodoo_queue_color_buf_tag(voodoo, voodoo->queued_fb_write_buffer);
         ATOMIC_INC(voodoo->pending_fb_writes_buf[fifo->target_buf]);
     } else if ((addr_type & FIFO_TYPE) == FIFO_WRITEL_REG) {
@@ -391,6 +392,56 @@ enum {
     CMDFIFO3_PC = (1 << 28)
 };
 
+/* §fifo-batch (OSA) — a run of memory writes (LFB · texture) from the FIFO.  The queueing side reads fifo_read_idx and adds to
+ * pending_fb_writes_buf on every write, so retiring entries one by one had both cores trade those cache lines per dword, and one
+ * 640x480 picture is 153 600 of them.  They are retired FIFO_BATCH at a time instead; whoever waits on them sees entries leave a
+ * little later, never early.  Order as before: the counts first, then the index (§lfb-skip). */
+#define FIFO_BATCH 64
+static void
+voodoo_fifo_run_mem(voodoo_t *voodoo, uint32_t type)
+{
+    int idx  = voodoo->fifo_read_idx;
+    int left = (int) (__atomic_load_n(&voodoo->fifo_write_idx, __ATOMIC_ACQUIRE) - idx);
+    int done[VOODOO_BUF_COUNT] = { 0 };
+    int n    = 0;
+
+    for (;;) {
+        fifo_entry_t *fifo = &voodoo->fifo[idx & FIFO_MASK];
+        const int     more = left > 0 && (fifo->addr_type & FIFO_TYPE) == type;
+
+        if (more) {
+            const uint32_t addr = fifo->addr_type & FIFO_ADDR;
+
+            if (type == FIFO_WRITEL_FB)
+                voodoo_fb_writel(addr, fifo->val, voodoo);
+            else if (type == FIFO_WRITEW_FB)
+                voodoo_fb_writew(addr, fifo->val, voodoo);
+            else if (!(fifo->addr_type & 0x400000))
+                voodoo_tex_writel(addr, fifo->val, voodoo);
+            if (type != FIFO_WRITEL_TEX && fifo->target_buf < VOODOO_BUF_COUNT)
+                done[fifo->target_buf]++;
+            fifo->addr_type = FIFO_INVALID;
+            idx++;
+            left--;
+            n++;
+        }
+        if (n && (!more || !left || n >= FIFO_BATCH)) {
+            for (int b = 0; b < VOODOO_BUF_COUNT; b++) {
+                if (done[b]) {
+                    __atomic_sub_fetch(&voodoo->pending_fb_writes_buf[b], done[b], __ATOMIC_SEQ_CST);
+                    done[b] = 0;
+                }
+            }
+            __atomic_store_n(&voodoo->fifo_read_idx, idx, __ATOMIC_RELEASE);
+            n = 0;
+        }
+        if (!more)
+            return;
+        if (!left && !(left = (int) (__atomic_load_n(&voodoo->fifo_write_idx, __ATOMIC_ACQUIRE) - idx)))
+            return;
+    }
+}
+
 void
 voodoo_fifo_thread(void *param)
 {
@@ -423,48 +474,16 @@ voodoo_fifo_thread(void *param)
                         fifo = &voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK];
                     }
                     break;
-                case FIFO_WRITEW_FB:
+                case FIFO_WRITEW_FB: /* §fifo-batch */
                     voodoo_wait_for_render_thread_idle(voodoo);
-                    while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEW_FB) {
-                        uint8_t target_buf = fifo->target_buf;
-
-                        voodoo_fb_writew(fifo->addr_type & FIFO_ADDR, fifo->val, voodoo);
-                        if (target_buf < VOODOO_BUF_COUNT) {
-                            ATOMIC_DEC(voodoo->pending_fb_writes_buf[target_buf]);
-                        }
-                        fifo->addr_type = FIFO_INVALID;
-                        voodoo->fifo_read_idx++; /* §lfb-skip: after the count */
-                        if (FIFO_EMPTY)
-                            break;
-                        fifo = &voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK];
-                    }
+                    voodoo_fifo_run_mem(voodoo, FIFO_WRITEW_FB);
                     break;
                 case FIFO_WRITEL_FB:
                     voodoo_wait_for_render_thread_idle(voodoo);
-                    while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEL_FB) {
-                        uint8_t target_buf = fifo->target_buf;
-
-                        voodoo_fb_writel(fifo->addr_type & FIFO_ADDR, fifo->val, voodoo);
-                        if (target_buf < VOODOO_BUF_COUNT) {
-                            ATOMIC_DEC(voodoo->pending_fb_writes_buf[target_buf]);
-                        }
-                        fifo->addr_type = FIFO_INVALID;
-                        voodoo->fifo_read_idx++; /* §lfb-skip: after the count */
-                        if (FIFO_EMPTY)
-                            break;
-                        fifo = &voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK];
-                    }
+                    voodoo_fifo_run_mem(voodoo, FIFO_WRITEL_FB);
                     break;
                 case FIFO_WRITEL_TEX:
-                    while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEL_TEX) {
-                        if (!(fifo->addr_type & 0x400000))
-                            voodoo_tex_writel(fifo->addr_type & FIFO_ADDR, fifo->val, voodoo);
-                        fifo->addr_type = FIFO_INVALID;
-                        voodoo->fifo_read_idx++;
-                        if (FIFO_EMPTY)
-                            break;
-                        fifo = &voodoo->fifo[voodoo->fifo_read_idx & FIFO_MASK];
-                    }
+                    voodoo_fifo_run_mem(voodoo, FIFO_WRITEL_TEX);
                     break;
                 case FIFO_WRITEL_2DREG:
                     while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEL_2DREG) {

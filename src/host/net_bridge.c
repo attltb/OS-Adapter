@@ -278,11 +278,15 @@ static void *bridge_main(void *arg)
             ssize_t n = recvfrom(g_fd, buf, sizeof buf, 0,
                                  (struct sockaddr *)&from, &flen);
             if (n > 0) {
-                /* ★A packet socket sees our OWN transmits come back out
-                 * (PACKET_OUTGOING).  Handing those to the guest would give it
-                 * an echo of everything it sends — and for an IPX broadcast
-                 * that is a loop the guest cannot distinguish from a peer. */
-                if (from.sll_pkttype == PACKET_OUTGOING) { g_st.skipped_out++; continue; }
+                /* What this PC sends (PACKET_OUTGOING): the guest's own frames would be an echo of everything it says —
+                 * an IPX broadcast then loops, and the guest cannot tell it from a peer.  But another machine of ours that
+                 * runs beside this one sends from this PC too, and no switch sends those frames back (2026-12-31 user:
+                 * several machines on one network) — so what has another card's address goes in. */
+                if (from.sll_pkttype == PACKET_OUTGOING) {
+                    UINT8 me[6];
+                    host_net_get_mac(me);
+                    if (n < 12 || !memcmp(buf + 6, me, 6)) { g_st.skipped_out++; continue; }
+                }
 
                 uint8_t pad[ETH_MIN_FRAME];
                 const void *frame = buf;

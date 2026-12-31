@@ -65,6 +65,10 @@ void usb_ports_add_uhci(int port, uhci_t *u, int n) { g_hc[port].u = u; g_hc[por
 void usb_ports_add_ehci(int port, ehci_t *e, int n) { g_hc[port].e = e; g_hc[port].n = n; }
 void usb_ports_kick(void) { __atomic_add_fetch(&g_want_gen, 1, __ATOMIC_RELEASE); }
 
+static int  g_up, g_again;
+void usb_ports_again(void) { __atomic_store_n(&g_again, 1, __ATOMIC_RELEASE); }
+int  usb_ports_up(void)    { return __atomic_load_n(&g_up, __ATOMIC_ACQUIRE); }
+
 const setup_cfg_t *usb_ports_input_cfg(UINT32 *gen)
 {
     if (gen) *gen = __atomic_load_n(&g_cfg_gen, __ATOMIC_ACQUIRE);
@@ -228,7 +232,7 @@ static void plug(int p, UINT8 kind)
         usb_host_name(p, name, sizeof name);
         usb_port_label(p, where, sizeof where);
         snprintf(msg, sizeof msg, "%s -> guest, %s", name, where);
-        ui_toast_show(msg);
+        if (!usb_auto_said_in_front(name)) ui_toast_show(msg);
     }
 }
 
@@ -271,6 +275,7 @@ static void tick(void *arg, UINT64 sched)
     if (g_bios_hold && (vmm_guest_os_started() || !--g_bios_hold)) { g_bios_hold = 0; settle(); g_quiet = FALSE; }
     UINT32 gen = __atomic_load_n(&g_want_gen, __ATOMIC_ACQUIRE);
     if (gen != g_seen_gen) { g_seen_gen = gen; cfg_refresh(); run = TRUE; }
+    run |= __atomic_exchange_n(&g_again, 0, __ATOMIC_ACQ_REL) != 0;
     if (run) settle();
 }
 
@@ -364,7 +369,7 @@ void usb_ports_start(void)
     if (g_started) { usb_ports_kick(); return; }     /* disk_reload (Setup ▶ Discard Changes) */
     BOOLEAN any = FALSE;
     for (int p = 0; p < PORTS; p++) any |= g_hc[p].u || g_hc[p].e;
-    if (!any || !setup_cfg_get()) return;
+    if (!any || !setup_cfg_get()) { __atomic_store_n(&g_up, 1, __ATOMIC_RELEASE); return; }
     g_started = TRUE;
     g_boot = *setup_cfg_get();
     g_seen_gen = __atomic_load_n(&g_want_gen, __ATOMIC_ACQUIRE);
@@ -385,4 +390,5 @@ void usb_ports_start(void)
                           "is off) — the disk is not seen\n", (INT64)i, (INT64)(TOPO_POS_USB_INDEX(t->hdd[i].ide) + 1));
     snapshot_register(&snap_ops);
     timer_register_bsp(tick, NULL, TICK_US);
+    __atomic_store_n(&g_up, 2, __ATOMIC_RELEASE);
 }

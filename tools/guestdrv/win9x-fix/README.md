@@ -12,5 +12,6 @@
 - `build.sh [out.img]` → `build/guestdrv/osa-win9xfix.img`.  patcher9x (JHRobotics · MIT) 의 부팅 플로피에서 FreeDOS · CWSDPMI · `PATCH9X.EXE` 만
   그대로 가져오고, 화면 글과 자동 시작은 `files/` 다.  고치는 것은 `tlb,speed` 뿐 (메모리 한계 등 다른 패치는 안 넣는다).
 - 설치기에는 안 넣는다 — Glide 패스스루 드라이버 CD 와 함께 사이트에서 따로 내놓는다 (2026-12-29 사용자).
-  내놓을 때 FreeDOS (GPL) 와 CWSDPMI 의 소스 받는 곳을 같이 적는다 (디스크의 `README.TXT` 에도 있다).
+  내놓을 묶음 (디스크 셋 + 라이선스가 요구하는 소스 · 릴리스 글) = `tools/guest-disks.sh` → `build/guest-disks/`.  FreeDOS 두 파일은
+  공식 1.4 패키지의 것과 바이트까지 같다 (스크립트가 대조) — 그 패키지 (소스가 들어 있다) 를 같이 올린다.
 - 실험에서는 `floppy_a = 3.5_hd vmdrivers:/osa-win9xfix.img`.  마스터 이미지를 고칠 때는 `tools/p9x-master.sh`.

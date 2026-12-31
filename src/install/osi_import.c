@@ -176,10 +176,19 @@ static int file_add(imp_t *I, const char *path, int hdd)
     return I->nf++;
 }
 
-/* A CD image in several files: those beside it with its name (.mdf · .img · .sub · .bin …) and the ones its cue sheet names. */
-static int medium_add(imp_t *I, const char *path)
+static void mach_use(mach_t *m, int f)
+{
+    if (!m || f < 0) return;
+    for (int i = 0; i < m->nuse; i++) if (m->use[i] == f) return;
+    if (m->nuse < (int)(sizeof m->use / sizeof *m->use)) m->use[m->nuse++] = f;
+}
+
+/* A CD image in several files: those beside it with its name (.mdf · .img · .sub · .bin …) and the ones its cue sheet names.
+ * `m` = the machine whose drive it is in: every one of them is its file (12-30: a package's import brought the .ccd alone). */
+static int medium_add(imp_t *I, const char *path, mach_t *m)
 {
     const int at = file_add(I, path, 0);
+    mach_use(m, at);
     char dir[P], p[P * 2], base[256], l[1024];
     const char *b = strrchr(path, '/') + 1, *dot = strrchr(b, '.');
     if (at < 0 || !dot || (strcasecmp(dot, ".cue") && strcasecmp(dot, ".mds") && strcasecmp(dot, ".ccd"))) return at;
@@ -189,7 +198,7 @@ static int medium_add(imp_t *I, const char *path)
     while (d && (e = readdir(d))) {
         if (strncasecmp(e->d_name, base, strlen(base))) continue;
         snprintf(p, sizeof p, "%s%s", dir, e->d_name);
-        if (stat(p, &st) == 0 && S_ISREG(st.st_mode)) file_add(I, p, 0);
+        if (stat(p, &st) == 0 && S_ISREG(st.st_mode)) mach_use(m, file_add(I, p, 0));
     }
     if (d) closedir(d);
     FILE *f = strcasecmp(dot, ".cue") ? NULL : fopen(path, "rb");
@@ -198,7 +207,7 @@ static int medium_add(imp_t *I, const char *path)
         if (strncasecmp(q, "FILE", 4) || !(q = strchr(q, '"')) || !(z = strchr(q + 1, '"'))) continue;
         *z = 0;
         snprintf(p, sizeof p, "%s%s", dir, q + 1);
-        if (!strchr(q + 1, '/') && stat(p, &st) == 0 && S_ISREG(st.st_mode)) file_add(I, p, 0);
+        if (!strchr(q + 1, '/') && stat(p, &st) == 0 && S_ISREG(st.st_mode)) mach_use(m, file_add(I, p, 0));
     }
     if (f) fclose(f);
     return at;
@@ -415,11 +424,9 @@ int imp_ini(imp_t *I, const char *path, mach_t *m, FILE *out)
             if (!strncmp(file, own, l)) { if (out) fprintf(out, "%s = meta:/%s\n", k, file + l); continue; }
         }
         if (r == 1) {
-            const int f = hdd ? file_add(I, file, 1) : medium_add(I, file);
+            const int f = hdd ? file_add(I, file, 1) : medium_add(I, file, m);
             if (f < 0) { fclose(in); return -1; }
-            int have = 0;
-            for (int i = 0; i < m->nuse; i++) have |= m->use[i] == f;
-            if (!have && m->nuse < 64) m->use[m->nuse++] = f;
+            mach_use(m, f);
             if (I->fat && hdd && I->f[f].size >= 0xFFFFFFFFull) m->big = 1;
             if (out) fprintf(out, "%s = %s%s\n", k, hdd ? "" : "pool:/", I->f[f].name ? I->f[f].name : "");
         } else {

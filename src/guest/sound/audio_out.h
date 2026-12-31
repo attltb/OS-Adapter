@@ -27,6 +27,9 @@ void aout_push(const INT16 *buf, UINT32 frames);
  * Δwall in frames (the ratio estimate); the call pads silence only when the FIFO is empty. */
 void aout_pull(INT16 *out, UINT32 frames, UINT32 g_frames, UINT32 w_frames);
 
+/* §late-tick — the tick came late: up to `n` frames of what the guest made meanwhile (never below the usual level) → frames made. */
+UINT32 aout_backlog(INT16 *out, UINT32 n);
+
 /* Drop everything buffered (snapshot load · reset of the timeline). */
 void aout_reset(void);
 

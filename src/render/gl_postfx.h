@@ -83,6 +83,9 @@ void gl_postfx_set_policy_head(UINT32 head, stretch_mode_t mode, scale_cap_t cap
                                crt_strength_t crt_scanline, crt_strength_t crt_mask);
 void gl_postfx_draw_head(UINT32 head, const surface_t *src, UINT32 fbw, UINT32 fbh);
 
+/* The log screen (render/logscreen.h): src pixel for pixel, whatever the machine's settings. */
+void gl_postfx_draw_plain(const surface_t *src, UINT32 fbw, UINT32 fbh);
+
 /* One-shot geometry dump — CPU 쪽 postfx_dump_geometry 의 GPU 대응. */
 void gl_postfx_dump_geometry(const surface_t *src, UINT32 fbw, UINT32 fbh);
 

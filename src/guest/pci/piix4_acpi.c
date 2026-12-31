@@ -881,6 +881,9 @@ void piix4_acpi_generate_smi(UINT8 value)
 /* Power button relay (called from host SCI ISR)                       */
 /* ================================================================== */
 
+/* An OS here listens to the button (else pressing it cuts the power). */
+BOOLEAN piix4_acpi_button_known(void) { return acpi_dev && (pm_cntrl & SCI_EN) ? TRUE : FALSE; }
+
 void piix4_acpi_pwrbtn_press(void)
 {
     if (!acpi_dev) {

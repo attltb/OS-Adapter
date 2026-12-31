@@ -70,9 +70,11 @@ for f in wined3d winedd wined8 wined9; do cp $O/wine9x/$f.dll $D/$(echo $f | tr 
 mkdir -p $D/XP; cp $O/wine9x/ddraw_xp.dll $D/XP/DDRAW.DLL; cp $O/wine9x/d3d8_xp.dll $D/XP/D3D8.DLL; cp $O/wine9x/d3d9_xp.dll $D/XP/D3D9.DLL
 n=$(for f in $D/*.DLL $D/XP/*.DLL; do i686-w64-mingw32-objdump -d $f; done | grep -c xmm || true)
 [ "$n" = 0 ] || { echo "wine9x: $n SSE instructions — not Pentium II code" >&2; exit 1; }
-cp $H/D3D.TXT $D/README.TXT
+crlf() { sed 's/\r$//; s/$/\r/' "$1" > "$2"; }                          # the texts are read in Notepad
+crlf $H/D3D.TXT $D/README.TXT; crlf $ROOT/third_party/wine9x/LICENSE $D/LICENSE.TXT; crlf $ROOT/third_party/wine9x/pthread9x/licence.txt $D/PTHREAD.TXT; crlf $H/../LGPL-2.1.txt $D/LGPL.TXT
+crlf $H/README.TXT $O/README.TXT; crlf $ROOT/LICENSE $O/COPYING.TXT; tr -d '\r' < $H/vxd/vmm.h | sed -n '3,/^THE SOFTWARE\.$/p' > $O/mit.txt; crlf $O/mit.txt $O/MIT.TXT
 cp opengl32.dll $O/OPENGL32.DLL; cp glide.dll $O/GLIDE.DLL; cp glide2x.dll $O/GLIDE2X.DLL; cp glide3x.dll $O/GLIDE3X.DLL; cp $O/osapt.vxd $O/OSAPT.VXD; cp $O/osapt.sys $O/OSAPT.SYS; cp $O/osasetup.exe $O/OSASETUP.EXE; cp $H/OSAPT.INF $O/OSAPT.INF
 # on a CD — 9x: the Found New Hardware wizard finds OSAPT.INF · NT: OSASETUP.EXE (XP binds the function itself first)
 rm -f $O/osaglide.iso
-xorriso -as mkisofs -quiet -graft-points -V OSA_GLIDEPT -J -r -o $O/osaglide.iso $O/OSAPT.INF $O/OSAPT.VXD $O/OSAPT.SYS $O/OSASETUP.EXE $O/GLIDE.DLL $O/GLIDE2X.DLL $O/GLIDE3X.DLL DOS/GLIDE2X.OVL=$O/GLIDE2X.OVL OPENGL/OPENGL32.DLL=$O/OPENGL32.DLL D3D/=$D
+xorriso -as mkisofs -quiet -graft-points -V OSA_GLIDEPT -J -r -o $O/osaglide.iso $O/README.TXT $O/COPYING.TXT $O/MIT.TXT $O/OSAPT.INF $O/OSAPT.VXD $O/OSAPT.SYS $O/OSASETUP.EXE $O/GLIDE.DLL $O/GLIDE2X.DLL $O/GLIDE3X.DLL DOS/GLIDE2X.OVL=$O/GLIDE2X.OVL OPENGL/OPENGL32.DLL=$O/OPENGL32.DLL D3D/=$D
 echo "ok: $O/GLIDE2X.OVL · $O/GLIDE.DLL · $O/GLIDE2X.DLL · $O/GLIDE3X.DLL · $O/OSAPT.VXD · $O/OSAPT.SYS · $O/OSAPT.INF · $O/osaglide.iso"

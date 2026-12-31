@@ -1299,7 +1299,7 @@ static void i8042_write_data(UINT8 val)
          * the output buffer through kbc_delay_to_ob() at its next 100 µs poll (86Box kbc_at.c 0xd2/0xd3).  This
          * branch returns before the write path's synchronous pump, so the byte used to wait for the next
          * periodic pump — the mouse sample timer, milliseconds — and a guest that writes D3 then waits briefly
-         * for IRQ12 saw it one injection late (input/aux.ini phase B/C, failing since before 11-29).  Pump here;
+         * for IRQ12 saw it one injection late (input/auxmouse.ini phase B/C, failing since before 11-29).  Pump here;
          * an occupied output buffer keeps it queued as before. */
         case 0xD2:  /* Write keyboard output buffer — queue as kbd → IRQ1 */
             queue_push(&i8042.outq, val);

@@ -10,6 +10,14 @@
 - **당대 실기 꼴 = 카드 두 장** (사용자 11-20).  카드 한 장에 단자 둘 (G400 DualHead 1999 ~) · 온보드 + 카드는 하지 않는다.
 - **보조 카드로 달 수 있는 것 = Cirrus GD5446 · S3 ViRGE/DX** (사용자 11-20).  근거: 86Box 에서 한글 Win98 SE 가
   둘을 보조로 초기화하고 바탕 화면을 넓혔다.  Trio64 는 Win98 내장 · S3 v2.11.03 드라이버 둘 다 «다중 디스플레이 미지원».
+- ★**Windows XP 의 보조 카드 = Bochs Display + 우리 드라이버 (`osa-bochsvbe.iso` · bochsvid)** (2026-12-31 · 사용자 신고 «XP 에서 둘째 모니터가 안 나온다»).
+  XP 내장 드라이버로는 위 둘 다 보조로 **시작하지 못한다** (코드 10 · 주 Voodoo3 · 우리 판).  S3 (`s3m.sys`) 는 찾기 함수 첫머리에서 A0000 · C0000 을
+  «공유 안 함» 으로 요구한다 (고정 자원 표 · 역어셈블) — 주 카드가 쥔 자리라 실패하는 것으로 읽힌다.  Cirrus (`cirrus.sys`) 가 어디서 물러나는지는 안 봤다.  다른 오라클 대조는 못 했다
+  (QEMU 에 Cirrus 둘: 화면을 못 얻음).  Bochs Display 는 옛 VGA 자원이 아예 없다 → 설정 탭에 모니터 1 · 2 · 확장 · 1024×768×32 · 다시 켜도 유지.
+  메모리 16 MB · 2560×1600 까지 (2026-12-31 사용자 — 4 MB 로는 1600×1200 이 16 비트뿐이었다).  4 MB 때의 스냅샷은 크기가 달라 안 열린다.
+- **XP 의 원래 동작 (결함 아님 · 2026-12-31):** 배경 그림은 주 모니터 크기로 한 번만 늘려 부 모니터 가운데에 놓는다 (남는 자리 = 바탕색).  주 모니터가
+  **256 색 모드로 바뀌면** (DX-Ball · EFZ 등) 부 모니터의 배경 그림이 거의 까맣게 된다 · 바탕색과 아이콘은 그대로 · 게임을 끝내면 돌아온다 · 16 비트 게임 (DX-Ball 2) 은 멀쩡.
+  같은 디스크를 QEMU (std VGA + bochs-display) 에 띄워 같은 게임을 돌리면 똑같다 (둘 다 우리 bochsvid 드라이버).
 - 주 카드는 지금 고를 수 있는 카드 그대로 (std · Cirrus · Trio64 · ViRGE · 486 보드의 VLB 카드).  보조는 **PCI 보드만**
   (내 판단: Win98 의 보조 카드 = PCI/AGP · 우리 486 보드엔 PCI 없음).
 - 같은 칩 두 장 (Cirrus + Cirrus 등) 도 막지 않는다 (내 판단: 인스턴스화하면 공짜 · 86Box 도 받는다 · Win98 이 그 조합을
@@ -28,7 +36,7 @@
 ## 3. 게스트 쪽 모양
 
 ### 3.1 설정 키
-- 슬롯 **`video2`** (DEVCLS_VIDEO 의 두 번째 슬롯) — 값 = `cirrus_gd5446` | `s3_virge_dx` | 비움 (devspec `only`).  옵션 키는
+- 슬롯 **`video2`** (DEVCLS_VIDEO 의 두 번째 슬롯) — 값 = `cirrus_gd5446` | `s3_virge_dx` | `bochs_display` (XP) | 비움 (devspec `only`).  옵션 키는
   `video` 와 같은 꼴 (`video2_bios` 등).  `devcfg_slot_of_class(DEVCLS_VIDEO, 0)` 자리는 주 카드.
 - 게스트 모니터 연결: 주 카드 = Monitor-1 · 보조 카드 = Monitor-2 (DESIGN-SETUP-LAYOUT 의 «카드 출력마다 Monitor 행»).
 - 게스트 모니터의 모델 (§mon-model · 12-06): `monitor_edid` = Monitor-1 · `monitor2_edid` = Monitor-2 (비움 = Monitor-1 과 같음) — 카드의 DDC 는
@@ -95,7 +103,7 @@
   Monitor 줄), 보조 = 남은 모니터.  Video Card 2 의 Monitor 줄을 고르면 주 카드 쪽이 반대로 바뀐다
   (두 카드가 한 모니터에 꽂히는 일은 없다 — 사용자 11-21).  Manager 마법사는 기본 카드만 (보조는 머신의 Setup 에서).
 - **보이는 카드** = `render/guest_view.c`.  presenter · compositor · prun shot 이 그 카드의 게시 프레임·렌더 펜스를 읽고,
-  `SHOWN_MON` 은 보이는 카드의 모니터 설정 (늘이기·CRT·핫키·빠른 메뉴가 따라 바뀐다).  `SHOT_SRC=c1 prun shot` = 카드 1 프레임.
+  `SHOWN_MON` 은 보이는 카드의 모니터 설정 (늘이기·CRT·핫키·빠른 메뉴가 따라 바뀐다).  `SHOT_SRC=c1 prun shot` = 카드 1 프레임 · `SHOT_SRC=both` = 평소 샷 + `shot.ppm.c1`.
 - **핫키** `switch_monitor` (Display 분류 · 기본 키 없음): 출력 하나일 때 보이는 카드를 바꾼다.
 - **DRM 출력 둘**: `drm_spare.c` 가 Monitor-2 의 host 선택이 가리키는 출력을 Host Log 대신 카드 2 로 — CPU 최근접 축척
   (Monitor-2 의 늘이기·배율 상한), 덤 버퍼 하나 (페이지 플립 없음 → 찢김 가능 · AA·CRT 없음), 섀도 버퍼 드라이버는
@@ -105,7 +113,8 @@
 - 시험 축: `QEMU_GPU=virtio2` (run-disk-qemu — virtio-gpu 출력 2 · `-display dbus`; Virtual-2 는 SetUIInfo 로 켠다 ·
   screendump `device=osagpu head=1`) · 실험 ini 키 `monitor2_host`.  Xvfb 위 prun (`SDL_VIDEODRIVER=x11 DISPLAY=:77`).
 - Guest Monitor-2 의 host 가 (auto) 거나 그 모니터가 여기 없으면 (2026-12-30 사용자) 주 출력이 안 쓰는 첫 연결 출력이 카드 2 (Host Displays 도움말 그대로).
-  머신 기본값은 «(none)» (setup_cfg.c) 이라, 보조 카드를 달아도 Host Displays 에서 Monitor-2 를 고르기 전엔 핫키 전환이다.
+  머신 기본값도 (auto) (2026-12-31 사용자 — 전엔 (none) 이라 보조 카드를 달아도 둘째 모니터에 로그만 나왔다).  예전에 저장된 `host = none` 은
+  보조 카드가 없는 머신이면 읽을 때 (auto) 로 본다 (고른 것이 아니라 그때의 기본값) · 카드가 있으면 그대로.
 - **Monitor-2 GPU postfx** (사용자 11-21): gl_postfx 가 헤드 둘 — 셰이더·VAO 공유, 헤드마다 소스 텍스처·정책·CRT
   계수.  `present_tick` 이 매 poke 에 `host_display_head2_tick` (presenting 가드 안 · 카드 0 의 «새 프레임» 게이트 밖).
   - SDL: 주 창이 GPU postfx 면 둘째 창도 같은 컨텍스트의 GL 창.

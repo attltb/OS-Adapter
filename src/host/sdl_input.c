@@ -263,6 +263,13 @@ static void SDLCALL brk_hook(void *ud, void *hwnd, unsigned int msg, Uint64 wp, 
         if (kl) serial_printf("[keylog-msg] %a vk=%x sc=%x ext=%d\n", (UINT64)(UINTN)(down ? "down" : "up  "),
                               (UINT64)wp, (UINT64)((lp >> 16) & 0xFF), (UINT64)((lp >> 24) & 1));
     }
+    /* §win-korean (2026-12-30) — 한/영 · 한자 of a Korean keyboard: Windows gives them the one-byte scan codes F2 · F1 and
+     * only a press, never a release; SDL2 has no name for them (its table ends at 7F) and drops both.  Press + release here. */
+    const UINT8 msc = (UINT8)(lp >> 16);
+    if (down && (msc == 0xF2 || msc == 0xF1)) {
+        const UINT16 hk = msc == 0xF2 ? KBD_KEY_HANGUL : KBD_KEY_HANJA;
+        kbd_dev_key_down(hk); kbd_dev_key_up(hk); wake_poke(); return;
+    }
     UINT16 k = sdl2ps2[SDL_SCANCODE_PAUSE];
     /* Ctrl let go before Pause: the release comes as plain Pause (45 without E0 · VK_PAUSE), not Break — and SDL drops it
      * (it never saw that key go down).  Without this the Pause stayed held in kbd_dev, and from then on Ctrl+Alt alone

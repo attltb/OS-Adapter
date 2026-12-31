@@ -3,6 +3,8 @@
  */
 
 #include "config/host_cfg.h"
+#include "host/runreg.h"
+#include "host/seat.h"
 #include "config/setup_cfg.h"
 #include "config/devcfg.h"
 #include "config/ini.h"
@@ -31,6 +33,7 @@ void host_cfg_set_defaults(host_cfg_t *c)
 
 /* ---- volume (host_cfg.h §host-vol) ----------------------------------------------
  * Not in host_cfg_t: the Manager edits a copy of that struct, and the keys change this meanwhile. */
+static void reread(host_cfg_t *c);
 static UINT8   g_vol = HOST_VOL_DEFAULT;
 static BOOLEAN g_vol_mute;
 static BOOLEAN g_vol_set;                    /* the user chose one — else the file does not name it */
@@ -38,9 +41,20 @@ static int     g_vol_dirty;                  /* changes not written yet */
 static int     g_vol_saver;                  /* the writer thread is up */
 static pthread_mutex_t g_save_mx = PTHREAD_MUTEX_INITIALIZER;
 
+/* §multi — the machines that run together have one volume: the table's (host/runreg.h) */
+static void vol_shared(void)
+{
+    const int v = seat_on() ? runreg_volume(-1) : -1;
+    if (v < 0) return;
+    __atomic_store_n(&g_vol, (UINT8)(v & 0xFF), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_vol_mute, (v & 0x100) != 0, __ATOMIC_RELAXED);
+    g_vol_set = TRUE;
+}
+
 UINT8 host_vol_get(BOOLEAN *muted)
 {
     (void)host_cfg_get();
+    vol_shared();
     if (muted) *muted = __atomic_load_n(&g_vol_mute, __ATOMIC_RELAXED);
     return __atomic_load_n(&g_vol, __ATOMIC_RELAXED);
 }
@@ -56,7 +70,8 @@ UINT32 host_vol_gain_q15(void)
 void host_vol_flush(void)
 {
     if (__atomic_exchange_n(&g_vol_dirty, 0, __ATOMIC_ACQ_REL)) {
-        const host_cfg_t c = *host_cfg_get();
+        host_cfg_t c = *host_cfg_get();
+        if (seat_others()) reread(&c);                       /* another one may have changed the settings meanwhile */
         (void)host_cfg_save(&c);
     }
 }
@@ -83,6 +98,7 @@ void host_vol_set(UINT8 percent, BOOLEAN muted)
     __atomic_store_n(&g_vol, percent > 100 ? 100 : percent, __ATOMIC_RELAXED);
     __atomic_store_n(&g_vol_mute, muted, __ATOMIC_RELAXED);
     g_vol_set = TRUE;
+    if (seat_on()) (void)runreg_volume((percent > 100 ? 100 : percent) | (muted ? 0x100 : 0));
     __atomic_add_fetch(&g_vol_dirty, 1, __ATOMIC_ACQ_REL);
     if (!__atomic_exchange_n(&g_vol_saver, 1, __ATOMIC_ACQ_REL)) {
         pthread_t th;
@@ -238,6 +254,19 @@ static void load_once(void)
     serial_printf("[host-cfg] computer %s (%s) — %s\n", g_id, g_name[0] ? g_name : "?", g_path);
 }
 
+static void reread(host_cfg_t *c)
+{
+    static char b[8192];
+    FILE *f = g_home ? fopen(g_path, "rb") : NULL;
+    if (!f) return;
+    size_t n = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    b[n] = 0;
+    host_cfg_set_defaults(c);
+    (void)ini_parse(b, n, load_cb, c);
+    vol_shared();                                            /* (the parse set the file's) */
+}
+
 const host_cfg_t *host_cfg_get(void) { pthread_once(&g_once, load_once); return &g_host; }
 const char *host_cfg_id(void)        { pthread_once(&g_once, load_once); return g_id; }
 const char *host_cfg_name(void)      { pthread_once(&g_once, load_once); return g_name; }
@@ -256,6 +285,7 @@ EFI_STATUS host_cfg_save(const host_cfg_t *c)
 
 static EFI_STATUS save_locked(const host_cfg_t *c)
 {
+    vol_shared();
     char dir[1024], tmp[1100];
     const char *inst = getenv("OSA_INSTALL");
     snprintf(dir, sizeof dir, "%s/manager", inst);

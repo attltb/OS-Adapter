@@ -38,9 +38,11 @@
 static char    g_prefix[300];   /* kernel mountpoint of the META partition */
 static BOOLEAN g_mounted;
 
-/* Pool of file slots.  2 is enough for our usage pattern (snapshot
- * save/load keeps one open; boot-time config reads open/close quickly). */
-#define META_MAX_OPEN 2
+/* Pool of file slots.  The disk pool's CD and floppy images stay open here for as long as they are in a drive
+ * (fs/meta_volume.c), a multi-file CD with every one of its files: as many as fs/volume.c opens (MAX_OPEN_FILES 128),
+ * and a few for a snapshot, a screenshot, a log.  It was 2 — a .ccd of the pool (.img + .sub) took both, and from then
+ * on no image went in («Live insert failed», 2026-12-30). */
+#define META_MAX_OPEN (128 + 8)
 
 #define META_KIND_FAT 0    /* kernel-FS-backed (POSIX fd)                  */
 #define META_KIND_MEM 1
@@ -70,6 +72,7 @@ static struct meta_file *alloc_file(void)
             return &g_files[i];
         }
     }
+    fprintf(stderr, "[meta] all %d file slots are in use - not opened\n", META_MAX_OPEN);
     return NULL;
 }
 

@@ -19,7 +19,7 @@
  *   OSA_SETUP_AUTO=install go through ① with the defaults and install for real, save DIR shots, quit
  *   OSA_SETUP_AUTO=bundle  go through ③ for real: open the closed volumes, take the first install found
  *   OSA_SETUP_AUTO=move    move the install that is there to the first other volume, then delete the old folder
- *   OSA_SETUP_SB=1         act as if Secure Boot were on (the §mok password page)
+ *   OSA_SETUP_SB=1         act as if Secure Boot were on (the §mok password page) · =unsigned: and this build not signed
  */
 #include <gtk/gtk.h>
 #include <locale.h>
@@ -201,6 +201,28 @@ static gboolean secure_boot_on(void)
     return n == 5 && b[4] == 1;
 }
 
+/* Secure Boot is on and this build's kernel is not signed: it would not start here (the same refusal: osi_linux_sb_enroll) */
+static gboolean sb_unsigned(void)
+{
+    const char *t = getenv("OSA_SETUP_SB");
+    char k[OSI_PATH_CAP];
+    if (t) return !strcmp(t, "unsigned");
+    snprintf(k, sizeof k, "%s/bzImage", W.payload);
+    return secure_boot_on() && osi_pe_signed(k) == 0;
+}
+static const char *unsigned_text(void)
+{
+    return _("This computer has Secure Boot on, and this test build of OS Adapter is not signed for it. Turn Secure Boot off in the "
+        "computer's firmware settings to install it here.");
+}
+/* a choice that puts OS Adapter on this computer — with sb_unsigned it cannot be chosen (the page says why, once, above the choices) */
+static GtkWidget *choice_install(const char *title, const char *desc)
+{
+    GtkWidget *b = choice(title, desc);
+    gtk_widget_set_sensitive(b, !sb_unsigned());
+    return b;
+}
+
 /* ---- pages -------------------------------------------------------------------- */
 
 static void show(int p, gboolean push);
@@ -230,11 +252,15 @@ static GtkWidget *page_notice(void)
     return b;
 }
 
+static gboolean find_there(void);
 static GtkWidget *page_purpose(void)
 {
     GtkWidget *b = vbox();
     gtk_box_append(GTK_BOX(b), para(_("Choose how to install OS Adapter."), FALSE));
-    GtkWidget *a = choice(_("Install on this computer"), _("You can choose OS Adapter in the boot menu when the computer "
+    /* one that is there already is still reached (to remove it): the next page then says it */
+    const gboolean no = sb_unsigned() && (W.vol = -1, W.pick[0] = 0, !find_there()) && !osi_fw_entry_there();
+    if (no) gtk_box_append(GTK_BOX(b), para(unsigned_text(), FALSE));
+    GtkWidget *a = (no ? choice_install : choice)(_("Install on this computer"), _("You can choose OS Adapter in the boot menu when the computer "
         "starts.\nThe operating systems on this computer start as they do now."));
     W.purpose_usb = choice(_("Install on a removable drive"), _("Starts OS Adapter on any computer from a USB stick, an external SSD or "
         "another removable drive.\nThis computer is not changed. Everything on the drive is erased."));
@@ -243,7 +269,7 @@ static GtkWidget *page_purpose(void)
     W.purpose_tools = c;
     gtk_check_button_set_group(GTK_CHECK_BUTTON(W.purpose_usb), GTK_CHECK_BUTTON(a));
     gtk_check_button_set_group(GTK_CHECK_BUTTON(c), GTK_CHECK_BUTTON(a));
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(W.purpose == 2 ? W.purpose_usb : W.purpose == 3 ? c : a), TRUE);
+    if (!no || W.purpose > 1) gtk_check_button_set_active(GTK_CHECK_BUTTON(W.purpose == 2 ? W.purpose_usb : W.purpose == 3 ? c : a), TRUE);
     gtk_box_append(GTK_BOX(b), a);
     gtk_box_append(GTK_BOX(b), W.purpose_usb);
     gtk_box_append(GTK_BOX(b), c);
@@ -337,12 +363,13 @@ static GtkWidget *page_there(void)
     snprintf(s, sizeof s, _("Volume:  %s\nFolder:  %s"), nm, W.folder);
     gtk_box_append(GTK_BOX(b), para(s, FALSE));
     W.there_other = W.there_remove = NULL;
-    GtkWidget *a = choice(_("Change"), _("Updates it to this version. You can also choose again how it starts.\n"
+    if (sb_unsigned()) gtk_box_append(GTK_BOX(b), para(unsigned_text(), FALSE));
+    GtkWidget *a = choice_install(_("Change"), _("Updates it to this version. You can also choose again how it starts.\n"
         "Its machines, disks and settings are kept."));
-    W.there_move = choice(_("Move to another disk"), _("Moves everything to another disk, machines and disks included.\n"
+    W.there_move = choice_install(_("Move to another disk"), _("Moves everything to another disk, machines and disks included.\n"
         "The old folder is kept until you delete it."));
     gtk_check_button_set_group(GTK_CHECK_BUTTON(W.there_move), GTK_CHECK_BUTTON(a));
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(W.move ? W.there_move : a), TRUE);
+    if (!sb_unsigned()) gtk_check_button_set_active(GTK_CHECK_BUTTON(W.move ? W.there_move : a), TRUE);
     gtk_box_append(GTK_BOX(b), a);
     gtk_box_append(GTK_BOX(b), W.there_move);
     snprintf(s, sizeof s, "%s/manager/BOOTESP.INI", W.folder);
@@ -354,7 +381,7 @@ static GtkWidget *page_there(void)
         gtk_box_append(GTK_BOX(b), W.there_remove);
     }
     if (!W.sure) {
-        W.there_other = choice(_("Install again in another place"), _("Leaves this installation as it is.\n"
+        W.there_other = choice_install(_("Install again in another place"), _("Leaves this installation as it is.\n"
             "Not possible while this installation is in the computer's boot menu."));
         gtk_check_button_set_group(GTK_CHECK_BUTTON(W.there_other), GTK_CHECK_BUTTON(a));
         gtk_box_append(GTK_BOX(b), W.there_other);
@@ -1068,6 +1095,7 @@ static void on_next(GtkButton *b, gpointer d)
         W.vol = -1;
         if (find_there()) { show(P_THERE, TRUE); break; }
         if (osi_fw_entry_there() && closed_volumes()) { W.ntried = 0; show(P_FIND, TRUE); break; }     /* §rm-any: on a volume not open yet */
+        if (sb_unsigned()) { status(unsigned_text()); break; }
         show(P_VOLUME, TRUE); break;
     case P_THERE:
         W.move = gtk_check_button_get_active(GTK_CHECK_BUTTON(W.there_move));
@@ -1077,6 +1105,7 @@ static void on_next(GtkButton *b, gpointer d)
             W.change = 0; W.mokpw[0] = 0;
             show(P_SUMMARY, TRUE); break;
         }
+        if (sb_unsigned()) { status(unsigned_text()); break; }
         if (W.move) {                                  /* §ins-move */
             char who[256], m[500];
             find_there();                              /* (W.vol · W.folder: the one that is there, also after Back) */
@@ -1103,7 +1132,9 @@ static void on_next(GtkButton *b, gpointer d)
         if (W.purpose == 1) {
             snprintf(W.pick, sizeof W.pick, "%s", i < 0 ? "" : W.found[i]);
             W.vol = -1;
-            show(i >= 0 && find_there() ? P_THERE : P_VOLUME, TRUE); break;
+            const gboolean there = i >= 0 && find_there();
+            if (!there && sb_unsigned()) { status(unsigned_text()); break; }
+            show(there ? P_THERE : P_VOLUME, TRUE); break;
         }
         if (i < 0) break;
         snprintf(W.folder, sizeof W.folder, "%s", W.found[i]);
@@ -1199,6 +1230,7 @@ static gboolean script_tick(gpointer d)
     }
     if (W.running || W.opening) return G_SOURCE_CONTINUE;
     if (tools && W.cur == P_PURPOSE) gtk_check_button_set_active(GTK_CHECK_BUTTON(W.purpose_tools), TRUE);
+    if (!mode && (W.cur == P_PURPOSE || W.cur == P_THERE) && gtk_label_get_text(GTK_LABEL(W.status))[0]) { shot("unsigned"); g_application_quit(g_application_get_default()); return G_SOURCE_REMOVE; }
     if (tools && W.cur == P_PURPOSE && gtk_label_get_text(GTK_LABEL(W.status))[0]) { shot("purpose-own"); g_application_quit(g_application_get_default()); return G_SOURCE_REMOVE; }
     const gboolean usb = mode && !strcmp(mode, "usb");              /* ② for real, on the first drive offered */
     if (usb && W.cur == P_PURPOSE) gtk_check_button_set_active(GTK_CHECK_BUTTON(W.purpose_usb), TRUE);

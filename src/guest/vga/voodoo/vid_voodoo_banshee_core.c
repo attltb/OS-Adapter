@@ -1056,7 +1056,7 @@ bcore_cmdfifo_range(int n, uint32_t *base, uint32_t *end)
 #define RF_POISON 0x9E3779B7u
 void serial_printf(const char *fmt, ...);
 volatile int osa_rf_on;                                   /* the FIFO thread reads it (vid_voodoo_fifo.c) */
-static int g_rf_dbg, g_rf_dbg_n;                           /* RAMFIFO_DEBUG=1 */
+static int g_rf_dbg, g_rf_dbg_n;                           /* RAMFIFO_DEBUG=1 (also: the counts, every 2 M syncs) */
 static struct { uint32_t from, last, fed, amax0, cons, erp; int unc, wrapped; } g_rf_hist[64];   /* the last syncs that fed */
 static unsigned g_rf_hist_n;
 typedef struct { uint32_t start, n, cap; uint32_t *val; } rf_undo_t;
@@ -1330,7 +1330,7 @@ bcore_ramfifo_sync(void)
     g_rf_syncs++;
     if (woke)
         voodoo_wake_fifo_thread(v);
-    if (g_rf_syncs - g_rf_lastsay >= 2000000u) {
+    if (g_rf_dbg && g_rf_syncs - g_rf_lastsay >= 2000000u) {   /* debug only: a guest that polls the card gets here all the time */
         g_rf_lastsay = g_rf_syncs;
         serial_printf("[banshee] §ramfifo %lu syncs · %lu words · %lu holes · %lu poison-valued data · %lu JMP restarts\n", g_rf_syncs, g_rf_words, g_rf_holes, g_rf_pdata, g_rf_wraps);
     }

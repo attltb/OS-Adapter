@@ -21,6 +21,8 @@ void usb_ports_start(void);
 
 /* Something a port depends on changed (Setup · a disk came or went).  Any thread; the vCPU does the work. */
 void usb_ports_kick(void);
+void usb_ports_again(void);                 /* only the (auto) ports: another running machine changed something (§multi-usb) */
+int  usb_ports_up(void);                    /* usb_ports_start has run: 1 = no USB port · 2 = there are some · 0 = not yet */
 
 /* §usb-auto — is this disk on a «Host USB Device / (auto)» port · is port p such a port and free (1), taken (0), not one (-1) ·
  * has the machine any USB port · «USB Port 1», as Setup calls it. */

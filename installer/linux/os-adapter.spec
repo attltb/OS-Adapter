@@ -16,7 +16,7 @@ BuildArch:      x86_64
 Requires:       util-linux, grub2-tools, efibootmgr
 Recommends:     dosfstools, exfatprogs, sbsigntools, mokutil, gtk4, udisks2
 %if %{with manager}
-Requires:       SDL2, libglvnd-gles, alsa-lib, libslirp, freetype, zlib, libblkid, glib2
+Requires:       SDL2, libglvnd-egl, libglvnd-gles, alsa-lib, libslirp, freetype, zlib, libblkid, glib2
 %endif
 AutoReqProv:    no
 

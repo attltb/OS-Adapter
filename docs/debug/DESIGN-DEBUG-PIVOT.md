@@ -39,7 +39,7 @@ qrun은 `appliance/run-disk-qemu.sh` 헤드리스 분기 위의 래퍼(`-display
 ### 기둥 2 — 런타임 제어 = 키-구동 디버그 콘솔
 
 **제어채널은 호스트 소켓이 아니라 앱 안의 키-구동 콘솔이다.** Ctrl+Alt+B로 콘솔(`UI_MODE_CONSOLE`,
-`src/ui/ui_console.c`)을 열고 모든 명령을 키 입력 텍스트 라인으로 받는다.  출력은 콘솔 오버레이 + serial/stdout
+`src/ui/ui_console.c`)을 열고 모든 명령을 키 입력 텍스트 라인으로 받는다.  출력은 화면(여분 로그 모니터와 같은 로그 화면) + serial/stdout
 미러(Claude는 텍스트로 직독).
 
 근거 — **보편성**: 키는 실기(호스트 채널 0)·`make new`·prun·qrun 모두에서 동작하는 유일한 공통 채널이다.

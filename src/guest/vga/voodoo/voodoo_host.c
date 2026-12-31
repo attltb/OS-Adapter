@@ -65,6 +65,7 @@ void thread_set_event(event_t *e)
     pthread_cond_broadcast(&e->c);
     pthread_mutex_unlock(&e->m);
 }
+int voodoo_host_event_is_set(event_t *e) { return __atomic_load_n(&e->set, __ATOMIC_ACQUIRE); }   /* §fifo-wake-now */
 void thread_reset_event(event_t *e)
 {
     pthread_mutex_lock(&e->m);
@@ -136,9 +137,24 @@ uint64_t timer_get_ts_int(pc_timer_t *t)
 volatile unsigned long voodoo_host_swaps;
 extern void voodoo_callback(void *p);
 extern void voodoo_recalcmapping(voodoo_set_t *set);
+int voodoo_host_stats_on = -1;
+/* What one LFB write costs the guest: the time 4096 of them took, stretches with a stop in them (> 10 ms) left out. */
+static volatile unsigned long g_lfb_n, g_lfb_ns, g_lfb_win;
+void voodoo_host_lfb_note(void)
+{
+    static uint64_t t0;
+    if (++g_lfb_n & 4095)
+        return;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint64_t t = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+    if (t0 && t - t0 < 10000000u) { g_lfb_ns += (unsigned long)(t - t0); g_lfb_win++; }
+    t0 = t;
+}
 static void stats_tick(uint64_t now)
 {
-    static int on = -1;
+#define on voodoo_host_stats_on
+    static unsigned long l_n, l_ns, l_win;
     static uint64_t next;
     static unsigned long last_swaps;
     static int last_tris;
@@ -157,14 +173,18 @@ static void stats_tick(uint64_t now)
         const unsigned long swaps = voodoo_host_swaps;
         const int tris = v->tri_count;
         const uint32_t pixels = (uint32_t)v->pixel_count[0] + (uint32_t)v->pixel_count[1];
-        char b[120];
-        snprintf(b, sizeof b, "stats: %lu swaps/s  %d triangles/s  %llu Kpix/s",
+        char b[160];
+        const unsigned long ln = g_lfb_n, lt = g_lfb_ns, lw = g_lfb_win;
+        snprintf(b, sizeof b, "stats: %lu swaps/s  %d triangles/s  %llu Kpix/s  LFB %lu K writes/s  %lu ns each",
                  swaps - last_swaps, tris - last_tris,
-                 (unsigned long long)((uint32_t)(pixels - last_pixels) / 1000));
+                 (unsigned long long)((uint32_t)(pixels - last_pixels) / 1000),
+                 (ln - l_n) / 1000, lw != l_win ? (lt - l_ns) / ((lw - l_win) * 4096) : 0);
+        l_n = ln; l_ns = lt; l_win = lw;
         voodoo_host_log(b);
         last_swaps = swaps; last_tris = tris; last_pixels = pixels;
         break;
     }
+#undef on
 }
 
 /* Lines come in small batches: nothing outside the guest's own reads can tell. */

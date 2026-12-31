@@ -85,12 +85,13 @@ def read_header(path):
 
 
 def parent_abspath(delta_path, hdr):
-    return (Path(delta_path).resolve().parent / hdr["parent"]).resolve() if hdr["parent"] else None
+    # a delta written on Windows has «..\\installed\\X.osad» in it (write_delta puts / there since 2027-01-01)
+    return (Path(delta_path).resolve().parent / hdr["parent"].replace("\\", "/")).resolve() if hdr["parent"] else None
 
 
 def write_delta(out, total, runs_data, self_sha, parent_rel, parent_sha):
     """runs_data: list of (first_chunk, bytes) with len(bytes) a CHUNK multiple."""
-    pb = parent_rel.encode()
+    pb = parent_rel.replace("\\", "/").encode()
     tmp = str(out) + ".tmp"
     with open(tmp, "wb") as f:
         f.write(MAGIC + struct.pack("<IQII", 1, total, CHUNK, len(runs_data)))
@@ -184,6 +185,94 @@ def expand(delta, out):
             f.seek(off)
             f.write(data[: end - off])
     os.replace(tmp, out)
+
+
+def _in_use(path):
+    """Some process of ours has the file open (a machine that runs on it)."""
+    st = os.stat(path)
+    for fd in Path("/proc").glob("[0-9]*/fd/*"):
+        try:
+            s = os.stat(fd)
+        except OSError:
+            continue
+        if (s.st_dev, s.st_ino) == (st.st_dev, st.st_ino):
+            return True
+    return False
+
+
+def _extents(fd, size):
+    """The data ranges of a sparse file."""
+    at = 0
+    while at < size:
+        try:
+            a = os.lseek(fd, at, os.SEEK_DATA)
+        except OSError:
+            return
+        at = os.lseek(fd, a, os.SEEK_HOLE)
+        yield a, at
+
+
+def refresh(master, out):
+    """Make <out>, an earlier copy of a master, that master's content again by writing only what differs (§disk-wear — a run copy
+    is made at every open: XP was 1.5 GB each time, and only a few MB of it had changed).  Every byte is compared: what the
+    copy was before does not matter.  Returns the bytes written, or None = it cannot be done here, make a fresh copy (no such
+    file · another size · another name for the same file · a machine runs on it · no sparse-file calls)."""
+    out = Path(out)
+    if not hasattr(os, "SEEK_DATA") or not os.path.isdir("/proc/self/fd") or out.is_symlink() or not out.is_file():
+        return None
+    if is_osad(master):
+        hdr = read_header(master)
+        par, total, runs, off = parent_abspath(master, hdr), hdr["total"], [], hdr["data_off"]
+        for first, n in hdr["runs"]:
+            runs.append((first * CHUNK, min((first + n) * CHUNK, total), off))
+            off += n * CHUNK
+        base = raw_path(par) if par else None
+        if base and os.path.getsize(base) != total:
+            return None
+    else:
+        base, total, runs = Path(master), os.path.getsize(master), []
+    st = out.stat()
+    if st.st_size != total or st.st_nlink != 1 or _in_use(out):
+        return None
+    step, wrote = 1 << 20, 0
+    runs.sort()
+    os.chmod(out, st.st_mode | 0o200)
+    with open(out, "r+b", buffering=0) as o, open(base or os.devnull, "rb") as b, open(master, "rb") as d:
+        blocks = set()
+        for src in ([o, b] if base else [o]):
+            for x, y in _extents(src.fileno(), total):
+                blocks.update(range(x // step, (y - 1) // step + 1))
+        for x, y, _ in runs:
+            blocks.update(range(x // step, (y - 1) // step + 1))
+        r = 0
+        for k in sorted(blocks):
+            lo, hi = k * step, min((k + 1) * step, total)
+            want = bytearray(os.pread(b.fileno(), hi - lo, lo)) if base else bytearray(hi - lo)
+            while r < len(runs) and runs[r][1] <= lo:
+                r += 1
+            i = r
+            while i < len(runs) and runs[i][0] < hi:
+                x, y, off = runs[i]
+                p, q = max(x, lo), min(y, hi)
+                want[p - lo:q - lo] = os.pread(d.fileno(), q - p, off + p - x)
+                i += 1
+            have = os.pread(o.fileno(), hi - lo, lo)
+            if have == want:
+                continue
+            c = 0
+            while c < hi - lo:                          # the runs of 4 KB pieces that differ
+                if have[c:c + CHUNK] == want[c:c + CHUNK]:
+                    c += CHUNK
+                    continue
+                e = c + CHUNK
+                while e < hi - lo and have[e:e + CHUNK] != want[e:e + CHUNK]:
+                    e += CHUNK
+                piece = bytes(want[c:min(e, hi - lo)])
+                if os.pwrite(o.fileno(), piece, lo + c) != len(piece):
+                    raise SystemExit(f"osad: cannot write {out}")
+                wrote += len(piece)
+                c = e
+    return wrote
 
 
 def make(out, image, parent=None, parent_src=None):
@@ -387,7 +476,12 @@ def main(a):
     elif len(a) == 3 and a[0] == "expand":
         expand(a[1], a[2])
     elif len(a) == 3 and a[0] == "copy-out":
-        # a master (an .osad or a plain image) as a fresh, writable run image
+        # a master (an .osad or a plain image) as a fresh, writable run image · an earlier copy there: only what differs is written
+        n = refresh(a[1], a[2])
+        if n is not None:
+            print(f"osad: {a[2]}: {n / 1e6:.1f} MB differed, written again")
+            return 0
+        Path(a[2]).unlink(missing_ok=True)
         if is_osad(a[1]):
             expand(a[1], a[2])
         else:

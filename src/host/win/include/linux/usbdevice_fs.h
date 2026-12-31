@@ -24,6 +24,7 @@ struct usbdevfs_urb {
     struct usbdevfs_iso_packet_desc iso_frame_desc[];
 };
 struct usbdevfs_disconnect_claim { unsigned interface, flags; char driver[256]; };
+#define USBDEVFS_DISCONNECT_CLAIM_EXCEPT_DRIVER 2
 struct usbdevfs_setinterface     { unsigned interface, altsetting; };
 struct usbdevfs_ioctl            { int ifno, ioctl_code; void *data; };
 enum { USBDEVFS_SUBMITURB = 1, USBDEVFS_REAPURBNDELAY, USBDEVFS_DISCARDURB, USBDEVFS_DISCONNECT_CLAIM, USBDEVFS_RELEASEINTERFACE,

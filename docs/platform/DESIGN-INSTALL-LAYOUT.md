@@ -329,7 +329,9 @@ Power Off = Quit · 창 = 화면 높이 85 % 의 4:3 · 키보드 독점 · 마�
   옵션 불필요) · 부팅 항목 = shimx64.efi.  등록 = mokutil 없이 펌웨어 변수 직접 (`osi_win_sb_enroll`): MokNew = X.509 서명 목록
   하나 (소유자 = shim GUID) · MokAuth = SHA-256(MokNew ‖ 암호 UCS-2) (MokManager 의 단순 해시 형식) · MokTimeout -1 + 원래 값을
   `manager\MOKTIMEOUT.TXT` (리눅스와 같은 형식 — 어플라이언스가 되돌림).  «등록됨» = MokListRT 에 인증서 (shim 으로 부팅했을 때만
-  보임).  서명 안 된 커널 (개발 빌드) 이면 거절.  마법사: sb-state → 암호 쪽 (4 자 이상 · 같음 · **ASCII 만** — MokManager 는
+  보임).  서명 안 된 커널 (개발 빌드) 이면 거절.  ★마법사는 이것을 설치 방법을 고르는 첫 화면에서 말한다 (2026-12-31 사용자 ·
+  `sb-state --kernel BZIMAGE` → `unsigned` · 두 설치기): «이 컴퓨터에 설치» · «변경» · «옮기기» 는 고를 수 없고 그 자리에 이유가 나온다 — 이동식 드라이브 ·
+  관리 프로그램만 · 제거는 그대로.  마법사: sb-state → 암호 쪽 (4 자 이상 · 같음 · **ASCII 만** — MokManager 는
   영문 키보드) → 암호는 {tmp} 파일로 (`--mok-password-file`, 도우미가 읽고 지움) → 안내 (펌웨어 부팅 메뉴에서 처음 고를 때 등록 ·
   MokManager 의 Reboot 뒤엔 Windows 가 뜬다).  제거 = 대기 중 요청 지움.
   - ★**우리 GRUB (사용자 11-25 결정)**: 우분투 24.04 GRUB 2.12 의 `ntfs.mod` 는 lockdown (SB) 이면 등록 안 함 (2025 «fs: Disable
@@ -868,6 +870,7 @@ ESP (standalone GRUB = 설치 폴더의 loader.cfg) · «OS Adapter» (exFAT —
   리셋 re-exec 가 놓고 다시 잡는다).  잡혀 있으면 그 슬롯은 **붙이지 않는다** + POST 경고 · 토스트 («GAMES.IMG 를 다른 머신이
   쓰고 있다» — `.osaw` 의 open_by 이름).  Picker 의 복사 · 이름 변경 · 삭제도 다른 머신이 잡은 파일은 거절.
   어플라이언스는 한 번에 머신 하나라 실제로는 dev-box 두 판 · 박스 러너와 마운터 사고 막이.
+  여러 머신을 동시에 켤 때의 규칙 (설계만) = [DESIGN-MULTI-MACHINE.md](../host/DESIGN-MULTI-MACHINE.md).
 
 ### 이미지 만들기 — 빈 곳을 모르는 볼륨에서는 미리 채운다 (§image-fill · 2026-12-17 사용자)
 

@@ -147,6 +147,7 @@ typedef struct {
     xf_t     x[2][16];
     iso_t   *iso[2][16];                 /* made by the worker, kept */
     BOOLEAN  sound;                      /* it was a sound card of this computer */
+    BOOLEAN  other;                      /* another program has it open like us (claim_ifs) */
 } uh_t;
 
 static uh_t            g_h[PORTS];
@@ -643,7 +644,8 @@ static void release_ifs(uh_t *h)
     memset(h->alt, 0, sizeof h->alt);
 }
 
-/* Every interface of the configuration in force, taken from this computer's driver. */
+/* Every interface of the configuration in force, taken from this computer's driver — not from another program that has it
+ * open the same way (§multi: another machine): EBUSY then. */
 static BOOLEAN claim_ifs(uh_t *h)
 {
     BOOLEAN mine = FALSE, ok = TRUE;
@@ -651,8 +653,10 @@ static BOOLEAN claim_ifs(uh_t *h)
         const UINT8 *q = h->desc + i;
         if (q[1] == 2 && q[0] >= 9) mine = q[5] == h->cfg;
         if (!mine || q[1] != 4 || q[0] < 9 || q[2] >= 32 || (h->claimed >> q[2] & 1)) continue;
-        struct usbdevfs_disconnect_claim c = { .interface = q[2] };
+        struct usbdevfs_disconnect_claim c = { .interface = q[2], .flags = USBDEVFS_DISCONNECT_CLAIM_EXCEPT_DRIVER, .driver = "usbfs" };
+        errno = 0;
         if (ioctl(h->fd, USBDEVFS_DISCONNECT_CLAIM, &c) < 0) {
+            if (errno == EBUSY) h->other = TRUE;
             serial_printf("[usb-pass] %d: interface %d: %a\n", (INT64)(h->port + 1), (INT64)q[2], strerror(errno));
             ok = FALSE;
         } else h->claimed |= 1u << q[2];
@@ -724,6 +728,7 @@ static void try_open(uh_t *h, const char *want)
     const int card = usbdev_card_of(h->inf.path);
     h->sound = card >= 0;
     if (h->sound && host_audio_output_card() == card) (void)audio_output_switch();     /* this computer's sound moves on */
+    h->other = FALSE;
     const BOOLEAN ok = claim_ifs(h) && real_reset(h);
     pthread_mutex_lock(&h->mtx);
     h->told[0] = 0;
@@ -732,7 +737,7 @@ static void try_open(uh_t *h, const char *want)
     h->d.hs_capable = h->inf.mbit >= 480;
     h->ready = ok && !strcmp(h->want, want);
     pthread_mutex_unlock(&h->mtx);
-    if (!ok) { close_dev(h, FALSE); stays(h, v[at].id, "it could not be taken over"); return; }
+    if (!ok) { close_dev(h, FALSE); stays(h, v[at].id, h->other ? "another machine or program is using it" : "it could not be taken over"); return; }
     serial_printf("[usb-pass] %d: %a (%a · %d Mbit/s) taken from this computer\n", (INT64)(h->port + 1), h->inf.id, h->inf.path, (INT64)h->inf.mbit);
     usb_ports_kick();
 }

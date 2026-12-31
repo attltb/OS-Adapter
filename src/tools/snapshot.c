@@ -1730,6 +1730,7 @@ static EFI_STATUS snapshot_save_to_path_inner(const char *path, UINT8 slot_id,
     const char *ext = ".TMP";
     while (*ext) tmp[n++] = *ext++;
     tmp[n] = 0;
+    meta_mkdir(META_PATH_SNAPSHOT);      /* a machine that came in a package has none if it had no snapshot (2026-12-30) */
     meta_file_t *f = NULL;
     EFI_STATUS st = meta_open(tmp, META_MODE_WRITE, &f);
     if (EFI_ERROR(st)) {

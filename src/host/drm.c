@@ -25,6 +25,7 @@
 #include "render/fb.h"
 #include "render/postfx.h"
 #include "render/present.h"        /* present_paint_no_flush — paint before modeset */
+#include "host/kmsg.h"
 #include "host/drm_gl.h"           /* GBM/EGL scanout — GPU postfx path */
 #include "render/gl_postfx.h"        /* §dual-head head 2 */
 #include "config/setup_cfg.h"
@@ -38,6 +39,8 @@
 #include <xf86drmMode.h>
 #include "host/display_pref.h"
 #include "host/drm_spare.h"
+#include "host/seat.h"             /* §multi — whose the screen is */
+#include "render/compositor.h"
 #include "host/drm_follow.h"        /* the other outputs: log console or off */
 #include <drm.h>
 #include <drm_mode.h>
@@ -62,6 +65,8 @@ fb_state_t fb;
 
 static int      drm_fd = -1;
 static uint32_t g_crtc_id, g_conn_id;
+static uint32_t g_mm_w;                       /* the monitor's picture width (EDID) — the log screen's letter size */
+UINT32 fb_display_width_mm(void) { return g_mm_w; }
 static drmModeModeInfo g_mode;
 /* §5.4.1 — does this axis actually deliver a consumer signal?  A driver that
  * refuses drmModePageFlip leaves us on the SetCrtc fallback, where no completion
@@ -127,6 +132,8 @@ static UINT64 g_flips;           /* successful page-flips — DBG_CLASSES=DRM �
 static int g_vt_fd = -1;
 void host_vt_text_restore(void)          /* also from host/reset.c: _exit / execv skip atexit */
 {
+    /* §multi — another program has or gets the screen: the console stays silent (the supervisor puts it back at the very end) */
+    if (seat_others()) { if (g_vt_fd >= 0) close(g_vt_fd); g_vt_fd = -1; return; }
     if (g_vt_fd >= 0) { ioctl(g_vt_fd, KDSETMODE, KD_TEXT); close(g_vt_fd); g_vt_fd = -1; }
 }
 static void vt_graphics_on(void)
@@ -150,6 +157,7 @@ static void vt_graphics_on(void)
 typedef enum { DISP_NONE, DISP_DRM } disp_mode_t;
 static disp_mode_t g_disp;
 static int g_on_firmware_dev;    /* the acquired device is simpledrm, not the GPU */
+static int g_vbl_seen;          /* a page flip's vblank time is known (§submit-phase) */
 static int g_promoted;           /* renderer promotion done (or given up on) */
 static volatile int g_want_drm;  /* set by host_display_promote() at the handoff */
 /* Latched once the GPU device was acquired but couldn't be driven (no DRM
@@ -685,6 +693,7 @@ static int pick_output(BOOLEAN strict_want, BOOLEAN is_firmware_dev)
             if (!c) continue;
             g_conn_id = c->connector_id;
             g_mode    = c->modes[0];                  /* preferred mode */
+            g_mm_w    = c->mmWidth;
             g_crtc_id = pick_crtc_for(res, c);
             if (g_crtc_id) {
                 ok = 0;
@@ -810,75 +819,6 @@ static void drm_dump_topology(const char *when)
         close(fd);
     }
     serial_printf("[drm-topo] ============================================\n");
-}
-
-/* Pull the kernel ring buffer (/dev/kmsg) into the in-memory log: the display
- * detection (firmware fb, simpledrm, amdgpu connectors/modes, EDID, console
- * handoff) happens in the KERNEL before the VMM runs, so it never reaches our
- * serial ring — but /dev/kmsg lets the VMM read it back and re-log the relevant
- * lines so they're captured by the (exportable) Host Log. */
-static void drm_dump_kmsg(void)
-{
-    int fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) { serial_printf("[drm-kmsg] (no /dev/kmsg)\n"); return; }
-    /* Print OUR clock beside the kernel's: every k= below is the kernel's own
-     * reading, this t= is ours, and they are the same clock read two ways.  If
-     * the last k= and this t= disagree, the reading is broken; if they agree,
-     * the time really elapsed and the question becomes where. */
-    /* ★필터를 끄는 스위치(DBG_CLASSES=KMSG).  평소에는 drm/fb 키워드만 남기는데, 그러면 «매칭되는
-     * 줄이 없는 구간» 이 로그에서 그냥 공백으로 보인다 — 실제로 2026-08-20 실기
-     * 로그에서 k=281~2048 ms 의 1.77 s 가 그렇게 비어 있었고, 커널이 무엇을 하느라
-     * PID 1 을 그때야 띄웠는지 «원리적으로» 알 수 없었다.  첫 픽셀이 늦는 이유를
-     * 재려면 그 구간이 필요하다.  KMSG 클래스가 켜져 있으면 전부 찍고 상한도 올린다
-     * (acquire 에 ~500 ms 를 얹으니 진단용).
-     * ★필터된 덤프 자체는 클래스와 무관하게 항상 찍는다 — 첫 화면 «전» 의 일은 나중에
-     *   켜서 다시 볼 수 없고, 실기에는 serial 이 없어 Host Log 가 유일한 회수 경로다. */
-    int all = debug_class_is_on(DBG_CLS_KMSG);
-    int cap = all ? 4000 : 250;
-    serial_printf("[drm-kmsg] ==== kernel %a log (our t=%d ms) ====\n",
-                  all ? "FULL" : "drm/fb", (UINT64)host_uptime_ms());
-    char buf[8192];
-    int n_logged = 0, n_read = 0;
-    for (;;) {
-        ssize_t n = read(fd, buf, sizeof buf - 1);
-        if (n <= 0) break;                       /* EAGAIN once caught up */
-        if (++n_read > 4000) break;              /* ring-walk cap */
-        buf[n] = 0;
-        /* Record = "prio,seq,ts_usec,flags;text".  KEEP ts_usec: it is the
-         * KERNEL's own reading of the same clock our uptime_ms() stamps use, and
-         * the only value that can cross-check them.  We dropped it here before,
-         * which left a t= of 190 s on a boot that visibly took seconds with no
-         * way to tell "the clock is wrong" from "the time really passed". */
-        char *msg = strchr(buf, ';');
-        long ts_ms = -1;
-        if (msg) {
-            *msg = 0;                            /* terminate the header for parsing */
-            char *c1 = strchr(buf, ',');
-            char *c2 = c1 ? strchr(c1 + 1, ',') : NULL;
-            if (c2) {
-                long us = 0;
-                for (char *p = c2 + 1; *p >= '0' && *p <= '9'; p++)
-                    us = us * 10 + (*p - '0');
-                ts_ms = us / 1000;
-            }
-            msg++;
-        } else {
-            msg = buf;
-        }
-        char *nl = strchr(msg, '\n'); if (nl) *nl = 0;
-        if (all ||
-            strstr(msg, "drm")    || strstr(msg, "amdgpu") || strstr(msg, "efifb")  ||
-            strstr(msg, "simple") || strstr(msg, "fb0")    || strstr(msg, "i915")   ||
-            strstr(msg, "nouveau")|| strstr(msg, "EDID")   || strstr(msg, "Console")||
-            strstr(msg, "HDMI")   || strstr(msg, "DP-")    || strstr(msg, "eDP")    ||
-            strstr(msg, "radeon") || strstr(msg, "bochs")  ||   /* now loadable too */
-            strstr(msg, "osa-init")) {       /* appliance-init's boot-timing stamps */
-            serial_printf("[drm-kmsg] k=%d ms | %a\n", (INT64)ts_ms, msg);
-            if (++n_logged > cap) break;
-        }
-    }
-    serial_printf("[drm-kmsg] ==== (%d lines) ====\n", (UINT64)n_logged);
-    close(fd);
 }
 
 static void drain_flip(void);   /* defined with fb_flush below */
@@ -1110,7 +1050,7 @@ static int drm_bringup(BOOLEAN accept_firmware, BOOLEAN want_gl)
         if (!dumped_once) {
             dumped_once = 1;
             drm_dump_topology("at first display acquire");
-            drm_dump_kmsg();
+            kmsg_start();                                  /* from here on the log has the kernel's lines too, as they come */
         }
     }
 
@@ -1445,7 +1385,8 @@ static BOOLEAN firmware_device_acceptable(void)
  * goes back to, and no setting changes. */
 static UINT32 g_geom_gen;
 UINT32 fb_geom_gen(void) { return __atomic_load_n(&g_geom_gen, __ATOMIC_ACQUIRE); }
-static void head2_drop(void);
+static void head2_drop_to(BOOLEAN back);
+static void head2_drop(void) { head2_drop_to(FALSE); }
 
 uint32_t host_drm_conn_now(void) { return __atomic_load_n(&g_conn_id, __ATOMIC_ACQUIRE); }
 int host_drm_home(const display_cand_t *cand, const uint32_t *id, int n)
@@ -1469,6 +1410,70 @@ static void free_dumb(struct dumb *d)
     memset(d, 0, sizeof *d);
 }
 
+/* This program's picture onto g_crtc_id · g_conn_id · g_mode, painted before the modeset (another size than the last one =
+ * resized).  FALSE = it could not be lit. */
+static BOOLEAN output_light(BOOLEAN resized, const char *name)
+{
+    const uint32_t w = g_mode.hdisplay, h = g_mode.vdisplay;
+    uint32_t first = 0;
+    if (drm_gl_active() && (!resized || drm_gl_resize(w, h) == 0)) {
+        drm_gl_bind();
+        glViewport(0, 0, (int)w, (int)h);
+        present_paint_no_flush();
+        first = drm_gl_swap_lock();
+    } else {                                              /* the CPU path (POSTFX_GL=0, or the surface could not be made) */
+        if (resized || !g_buf[0].map) {
+            for (int i = 0; i < 2; i++) free_dumb(&g_buf[i]);
+            if (create_dumb(w, h, &g_buf[0]) || create_dumb(w, h, &g_buf[1])) { serial_printf("[drm] no %ux%u buffer\n", (UINT64)w, (UINT64)h); return FALSE; }
+        }
+        dirty_mark_all();
+        present_paint_no_flush();
+        for (UINT32 y = 0; y < h; y++)
+            memcpy(g_buf[0].map + (size_t)y * g_buf[0].pitch, fb.backbuf + (size_t)y * w, (size_t)w * FRAME_BYTES);
+        g_front = 0;
+        first = g_buf[0].fb_id;
+    }
+    const int bad = !first || drmModeSetCrtc(drm_fd, g_crtc_id, first, 0, 0, &g_conn_id, 1, &g_mode);
+    if (bad) serial_printf("[drm] %a: modeset failed (%a)\n", name, first ? strerror(errno) : "no scanout buffer");
+    if (drm_gl_active()) { drm_gl_retire(); drm_gl_unbind(); }
+    return !bad;
+}
+
+/* ---- §multi: the screen goes from program to program (host/seat.c) ----------------------------------------------
+ * On the present thread, under its `presenting` guard.  Letting go keeps everything but the mastership: the device, the
+ * GL context, the buffers — so the last picture stays on the monitor until the next program lights its own, and coming
+ * back is one painted frame and one modeset. */
+BOOLEAN host_seat_stale(void)            /* the firmware's screen this program was on is gone: it starts again on the GPU's */
+{
+    return g_disp == DISP_DRM && g_on_firmware_dev && gpu_device_ready();
+}
+void host_seat_release(void)
+{
+    if (g_disp != DISP_DRM || drm_fd < 0) return;
+    head2_drop_to(TRUE);
+    if (!drm_spare_keep()) drm_spare_stop();
+    drain_flip();
+    g_flip_pending = 0; g_flip_wait_since_ms = 0;
+    drmDropMaster(drm_fd);
+}
+BOOLEAN host_seat_acquire(void)
+{
+    if (g_disp != DISP_DRM || drm_fd < 0) return TRUE;    /* it never had one: host_display_ensure's own way */
+    int bad = -1;
+    for (int i = 0; i < 25 && (bad = drmSetMaster(drm_fd)) != 0; i++) usleep(2000);
+    if (bad) { serial_printf("[drm] drmSetMaster: %a\n", strerror(errno)); return FALSE; }
+    g_vbl_seen = 0;
+    if (drm_gl_active()) drm_gl_retire();
+    compositor_invalidate();
+    postfx_invalidate();
+    dirty_mark_all();
+    (void)output_light(FALSE, g_conn_here);               /* (failed = its monitor went away: §mon-follow finds another) */
+    if (!g_on_firmware_dev) drm_spare_takeover(drm_fd, g_crtc_id, g_conn_id);
+    return TRUE;
+}
+
+BOOLEAN host_seat_all_lit(void) { return drm_spare_done() ? TRUE : FALSE; }
+
 static void output_move(uint32_t conn)
 {
     const UINT64 t0 = host_uptime_ms();
@@ -1483,7 +1488,7 @@ static void output_move(uint32_t conn)
     drmModeRes *res = drmModeGetResources(drm_fd);
     uint32_t crtc = c && res && c->count_modes > 0 ? pick_crtc_for(res, c) : 0;
     display_cand_t d; memset(&d, 0, sizeof d);
-    if (crtc) { g_mode = c->modes[0]; conn_cand(c, &d); }
+    if (crtc) { g_mode = c->modes[0]; g_mm_w = c->mmWidth; conn_cand(c, &d); }
     if (c) drmModeFreeConnector(c);
     if (res) drmModeFreeResources(res);
     if (!crtc) { serial_printf("[drm] output %u cannot be lit (gone again?)\n", (UINT64)conn); return; }
@@ -1501,27 +1506,7 @@ static void output_move(uint32_t conn)
         free(ob);
         __atomic_add_fetch(&g_geom_gen, 1, __ATOMIC_RELEASE);
     }
-    uint32_t first = 0;
-    if (drm_gl_active() && (!resized || drm_gl_resize(w, h) == 0)) {
-        drm_gl_bind();
-        glViewport(0, 0, (int)w, (int)h);
-        present_paint_no_flush();
-        first = drm_gl_swap_lock();
-    } else {                                              /* the CPU path (POSTFX_GL=0, or the surface could not be made) */
-        if (resized || !g_buf[0].map) {
-            for (int i = 0; i < 2; i++) free_dumb(&g_buf[i]);
-            if (create_dumb(w, h, &g_buf[0]) || create_dumb(w, h, &g_buf[1])) { serial_printf("[drm] no %ux%u buffer\n", (UINT64)w, (UINT64)h); return; }
-        }
-        dirty_mark_all();
-        present_paint_no_flush();
-        for (UINT32 y = 0; y < h; y++)
-            memcpy(g_buf[0].map + (size_t)y * g_buf[0].pitch, fb.backbuf + (size_t)y * w, (size_t)w * FRAME_BYTES);
-        g_front = 0;
-        first = g_buf[0].fb_id;
-    }
-    const int bad = !first || drmModeSetCrtc(drm_fd, g_crtc_id, first, 0, 0, &g_conn_id, 1, &g_mode);
-    if (bad) serial_printf("[drm] %a: modeset failed (%a)\n", d.conn, first ? strerror(errno) : "no scanout buffer");
-    if (drm_gl_active()) { drm_gl_retire(); drm_gl_unbind(); }
+    if (!output_light(resized, d.conn) && !drm_gl_active() && !g_buf[0].map) return;
     snprintf(g_conn_here, sizeof g_conn_here, "%s", d.conn);
     drm_spare_takeover(drm_fd, g_crtc_id, g_conn_id);
     serial_printf("[drm] picture on %a now: %ux%u, crtc %u, %a postfx (%d ms)%a%a\n", d.conn, (UINT64)w, (UINT64)h, (UINT64)g_crtc_id,
@@ -1547,6 +1532,8 @@ static void output_follow(void)
 
 void host_display_ensure(void)
 {
+    seat_tick();                                          /* §multi — the screen may come or go here */
+    if (!seat_mine()) return;
     if (g_drm_giveup) {                                   /* headless this session… */
         static UINT64 last;
         UINT64 now = host_uptime_ms();
@@ -1605,14 +1592,6 @@ void host_display_ensure(void)
          * 던진다.  위 acquire 에서 던지지 않은 경로가 바로 이것이다. */
         if (drm_move_to_gpu_device() == 0)
             drm_gl_prepare(drm_fd, fb.width, fb.height);
-        /* Second kernel-log dump, and the only one that can explain a flicker.
-         * The dump at first acquire happens BEFORE any of this — it cannot show
-         * simpledrm being destroyed, the real driver binding, or fbcon taking the
-         * device that replaced it, which is exactly the sequence that decides how
-         * long the screen was not ours.  Bare metal has no serial (make-install-dir --bare-metal strips
-         * console=ttyS0), so the Host Log is the only way this reaches us, and a
-         * missing dump costs a whole USB-write-and-walk to re-run. */
-        drm_dump_kmsg();
         /* Deliberately NOT g_promoted: the RENDERER upgrade still owes us a pass,
          * and it happens in place once the POST reaches the handoff. */
         return;
@@ -1650,14 +1629,6 @@ void host_display_ensure(void)
              * framebuffer on our CRTC, so if that is what takes the other outputs
              * down it shows up here and not at the modeset above. */
             drm_dump_topology("after GL promote");
-            /* And the kernel's own log again.  The first dump runs at the acquire
-             * and nothing has replayed kmsg since, so every kernel message from
-             * our takeover onward has been invisible — which is precisely the
-             * window the secondary-monitor blanking lives in.  Same-build boots
-             * that succeed and fail are byte-identical in everything we currently
-             * record, so the next thing to read is what the KERNEL said after we
-             * stopped listening. */
-            drm_dump_kmsg();
             serial_printf("[drm] display PROMOTED in place: %ux%u (%a postfx) "
                           "t=%d ms (vmm+%d ms)\n",
                           (UINT64)fb.width, (UINT64)fb.height,
@@ -1747,7 +1718,7 @@ int host_display_in_splash(void) { return 0; }
  * output the same way, existing and owning coincide. */
 int host_display_settled(void)
 {
-    return fb.initialized;
+    return fb.initialized || !seat_mine();                /* (§multi: a machine that restarts in the back waits for no screen) */
 }
 
 /* TRUE once the renderer promotion has finished — succeeded, fallen back, or
@@ -1755,7 +1726,7 @@ int host_display_settled(void)
  * checklist line ON SCREEN, instead of behind the first ui_boot_present(). */
 int host_display_promoted(void)
 {
-    return g_promoted || g_drm_giveup;
+    return g_promoted || g_drm_giveup || !seat_mine();
 }
 
 /* §submit-phase — 커널이 이벤트에 실어 주는 것을 그대로 쓴다.
@@ -1769,7 +1740,6 @@ int host_display_promoted(void)
  * draw_dt 로 추측하던 것을 커널 카운터로 확정한다. */
 static UINT64 g_vbl_us;          /* 직전 vblank 시각 (CLOCK_MONOTONIC, µs) */
 static unsigned g_vbl_seq;       /* 직전 vblank 시퀀스 */
-static int      g_vbl_seen;
 static UINT64 g_vbl_gap;         /* 마지막 증분 (refresh 수) */
 static UINT64 g_vbl_period_sum;  /* 실측 주기 누적 — 모드에서 유도한 값 검증용 */
 static UINT64 g_vbl_period_n;
@@ -1791,7 +1761,7 @@ static UINT64 mono_us(void)
  * length earlier.  The slot opens `lead` before that: the compose→flip cost seen
  * lately plus a margin that grows on a miss (the flip landed a refresh late — not
  * a tear, the frame just waits) and decays while none happen.
- * On by default · LATE_PICK=0 turns it off · LATE_PICK_LEAD_US=<us> fixes the lead.
+ * On by default · LATE_PICK=0 turns it off · LATE_PICK_LEAD_US=<us> fixes the lead · LATE_PICK_LOG=1 = a line every 600 frames.
  *
  * ★History: first off by default (10-31, 36 % of flips missed — the flip call
  * blocked ~16 ms).  That block was fbcon's dirtyfb commit holding the modeset
@@ -1988,9 +1958,12 @@ static void lp_note_done(UINT64 vbl)
     g_lp_target = 0;
 report:
     /* every 600 shown frames: how long a composed frame waited for its vblank —
-     * the number §late-pick exists to shrink (LATE_PICK=0 prints it too) */
+     * the number §late-pick exists to shrink.  LATE_PICK_LOG=1 only (with LATE_PICK=0 too): a line every 10 s,
+     * also from an idle guest, pushed everything else out of the log (2026-12-30 user) */
     if (g_lp_show_n >= 600) {
-        serial_printf("[drm] §late-pick %a · compose→shown avg %u us (n=%u) · flips %u miss %u · lead %u us (cost hi %u + margin %u) · vblank %u us\n",
+        static int say = -1;
+        if (say < 0) { const char *e = getenv("LATE_PICK_LOG"); say = e && e[0] == '1'; }
+        if (say) serial_printf("[drm] §late-pick %a · compose→shown avg %u us (n=%u) · flips %u miss %u · lead %u us (cost hi %u + margin %u) · vblank %u us\n",
                       g_lp_on == 1 ? "on" : "off", g_lp_show_sum / g_lp_show_n, g_lp_show_n,
                       g_lp_flips, g_lp_miss, lp_lead_us(), g_lp_cost_hi, g_lp_margin, lp_vblank_len_us());
         g_lp_show_sum = g_lp_show_n = 0;
@@ -2314,7 +2287,7 @@ UINT32    c1_guest_present_seq(void);
 static int g_h2_st;                      /* 0 waiting · 1 handing over · 2 ours · -1 gave up */
 static UINT32 g_h2_seq;
 /* §mon-follow — head 2's output is about to be given back; it is taken again when drm_spare.c has lit it again. */
-static void head2_drop(void)
+static void head2_drop_to(BOOLEAN back)          /* back = its monitor stays lit, drm_spare.c goes on */
 {
     for (int i = 0; g_h2_flip_pending && i < 10; i++) {
         drmEventContext ev; memset(&ev, 0, sizeof ev);
@@ -2323,6 +2296,7 @@ static void head2_drop(void)
         if (poll(&p, 1, 10) > 0) drmHandleEvent(drm_fd, &ev);
     }
     g_h2_flip_pending = 0;
+    if (back && g_h2_st > 0) drm_spare_head2_back();
     drm_gl_head2_drop();
     if (g_h2_st > 0) g_h2_st = 0;
     g_h2_seq = 0;

@@ -116,6 +116,7 @@ typedef enum {
     LOG_SRC_CON_IN  = 3, /* debug-console typed command echo (ui_console) */
     LOG_SRC_CON_OUT = 4, /* debug-console command output (ui_console) */
     LOG_SRC_MACRO   = 5, /* Tools ▶ Input & Output Macro — the engine and the rules' log() (tools/macro.c) */
+    LOG_SRC_KERNEL  = 6, /* bare metal: the Linux kernel's messages (host/kmsg.c) */
     /* future: LOG_SRC_COM1..4 when UART 16550 guest noted */
 } log_src_t;
 

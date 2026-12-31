@@ -56,9 +56,9 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd "$W/vars.fd"
 QEMU=(qemu-system-x86_64 -enable-kvm -cpu host -m 2G -smp 2
       -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
       -drive if=pflash,format=raw,file="$W/vars.fd"
-      -drive file="$W/disk.qcow2",if=virtio,format=qcow2 -vga std -display none -no-reboot)
+      -drive file="$W/disk.qcow2",if=virtio,format=qcow2,cache=unsafe -vga std -display none -no-reboot)
 echo "[rpm-vm-test] boot 1"
-timeout 1200 "${QEMU[@]}" -drive file="$W/seed.iso",media=cdrom -drive file="$W/xfer.ext4",if=virtio,format=raw \
+timeout 1200 "${QEMU[@]}" -drive file="$W/seed.iso",media=cdrom -drive file="$W/xfer.ext4",if=virtio,format=raw,cache=unsafe \
     -serial file:"$W/boot1.log" -nic user,model=virtio-net-pci >/dev/null 2>&1 || true
 tr -d '\r' < "$W/boot1.log" | grep -a '^RPMTEST' > "$W/rpmtest.log" || true
 grep -v "RPMTEST|  \(Generating\|Adding boot\|Found \|done\|Warning: os-prober\)" "$W/rpmtest.log"

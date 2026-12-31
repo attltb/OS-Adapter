@@ -16,15 +16,19 @@ V=build/vmtest
 [ -f "$V/noble.img" ] || { echo "setup-gtk-vm-test: no $V/noble.img (tools/deb-vm-test.sh header)" >&2; exit 1; }
 rm -rf -- build/setup-gtk build/vmtest/gtk
 W=$V/gtk
-mkdir -p "$W/seed" "$W/src/src/install" "$W/src/src/ui" "$W/src/po" build/setup-gtk
-cp src/install/*.c src/install/*.h src/install/*.inc "$W/src/src/install/"
-cp src/ui/version.h "$W/src/src/ui/"           # osi.h: OSA_VERSION
-mkdir -p "$W/src/src/config"; cp src/config/machine_order.h "$W/src/src/config/"      # osi_core.c: §mach-order
-cp po/ko.po "$W/src/po/"
-cp "$DEB" "$W/src/os-adapter.deb"
+SRC=$(tools/scratch.sh setup-gtk 400 $$); trap 'rm -rf -- "$SRC"' EXIT
+mkdir -p "$W/seed" "$SRC/src/install" "$SRC/src/ui" "$SRC/po" build/setup-gtk
+cp src/install/*.c src/install/*.h src/install/*.inc "$SRC/src/install/"
+cp src/ui/version.h "$SRC/src/ui/"           # osi.h: OSA_VERSION
+mkdir -p "$SRC/src/config"; cp src/config/machine_order.h "$SRC/src/config/"      # osi_core.c: §mach-order
+cp po/ko.po "$SRC/po/"
+cp "$DEB" "$SRC/os-adapter.deb"
 truncate -s 512M "$W/xfer.ext4"
-mkfs.ext4 -q -F -L OSAXFER -d "$W/src" "$W/xfer.ext4"
-qemu-img create -q -f qcow2 -b "$(realpath "$V/noble.img")" -F qcow2 "$W/disk.qcow2" 12G
+mkfs.ext4 -q -F -L OSAXFER -d "$SRC" "$W/xfer.ext4"
+# the packages the script below installs — in the disk already (tools/vm-base.sh); cache=unsafe below: the disks are thrown away
+BASE=$(tools/vm-base.sh gtk libgtk-4-dev build-essential xvfb gettext fonts-dejavu-core fonts-noto-cjk udisks2 dosfstools exfatprogs \
+       fdisk tpm2-tools cryptsetup)
+qemu-img create -q -f qcow2 -b "$BASE" -F qcow2 "$W/disk.qcow2" 12G
 truncate -s 2G "$W/stick.img"
 truncate -s 3G "$W/second.ext4"; mkfs.ext4 -q -F -L Second "$W/second.ext4"      # §ins-move: the other disk
 truncate -s 96M "$W/phys.img"          # «a passthrough disk» for OS Adapter Disks
@@ -70,6 +74,7 @@ write_files:
       mkdir -p "/x/Old Place"; printf '[install]\nid = 00000000-0000-4000-8000-00000000000a\nversion = 0.7\n' > "/x/Old Place/OSADAPTER.INI"   # §ins-change: one that this Linux did not make
       LANG=C.UTF-8 OSA_SETUP_KO=1 OSA_SETUP_SHOTS=/x/shots-ko timeout 120 /x/osa-setup >> /x/run.log 2>&1
       LANG=C.UTF-8 OSA_SETUP_KO=1 OSA_SETUP_SB=1 OSA_SETUP_SHOTS=/x/shots-sb timeout 120 /x/osa-setup >> /x/run.log 2>&1
+      mkdir -p /x/shots-unsigned; LANG=C.UTF-8 OSA_SETUP_KO=1 OSA_SETUP_SB=unsigned OSA_SETUP_SHOTS=/x/shots-unsigned timeout 60 /x/osa-setup >> /x/run.log 2>&1
       # §usb-busy: a program with a folder of the stick open — said before anything is erased; gone → the stick is written
       S=/dev/$(lsblk -dno NAME,TRAN | awk '$2=="usb"{print $1; exit}'); mkfs.vfat -I -n STICK $S >> /x/run.log 2>&1; mkdir -p "/media/my stick" /x/shots-usbbusy /x/shots-usb; mount $S "/media/my stick"; echo keep > "/media/my stick/KEEP.TXT"
       (cd "/media/my stick" && exec sleep 600) & sleep 1
@@ -79,7 +84,10 @@ write_files:
       LANG=C.UTF-8 OSA_SETUP_KO=1 OSA_SETUP_SHOTS=/x/shots-usb OSA_SETUP_AUTO=usb timeout 400 /x/osa-setup >> /x/run.log 2>&1
       ls /x/shots-usb | grep -q done && [ "$(lsblk -no FSTYPE $S | grep -c .)" = 2 ] && [ "$(blkid -o value -s LABEL ${S}1)" = OSA-EFI ] && say "usb: written once it was free" || say "FAIL usb write"
       umount ${S}?* 2>/dev/null; wipefs -qa ${S}2 ${S}1 $S; blockdev --rereadpt $S; udevadm settle      # blank again: the tests below look for installs
-      rm -r "/x/Old Place"; say "auto install"
+      rm -r "/x/Old Place"
+      mkdir -p /x/shots-unsigned2; LANG=C.UTF-8 OSA_SETUP_KO=1 OSA_SETUP_SB=unsigned OSA_SETUP_SHOTS=/x/shots-unsigned2 timeout 60 /x/osa-setup >> /x/run.log 2>&1
+      ls /x/shots-unsigned | grep -q 'there' && ls /x/shots-unsigned2 | grep -q 'unsigned' && ! ls /x/shots-unsigned /x/shots-unsigned2 | grep -q 'volume\|boot\|summary' && say "unsigned: said on the first page, nothing more asked" || say "FAIL unsigned"
+      say "auto install"
       say "luks-tpm before: $(osa-install luks-tpm | grep -c 'PCR 8')"
       LANG=C.UTF-8 OSA_SETUP_SHOTS=/x/shots-auto OSA_SETUP_AUTO=install timeout 300 /x/osa-setup >> /x/run.log 2>&1
       ls -la /var/lib/os-adapter >> /x/run.log 2>&1
@@ -196,16 +204,17 @@ echo "[setup-gtk-vm-test] VM: apt + build + shots (several minutes)"
 timeout 1500 qemu-system-x86_64 -enable-kvm -cpu host -m 3G -smp 4 \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive file="$W/disk.qcow2",if=none,id=d0,format=qcow2 -device virtio-blk-pci,drive=d0,bootindex=0 \
-    -drive file="$W/seed.iso",if=virtio,format=raw,readonly=on -drive file="$W/xfer.ext4",if=virtio,format=raw \
+    -drive file="$W/disk.qcow2",if=none,id=d0,format=qcow2,cache=unsafe,discard=unmap,detect-zeroes=unmap -device virtio-blk-pci,drive=d0,bootindex=0 \
+    -drive file="$W/seed.iso",if=virtio,format=raw,readonly=on -drive file="$W/xfer.ext4",if=virtio,format=raw,cache=unsafe \
     -drive file="$W/phys.img",if=virtio,format=raw \
-    -drive file="$W/second.ext4",if=none,id=sec,format=raw -device virtio-blk-pci,drive=sec,serial=osasecond \
+    -drive file="$W/second.ext4",if=none,id=sec,format=raw,cache=unsafe,discard=unmap,detect-zeroes=unmap -device virtio-blk-pci,drive=sec,serial=osasecond \
     -drive file="$W/luks.img",if=none,id=lk,format=raw -device virtio-blk-pci,drive=lk,serial=osaluks \
     -chardev socket,id=chrtpm,path="$W/tpm.sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
-    -device qemu-xhci -drive if=none,id=stick,file="$W/stick.img",format=raw -device usb-storage,drive=stick,removable=on \
+    -device qemu-xhci -drive if=none,id=stick,file="$W/stick.img",format=raw,cache=unsafe,discard=unmap,detect-zeroes=unmap -device usb-storage,drive=stick,removable=on \
     -vga std -display none -serial file:"$W/serial.log" -nic user,model=virtio-net-pci >/dev/null 2>&1 || true
 kill "$(cat "$W/swtpm.pid" 2>/dev/null)" 2>/dev/null || true
 tr -d '\r' < "$W/serial.log" | grep -a '^GTKTEST' || true
 debugfs -R "rdump / $(realpath build/setup-gtk)" "$W/xfer.ext4" >/dev/null 2>&1 || true
+rm -f -- "$W"/{disk.qcow2,second.ext4,stick.img,xfer.ext4}      # (at once: what the SSD has not been given yet never is)
 ls build/setup-gtk
 grep -aq '^GTKTEST: OK' <(tr -d '\r' < "$W/serial.log") && ! grep -aq '^GTKTEST: FAIL' <(tr -d '\r' < "$W/serial.log") || { echo "[setup-gtk-vm-test] FAILED" >&2; exit 1; }

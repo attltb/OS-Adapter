@@ -2285,7 +2285,10 @@ static void kvm_vmrun(vcpu_t *v)
      * and surface a harmless exit. */
     if (k->run->exit_reason == KVM_EXIT_INTERNAL_ERROR
         && k->run->internal.suberror == KVM_INTERNAL_ERROR_EMULATION) {
-        if (kvm_simd_mmio(k)) k->run->exit_reason = KVM_EXIT_INTR;
+        const UINT64 sm0_ = g_hyb_meter ? tsc_rdtsc() : 0;
+        const BOOLEAN sm_ok_ = kvm_simd_mmio(k);
+        if (sm0_) hyb_meter_note_simd(tsc_rdtsc() - sm0_);               /* §simd-cost */
+        if (sm_ok_) k->run->exit_reason = KVM_EXIT_INTR;
         else if ((SR(k).cr0 & 1) && ((k->regs.rflags & (1u << 17)) || (SR(k).cs.selector & 3))) {   /* CPL>0 · V86 included */
             /* §simd-cpl3 — with KVM_CAP_EXIT_ON_EMULATION_FAILURE the kernel no longer turns a CPL>0 failure into
              * a guest #UD by itself; one we cannot do either gets that #UD here — the guest sees what it saw before. */

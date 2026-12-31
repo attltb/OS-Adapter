@@ -100,6 +100,12 @@ chk "package: an identity already there is not doubled" '! grep -q id-W98-0001 "
 chk "package: progress ends at its total"               'tail -2 "$W/log9" | head -1 | awk -F"\t" "{exit !(\$2==\$3 && \$2>0)}"'
 G2="$W/pkg2"; mkdir -p "$G2"; pin "$G2" --machine "Second one" --media disks/GAMES > "$W/log9"; pin "$G2" --media disks/GAMES > "$W/log9"
 chk "package: only what was chosen; a medium there is not doubled" '[ "$(ls "$G2/disks" | tr "\n" " ")" = "GAMES GAMES.IMG GAMES.IMG.osaw " ] && [ "$(ls "$G2/machines")" = "Second one" ] && diff -r "$S/GAMES" "$G2/disks/GAMES"'
+mkdir -p "$S/CCD"; echo ccd > "$S/CCD/j.ccd"; head -c 300000 /dev/urandom > "$S/CCD/j.img"; head -c 9000 /dev/urandom > "$S/CCD/j.sub"; echo no > "$S/CCD/k.img"
+printf '[cd.0]\nimage = gpt:%s:/CCD/j.ccd\n[cd.1]\nimage = gpt:%s:/GAMES/Sub/disc.cue\n' $G $G | mk Parts; mkdir -p "$W/pkgp"
+"$OI" pkg-export --from "$S" --file "$W/parts.osapkg" --machine Parts > "$W/log9"; KF="$W/parts.osapkg" pin "$W/pkgp" --machine Parts > "$W/log9" || cat "$W/log9"
+chk "package: a CD image in several files comes whole"  '[ "$(ls "$W/pkgp/disks/CCD" | tr "\n" " ")" = "j.ccd j.img j.sub " ] && cmp "$S/CCD/j.img" "$W/pkgp/disks/CCD/j.img" && cmp "$S/GAMES/Sub/track one.bin" "$W/pkgp/disks/GAMES/Sub/track one.bin"'
+chk "package: its parts count in the machine's size"    '[ "$("$OI" pkg-list --file "$W/parts.osapkg" --dir "$W/pkgp" | awk -F"\t" "/^machine/{print \$3}")" -gt 350000 ] && [ "$("$OI" import-list --from "$S" --dir "$W/pkgp" | awk -F"\t" "/^machine\tParts/{print \$3}")" -gt 350000 ]'
+rm -rf "$S/CCD" "$S/machines/Parts" "$W/pkgp"
 no() { local w=$1; shift; "$@" > "$W/log10" 2>&1 && return 1; grep -q "^error	.*$w" "$W/log10"; }
 nothing() { [ -z "$(find "$1" -type f -o -type d ! -path "$1" ! -path "$1/disks" ! -path "$1/machines")" ]; }
 G3="$W/pkg3"; mkdir -p "$G3"; head -c -5000 "$K" > "$W/cut.osapkg"; echo x > "$W/not.osapkg"

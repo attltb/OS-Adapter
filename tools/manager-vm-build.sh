@@ -38,7 +38,11 @@ truncate -s 4G "$W/xfer.ext4"
 mkfs.ext4 -q -F -L OSAXFER -d "$T" "$W/xfer.ext4"
 git worktree prune
 rm -rf -- "$T"
-qemu-img create -q -f qcow2 -b "$(realpath "$V/noble.img")" -F qcow2 "$W/disk.qcow2" 16G
+# the packages the script below installs — in the disk already (tools/vm-base.sh); cache=unsafe below: the disks are thrown away
+BASE=$(tools/vm-base.sh manager build-essential g++ pkg-config python3 libsdl2-dev libgles-dev libegl-dev libgbm-dev libdrm-dev libasound2-dev \
+       libslirp-dev libfreetype-dev zlib1g-dev libblkid-dev libglib2.0-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+       libswresample-dev libx264-dev libflac-dev libx11-dev libxi-dev)
+qemu-img create -q -f qcow2 -b "$BASE" -F qcow2 "$W/disk.qcow2" 16G
 
 cat > "$W/seed/meta-data" <<'EOF'
 instance-id: osa-mgrbuild
@@ -85,8 +89,8 @@ echo "[manager-vm] VM: apt + build + smoke (several minutes)"
 timeout 2400 qemu-system-x86_64 -enable-kvm -cpu host -m 6G -smp 4 \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive file="$W/disk.qcow2",if=virtio,format=qcow2 \
-    -drive file="$W/seed.iso",media=cdrom -drive file="$W/xfer.ext4",if=virtio,format=raw \
+    -drive file="$W/disk.qcow2",if=virtio,format=qcow2,cache=unsafe \
+    -drive file="$W/seed.iso",media=cdrom -drive file="$W/xfer.ext4",if=virtio,format=raw,cache=unsafe \
     -vga std -display none -no-reboot -serial file:"$W/serial.log" -nic user,model=virtio-net-pci >/dev/null 2>&1 || true
 tr -d '\r' < "$W/serial.log" | grep -a '^MGRBUILD' || true
 for f in osa-vmm build.log smoke.log apt.log; do

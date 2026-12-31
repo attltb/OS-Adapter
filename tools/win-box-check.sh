@@ -9,7 +9,7 @@
 #
 #   시나리오 = cir · tri (DOS: PCPBench · Heretic · Quake demo1 · demo2 · Doom · Doom2 — HV 는 Doom 둘을 뺀다) ·
 #              w98 (Cirrus) · w98v (std + vmdisp9x) · xp (i845) — 창 · 파일 · 7-Zip · Quake 2 (scen/w98.txt · scen/xp.txt)
-#     cir · tri 는 그 머신의 박스 디스크 (build/win/box/disks/<이름>-C.IMG) 를 그대로 쓴다 (wbox --keep · 장면만 바꿈) ·
+#     cir · tri 는 그 머신의 박스 디스크 (build/win/box/disks/<이름>-C.IMG · 통째 사본 — 없으면 만든다) 를 그대로 쓴다 (wbox --keep · 장면만 바꿈) ·
 #     윈도우 시나리오는 판마다 마스터의 새 사본 (wbox 가 ini 에서 다시 만든다 · 시나리오 디스크 = build/<…bench>/scen-run.img 를 다시 씀).
 #     마스터는 데이터 디스크에 있다 — build/ 의 자리에 없으면 하드 링크로 붙인다 (WBC_MASTERS).  w95 는 아직 (그 마스터를 못 찾음).
 #   엔진 = jit · hv · hybrid (CPU= 노브) · qwhpx = 대조군 QEMU (윈도우판 · -accel whpx · 12-21) — 같은 디스크 · 같은 장면을 QEMU 로
@@ -47,11 +47,18 @@ dos_scene() {   # dos_scene <엔진> <표> — box-check.sh 와 같은 앱 · �
     printf '%s' "${s}ECHO $tag > $B\\END.TXT\n"
 }
 
+dos_disk() {   # dos_disk <ini> <머신> — 그 머신의 C: 가 통째 사본이게 (장면을 파일에 바로 쓴다).  없거나 `wbox <ini>` 가 만든 자리 표시
+    local img="$R/build/win/box/disks/$2-C.IMG"      #   (§wbox-cow: 원본 + 덧씌우기 · .cowbase 가 옆에) 면 사본으로 다시 만든다
+    [ -f "$img" ] && [ ! -f "$img.cowbase" ] && return 0
+    wstop; WBOX_COW=0 tools/wbox.sh make "$2" "$1" > build/win/wbox/make.txt 2>&1
+    [ -f "$img" ] && [ ! -f "$img.cowbase" ] || { echo "[win-box-check] ★$2 머신을 못 만듦 — build/win/wbox/make.txt"; return 1; }
+}
+
 run_dos() {   # run_dos <o> <L> <cir|tri> <엔진>
     local o=$1 L=$2 e=$4 ini name img tag t0 r=0 f
     case $3 in cir) ini=experiments/ini/msdoskr/cirrus/bench.ini ;; tri) ini=experiments/ini/msdoskr/trio64/bench.ini ;; esac
     name=$(echo "${ini#experiments/ini/}" | sed 's/\.ini$//; s#/#-#g'); img=$(cygpath -m "$R/build/win/box/disks/$name-C.IMG")
-    [ -f "$img" ] || { echo "[win-box-check] ★$img 이 없다 — 먼저 tools/wbox.sh $ini 로 머신을 만든다"; return 1; }
+    dos_disk "$ini" "$name" || return 1
     tag=R$RANDOM$RANDOM
     $F "$img" put SCENE.BAT "$(dos_scene "$e" $tag)" >/dev/null || { echo "[win-box-check] ★SCENE.BAT 을 못 씀"; return 1; }
     $F "$img" get CONFIG.SYS | sed 's/\r$//; s/^menudefault=[^,]*,/menudefault=BENCH,/; s/$/\r/' > "$o/cfg.txt"
@@ -155,7 +162,7 @@ run_qdos() {   # run_qdos <o> <L> <cir|tri> — 박스 디스크의 사본 (장�
     case $3 in cir) ini=experiments/ini/msdoskr/cirrus/bench.ini ;; tri) ini=experiments/ini/msdoskr/trio64/bench.ini ;; esac
     qdev "$ini" || return 1
     name=$(echo "${ini#experiments/ini/}" | sed 's/\.ini$//; s#/#-#g'); img=$R/build/win/box/disks/$name-C.IMG
-    [ -f "$img" ] || { echo "[win-box-check] ★$img 이 없다 — 먼저 tools/wbox.sh $ini 로 머신을 만든다"; return 1; }
+    dos_disk "$ini" "$name" || return 1
     mkdir -p build/win/qrun; c=build/win/qrun/dos-C.img; rm -f "$c"; cp --sparse=always "$img" "$c" || return 1
     tag=R$RANDOM$RANDOM; img=$(cygpath -m "$R/$c")
     for f in PCPB HERETIC QUAKE QUAKED2 DOOM1 DOOM2 END; do $F "$img" rm BOUT/$f.TXT >/dev/null 2>&1; done   # 박스 디스크에 남은 지난 결과

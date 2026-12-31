@@ -51,6 +51,7 @@
 - `make-guest-image.sh` — 빈 게스트 디스크 이미지
 - `make-testcd.sh` — 시험용 CD 자산 (`testcd`: 합성 cue · ISO · 5 GB DVD)
 - `osad.py` — OSAD 델타 이미지 만들기 · 펼치기
+- `scratch.sh` — 쓰고 버릴 파일의 임시 폴더 (메모리에 들어가면 메모리 · 아니면 build/) — 새 스크립트의 큰 임시 폴더는 이것으로
 - `promote-master.sh` — 끝난 판의 디스크 → 설치 마스터 + ini
 - `promote-direct.sh` — 끝난 판의 C: → 그 ini 의 마스터에 덮기
 - `import-86box-disk.sh` — 86Box 에서 설치한 디스크 → 우리 마스터 + ini
@@ -240,6 +241,7 @@
 ## 배포물 빌드 (어플라이언스 · 패키지 · 릴리스)
 
 - `make-installers.sh` — ★설치기 넷 (.deb · .rpm · .tar.gz · setup.exe) 을 한 번에
+- `guest-disks.sh` — 게스트용 디스크 셋 (패치 플로피 · XP 디스플레이 CD · 3D 패스스루 CD) + 라이선스가 요구하는 소스 · 릴리스 글을 한 번에 → `build/guest-disks/`
 - `ship-names.py` — 배포물에 이 컴퓨터의 계정 · PC 이름이 들었는지 (만드는 스크립트가 부른다)
 - `osa-version.sh` — 버전 출력 (부품)
 - `make-payload.sh` — 설치기에 담는 내용물
@@ -247,6 +249,7 @@
 - `make-tarball.sh` — .tar.gz
 - `rpm-vm-test.sh` — .rpm 빌드 + 시험 (Fedora VM)
 - `manager-vm-build.sh` — 리눅스 패키지용 데스크톱 Manager (Ubuntu VM)
+- `vm-base.sh` — 패키지를 깔아 둔 Ubuntu 바탕 디스크 (한 번 만들어 다시 씀 · 위 VM 들의 부품)
 - `setup-gtk-vm-test.sh` — 리눅스 설치 화면 빌드 + 촬영 (Ubuntu VM)
 - `win-build.sh` — 윈도우 프로그램 교차 빌드
 - `win-vmm-build.sh` — 윈도우용 VMM 교차 빌드
@@ -275,6 +278,11 @@
 - `deb-vm-test.sh` — .deb 설치 → 부팅 (Ubuntu VM · `VIA=both`)
 - `tar-vm-test.sh` — tar 묶음 (Ubuntu VM)
 - `box-vm-test.sh` — 리눅스 박스 러너 (Ubuntu VM · 중첩 KVM)
+- `box-desktop.sh` — ★창을 띄우는 점검을 사용자 바탕 화면이 아닌 따로 띄운 GNOME 에서 (거기서 죽어도 시험만 실패)
+- `seat-check.sh` — 여러 머신 · 베어메탈 (전환 창 · 꺼짐 규칙 · 죽음 · USB) 을 QEMU PC 에서 (1.5 분 · 이름을 주면 그 장면만)
+- `seat-vm.py` — 그 PC 한 대를 켜 두고 키 · 그림 · 안의 셸 (`sh=`)
+- `multi-check.sh` — 여러 머신 동시에 켜기 (리눅스 박스 러너 · 1 분)
+- `multi-check.ps1` — 같은 것 (윈도우 박스 러너)
 - `mok-vm-test.sh` — Secure Boot 켠 Ubuntu
 - `tpm-luks-vm-test.sh` — 설치가 TPM 봉인 LUKS 를 깨지 않는지
 - `usb-write-test.sh` — `osa-install usb` 를 QEMU USB 에

@@ -78,8 +78,8 @@ class Slot:
     default: str = "none"
     help: str = ""      # Setup's right panel for the slot row
     # The devices this slot takes, when it is narrower than its class ("" = every
-    # device of the class).  video2: a card Windows 98 can run as a secondary
-    # display (docs/device/DESIGN-DUAL-HEAD.md §1).
+    # device of the class).  video2: a card Windows 98 or XP can run as a
+    # secondary display (docs/device/DESIGN-DUAL-HEAD.md §1).
     only: tuple = ()
 
 
@@ -406,9 +406,11 @@ _PC_SLOTS = (
     # §dual-head — a second PCI card for a second monitor (Windows 98 multi-monitor).
     # Only the cards 86Box + Win98 SE ran as the secondary (DESIGN-DEVICE-OPTIONS §1.2):
     # the Trio64's drivers (in-box and S3 v2.11.03) refuse multi-monitor.
+    # Windows XP: neither starts there as the second card (code 10 — its S3 driver claims A0000 · C0000 for itself alone);
+    # bochs_display has no legacy VGA at all and runs with our driver (osa-bochsvbe.iso) — DESIGN-DUAL-HEAD §1.
     Slot("video2",   "video",    "Video Card 2",
-         help="A second video card for a second monitor.",
-         only=("cirrus_gd5446", "s3_virge_dx")),
+         help="A second video card for a second monitor. Windows 98: GD5446 or ViRGE/DX. Windows XP: Bochs Display, with the OS Adapter display driver.",
+         only=("cirrus_gd5446", "s3_virge_dx", "bochs_display")),
     Slot("addon3d",  "addon3d",  "3D Add-on"),
     Slot("sound1",   "sound",    "Sound Card 1", "sb16"),
     Slot("sound2",   "sound",    "Sound Card 2"),

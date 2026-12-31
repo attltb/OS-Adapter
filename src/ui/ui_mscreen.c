@@ -375,7 +375,7 @@ static void next_free_name(char *out)
 static void ask_name(const char *initial)
 {
     ed.st = ST_NAME;
-    ui_modal_input("Image Name", initial, MSCR_NAME_LEN - 1);
+    ui_modal_input_upper("Image Name", initial, MSCR_NAME_LEN - 1);
 }
 
 static UINT32 picked_pixels(void)

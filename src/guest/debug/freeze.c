@@ -20,6 +20,7 @@
 #include "ui/ui.h"              /* ui_is_guest_paused — watchdog must not fire on a legit pause */
 #include "fs/meta.h"            /* meta_write_file — /FREEZE.TXT self-identifying reason */
 
+#include <stdlib.h>
 #include <pthread.h>                     /* layer-3 lock-deadlock trylock probe */
 
 /* audio.c — diag-file bundle: /IRQEV.BIN (first) + /AUDIODBG.BIN +
@@ -101,6 +102,16 @@ static const char *fz_path(char *buf, const char *pre, const char *suf)
     buf[i] = 0; return buf;
 }
 
+/* A no-progress detector's verdict (vcpu.c) — a guess: it does not stop the machine (2027-01-01: a wrong one took a healthy guest away
+ *   for good).  One bundle a run, and the guest goes on; one that is really stuck stays stuck without our help.  FREEZE_HALT=1 = stop. */
+void debug_freeze_suspect(const char *reason)
+{
+    static UINT32 n;
+    const char *h = getenv("FREEZE_HALT");
+    if (h && h[0] == '1') { debug_freeze_service(reason, TRUE); return; }
+    if (!n++) debug_freeze_service(reason, FALSE);
+    else if (n < 10u) serial_printf("[freeze-dump] %a — again (one bundle a run)\n", reason);
+}
 void debug_freeze_service(const char *reason, BOOLEAN freeze)
 {
     if (!reason) reason = "(unknown)";

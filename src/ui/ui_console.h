@@ -21,6 +21,9 @@
 void    ui_console_enter(void);
 void    ui_console_leave(void);
 
+/* Put «how to open it» on the log screens' prompt row (the console is closed). */
+void    ui_console_idle_prompt(void);
+
 /* 키 입력(스캔코드).  라인 에디터에 누적, Enter 시 명령 실행. */
 void    ui_console_handle_key(UINT16 key, BOOLEAN down);
 

@@ -239,8 +239,8 @@ static void card_max_mode(UINT32 card, UINT16 *w, UINT16 *h)
     *w = 1280; *h = 1024;
     if (machine_get()->bus != MACHINE_BUS_PCI) return;
     switch (v) {
-    case VIDEO_CARD_STD:           *w = VBE_DISPI_STD_MAX_XRES; *h = VBE_DISPI_STD_MAX_YRES; break;
-    case VIDEO_CARD_BOCHS_DISPLAY:
+    case VIDEO_CARD_STD:
+    case VIDEO_CARD_BOCHS_DISPLAY: *w = VBE_DISPI_STD_MAX_XRES; *h = VBE_DISPI_STD_MAX_YRES; break;
     case VIDEO_CARD_VIRTIO_VGA:
     case VIDEO_CARD_VMWARE_SVGA:   *w = VBE_DISPI_MAX_XRES; *h = VBE_DISPI_MAX_YRES; break;
     case VIDEO_CARD_VOODOO3:       *w = 2048; *h = 1536; break;

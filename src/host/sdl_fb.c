@@ -29,6 +29,9 @@
  * (guest_surface_nonzero verification) works with no window.
  */
 #define _GNU_SOURCE
+#include "host/runreg.h"
+#include "host/seat.h"
+#include "host/cpu_pin.h"
 #include "render/fb.h"
 #include "render/postfx.h"
 #include "render/gl_postfx.h"
@@ -137,6 +140,8 @@ static UINT32 frame_dpi(void)                 /* §win-dpi — Windows draws the
 #endif
     return 96u;
 }
+/* The log screen's letter size (render/logscreen.h): the desktop's scale, as the frame above. */
+UINT32 fb_display_width_mm(void) { return (UINT32)((UINT64)fb.width * 254u / (10u * frame_dpi())); }
 BOOLEAN host_window_room(UINT32 *w, UINT32 *h)
 {
     SDL_Rect ub;
@@ -643,6 +648,16 @@ void fb_pump_events(void)
         fflush(stdout);
     }
     follow_apply();
+    seat_note_button();
+    switch (runreg_take_request()) {                 /* §multi — the Manager asks: come to the front · turn off */
+    case RUN_REQ_SHOW:
+        if (SDL_GetWindowFlags(g_win) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(g_win);
+        SDL_RaiseWindow(g_win);
+        break;
+    case RUN_REQ_OFF: host_end("turned off from the Manager"); break;
+    case RUN_REQ_BUTTON: seat_power_button(); break;
+    default: break;
+    }
     SDL_Event ev;
     /* PUMP_SLOW — the 2026-11-26 Windows run spent 0.6–8 s at a time in here (flush=… with swap ≈0.3 ms): the gap
      * between two returns of SDL_PollEvent (= the previous event's handling + this poll) over 30 ms is printed with the
@@ -682,6 +697,10 @@ void fb_pump_events(void)
         }
         if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
             mcap_set(FALSE);
+        if (ev.type == SDL_WINDOWEVENT && (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST || ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)) {
+            runreg_focus(ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED);          /* §multi-cores — the machine the user works with */
+            host_pin_nudge();
+        }
         if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED &&
             ev.window.windowID == SDL_GetWindowID(g_win)) {
             win_resized();

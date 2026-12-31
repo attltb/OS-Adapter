@@ -345,6 +345,7 @@ install_mount() {
     # file is in the install folder's manager/hosts/ — a machine's (auto) monitor / sound
     # device and the app policies come from it.
     export OSA_INSTALL="$INSTALL"
+    export OSA_INSTALL_LABEL="${OSA_DIR:-/} on ${VDEV#/dev/} ($VTYPE)"      # (§multi: the Manager may be opened beside it)
     export OSA_MACHINE
     stamp "machine folder '$OSA_MACHINE' -> /meta (disk pool: $OSA_POOL · assets: $BOOTD)"
     return 0

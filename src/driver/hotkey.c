@@ -5,6 +5,7 @@
 
 #include "driver/hotkey.h"
 #include "config/host_cfg.h"      /* host_vol_ours */
+#include "host/seat.h"            /* seat_on — Switch Machine */
 #include "tools/debug/config.h"   /* DEBUG_MODE — Power Off is debug-build only */
 
 /* The action table (hotkey.h).  INI keys are stable strings — changing one
@@ -69,11 +70,13 @@ const hotkey_action_info_t hotkey_actions[HOTKEY_ACTION_COUNT] = {
     A(VOL_MUTE,     "volume_mute",  "Mute On/Off",             "Turn this computer's sound off, or on again.", GENERAL),
     A(MACRO_STOP,   "macro_stop",   "Stop / Resume Macros",    "Stop every macro at once: what is running ends and nothing new starts.  Press again to let them run.", MACRO),
     A(MACRO_APP,    "macro_app",    "Open Macro Editor",       "Pause the guest and open Input & Output Macro: the machine's macro scripts, to read and change.", MACRO),
+    A(SWITCHER,     "switch_machine", "Switch Machine",        "Show everything that runs on this computer: go to another machine, start one more, or turn the computer off.", GENERAL),
 };
 #undef A
 
 BOOLEAN hotkey_available(hotkey_action_t act)
 {
+    if (act == HOTKEY_ACTION_SWITCHER) return seat_on();
     return (act != HOTKEY_ACTION_VOL_UP && act != HOTKEY_ACTION_VOL_DOWN && act != HOTKEY_ACTION_VOL_MUTE) || host_vol_ours();
 }
 
@@ -163,6 +166,7 @@ hotkey_binding_t hotkey_default_binding(hotkey_action_t act)
 #if DEBUG_MODE >= 1
     case HOTKEY_ACTION_POWER_OFF:    b.mods = ca; b.key = KBD_KEY_E0(0x4F); break;   /* End */
 #endif
+    case HOTKEY_ACTION_SWITCHER:     b.mods = ca; b.key = KBD_KEY_E0(0x47); break;   /* Home */
     default: break;
     }
     return b;

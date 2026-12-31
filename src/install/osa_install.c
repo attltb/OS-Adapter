@@ -161,8 +161,10 @@ static int win_secure_boot(const char *payload, const char *dest, const char *pw
                  "UEFI CA\"), or turn Secure Boot off; or install on a removable drive instead.", ca);
         return -1;
     }
-    if (!pw && osi_win_there_shim()) return 0;             /* (a Windows not started by shim cannot tell «enrolled») */
     snprintf(f, sizeof f, "%s\\bzImage", payload);
+    /* (also for the install that starts by our shim already: an unsigned kernel in its place would not start any more) */
+    if (osi_secure_boot_on() && osi_pe_signed(f) == 0) return osi_win_sb_enroll(f, dest, pw, m, sizeof m, err, cap);
+    if (!pw && osi_win_there_shim()) return 0;             /* (a Windows not started by shim cannot tell «enrolled») */
     if (osi_win_sb_enroll(f, dest, pw, m, sizeof m, err, cap) != 0) return -1;
     if (m[0]) { printf("[osa-install] Secure Boot: %s\n", m); fflush(stdout); }
     return 0;
@@ -209,7 +211,7 @@ static int usage(void)
         "       osa-install boot-place-sync --dir INSTALL   (our GRUB and the machine names on the EFI system partition — §own-grub)\n"
         "       osa-install boot-names   (only the names, of this Linux's install — os-adapter-boot.service)\n"
         "       osa-install piece-hash --dir BOOT MEMBER...   (a piece's content hash — tools/pieces.conf)\n"
-        "       osa-install sb-state  |  osa-install mok-timeout-restore --dir INSTALL   (Secure Boot · §mok)\n"
+        "       osa-install sb-state [--kernel BZIMAGE]  |  osa-install mok-timeout-restore --dir INSTALL   (Secure Boot · §mok)\n"
         "       osa-install luks-tpm   (root: TPM-sealed LUKS keys this install would make ask for the passphrase once)\n"
 
         "       osa-install machine-disks --dest INSTALL [MACHINE]   (a machine's hard disks and where they are mounted)\n"
@@ -1036,6 +1038,8 @@ boot:
     }
     if (!strcmp(cmd, "sb-state")) {               /* §mok: off · enrolled · enroll (the project certificate needs enrolling) */
         int st = osi_linux_sb_state();
+        const char *kern = arg(argc, argv, "--kernel");          /* unsigned — Secure Boot is on and this kernel has no signature */
+        if (st != OSI_SB_OFF && kern && osi_pe_signed(kern) == 0) { puts("unsigned"); return 0; }
         puts(st == OSI_SB_OFF ? "off" : st == OSI_SB_ENROLLED ? "enrolled" : "enroll");
         return 0;
     }
@@ -1043,6 +1047,8 @@ boot:
     if (!strcmp(cmd, "sb-state")) {               /* §mok: off · enrolled · enroll — the wizard's password page ·
                                                    * untrusted<TAB>CA — the firmware does not trust our shim (--shim-ca F) */
         int st = osi_win_sb_state();
+        const char *kern = arg(argc, argv, "--kernel");          /* unsigned — Secure Boot is on and this kernel has no signature */
+        if (st != OSI_SB_OFF && kern && osi_pe_signed(kern) == 0) { puts("unsigned"); return 0; }
         const char *caf = arg(argc, argv, "--shim-ca");
         char ca[128];
         if (st != OSI_SB_OFF && caf && osi_win_shim_trusted(caf, ca, sizeof ca) == 0) { printf("untrusted\t%s\n", ca); return 0; }

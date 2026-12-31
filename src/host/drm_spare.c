@@ -16,8 +16,9 @@
  * The modesets of the other outputs run on this module's thread, not on the present
  * worker that called us: a modeset can take tens of ms (link training) and the
  * guest's picture must not wait for a monitor it does not use.  After that the
- * thread only writes pixels into the dumb buffers — no further ioctls, so nothing
- * here can hold the modeset locks the guest's page flips need.
+ * thread only writes pixels into the dumb buffers — no further ioctls on a GPU that
+ * scans them (driver_copies), so nothing here can hold the modeset locks the guest's
+ * page flips need.
  *
  * ★The guest output is never touched: its CRTC is excluded everywhere below.
  * ★Dropping DRM master at exit hands every output back to the kernel's fbdev
@@ -40,12 +41,15 @@
 #include <drm_mode.h>
 #include "host/drm_spare.h"
 #include "render/logcon.h"
+#include "ui/ui.h"
+#include "ui/ui_console.h"
 #include "config/setup_cfg.h"
 #include "config/host_cfg.h"
 #include "tools/serial.h"
 #include "render/guest_view.h"
 #include "render/scale_geom.h"
 #include "config/devcfg.h"
+#include "host/runreg.h"
 
 /* §dual-head — card 1 (the c1_ copy of the card sources, vmm.mk vga1.o) */
 surface_t c1_guest_present_current(void);
@@ -62,7 +66,7 @@ typedef struct {
     uint64_t size;
     uint8_t *map;
     logcon_t *con;                 /* the Host Log — or NULL: */
-    int      head2;                /* §dual-head: guest Monitor-2 (card 1's frames) */
+    int      head2;                /* §dual-head: guest Monitor-2 (card 1's frames) · neither = black (it was lit by the machine before us) */
     UINT32   seq, last_w, last_h;  /* head2: last frame shown · its size (borders) */
     int      no_dirty;             /* head2: the driver has no dirty-fb (scans the buffer) */
 } spare_t;
@@ -72,11 +76,14 @@ static struct {
     uint32_t guest_crtc, guest_conn;
     spare_t  out[SPARE_MAX];
     int      n;
+    int      log_dirty;            /* this driver shows new pixels of a dumb buffer only when told */
 } g;
 
 static int g_started_fd = -1;
 static pthread_t    g_th;
 static volatile int g_stop;            /* §mon-follow: drm_spare_stop asks the thread to end */
+static volatile int g_ready;           /* its modesets are done */
+static volatile int g_kept;            /* §multi: lit, while another program has the main monitor (drm_spare_keep) */
 
 /* §dual-head — head 2 handed to drm.c's GPU path (drm_spare.h). */
 static spare_t *volatile g_head2_lit;      /* set once its modeset is done */
@@ -91,7 +98,11 @@ int drm_spare_head2(uint32_t *crtc, uint32_t *conn, drmModeModeInfo *mode)
 }
 int drm_spare_head2_take(void)
 {
-    __atomic_store_n(&g_head2_taken, 1, __ATOMIC_RELEASE);
+    if (!g_head2_taken) {
+        __atomic_store_n(&g_head2_let_go, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_head2_taken, 1, __ATOMIC_RELEASE);
+        return 0;                                  /* the thread answers from now on */
+    }
     return __atomic_load_n(&g_head2_let_go, __ATOMIC_ACQUIRE);
 }
 
@@ -208,13 +219,63 @@ static void head2_update(spare_t *s)
     if (!s->no_dirty && drmModeDirtyFB(g.fd, s->fb_id, NULL, 0) != 0) s->no_dirty = 1;
 }
 
+/* §multi — drm.c gives Monitor-2 back: its picture goes on here, on the CPU (while we are still master: the monitor has to
+ * scan our own buffer before the GPU's are freed, or its CRTC goes off). */
+void drm_spare_head2_back(void)
+{
+    spare_t *s = __atomic_load_n(&g_head2_lit, __ATOMIC_ACQUIRE);
+    if (!s || !g_head2_taken) return;
+    for (int i = 0; i < 50 && !__atomic_load_n(&g_head2_let_go, __ATOMIC_ACQUIRE); i++) usleep(1000);
+    s->seq = 0; s->last_w = s->last_h = 0;
+    head2_update(s);
+    if (drmModeSetCrtc(g.fd, s->crtc, s->fb_id, 0, 0, &s->conn, 1, &s->mode))
+        serial_printf("[drm-spare] %a: Monitor-2 not taken back (%a)\n", s->name, strerror(errno));
+    __atomic_store_n(&g_head2_taken, 0, __ATOMIC_RELEASE);
+}
+
+/* §multi — are our pictures still the ones on those monitors? */
+static int still_shown(void)
+{
+    for (int i = 0; i < g.n; i++) {
+        drmModeCrtc *c = drmModeGetCrtc(g.fd, g.out[i].crtc);
+        const int ours = c && c->mode_valid && c->buffer_id == g.out[i].fb_id;
+        if (c) drmModeFreeCrtc(c);
+        if (!ours) return 0;
+    }
+    return g.n > 0;
+}
+
 static void row_out(void *ctx, UINT32 y, const UINT32 *row, UINT32 w)
 {
     spare_t *s = ctx;
     memcpy(s->map + (size_t)y * s->pitch, row, (size_t)w * sizeof(UINT32));
 }
 
-static void *spare_main(void *arg)
+/* A driver that copies the dumb buffer out (virtio-gpu, udl, a PC without its GPU's driver …) needs a dirty-fb after
+ * every change; without it the log stood at its first picture.  The GPUs that scan the buffer are not asked: there the
+ * call can become an atomic commit, taking the locks the guest's page flips need. */
+static int driver_copies(int fd)
+{
+    static const char *const scans[] = { "i915", "xe", "amdgpu", "radeon", "nouveau", "nvidia-drm" };
+    drmVersionPtr v = drmGetVersion(fd);
+    if (!v) return 0;
+    int yes = 1;
+    for (size_t i = 0; i < sizeof scans / sizeof scans[0]; i++) if (!strcmp(v->name, scans[i])) yes = 0;
+    drmFreeVersion(v);
+    return yes;
+}
+
+static int conn_lit(const drmModeConnector *c)
+{
+    drmModeEncoder *en = c->encoder_id ? drmModeGetEncoder(g.fd, c->encoder_id) : NULL;
+    drmModeCrtc *cr = en && en->crtc_id ? drmModeGetCrtc(g.fd, en->crtc_id) : NULL;
+    const int lit = cr && cr->mode_valid;
+    if (cr) drmModeFreeCrtc(cr);
+    if (en) drmModeFreeEncoder(en);
+    return lit;
+}
+
+static void *spare_run(void *arg)
 {
     (void)arg;
     /* §mgr-not-machine (2026-11-24 user): the Manager is not a machine.  Log on Spare
@@ -230,7 +291,9 @@ static void *spare_main(void *arg)
     if (!res) return NULL;
 
     uint32_t taken = 0;                           /* CRTC indices given to log consoles */
+    const int others = runreg_machines() > 1;     /* §multi: what is lit now is another machine's */
     const uint32_t conn2 = head2_conn(res);
+    if (ui_mode() != UI_MODE_CONSOLE) ui_console_idle_prompt();
     int guest_idx = -1;
     for (int i = 0; i < res->count_crtcs; i++) if (res->crtcs[i] == g.guest_crtc) guest_idx = i;
 
@@ -247,8 +310,10 @@ static void *spare_main(void *arg)
         else if (!log_on) why = "Log on Spare Monitors is off";
         else if (named_by_guest_monitor(cfg, &d)) why = "a guest monitor's host pick";
         else if (g.n >= SPARE_MAX) why = "too many outputs";
+        /* §multi (2026-12-31 user): from machine to machine the signal stays — black, where the one before had a picture */
+        const int black = why && others && g.n < SPARE_MAX && conn_lit(c);
         int crtc_idx = -1;
-        if (!why) {
+        if (!why || black) {
             /* Its own CRTC: the one already driving it (fbcon's) if that is not the
              * guest's, else any legal one nobody else gets. */
             uint32_t legal = 0;
@@ -272,7 +337,7 @@ static void *spare_main(void *arg)
                 if (legal & (1u << k)) crtc_idx = k;
             if (crtc_idx < 0) why = "no free CRTC";
         }
-        if (why) {
+        if (why && !(black && crtc_idx >= 0)) {
             serial_printf("[drm-spare] %a: off (%a)\n", d.conn, why);
             drmModeFreeConnector(c);
             continue;
@@ -286,8 +351,8 @@ static void *spare_main(void *arg)
         snprintf(s->name, sizeof s->name, "%s", d.conn);
         drmModeFreeConnector(c);
         s->head2 = head2;
-        if (!head2) s->con = logcon_new(s->mode.hdisplay, s->mode.vdisplay, mm_w);
-        if ((!head2 && !s->con) || spare_dumb(s) != 0) {
+        if (!head2 && !black) s->con = logcon_new(s->mode.hdisplay, s->mode.vdisplay, mm_w);
+        if ((!head2 && !black && !s->con) || spare_dumb(s) != 0) {
             serial_printf("[drm-spare] %a: off (no buffer: %a)\n", s->name, strerror(errno));
             spare_free(s);
             continue;
@@ -304,6 +369,11 @@ static void *spare_main(void *arg)
             __atomic_store_n(&g_head2_lit, s, __ATOMIC_RELEASE);
             serial_printf("[drm-spare] %a: guest Monitor-2 (video card 2) %ux%u, crtc %u\n",
                           s->name, (UINT64)s->mode.hdisplay, (UINT64)s->mode.vdisplay, (UINT64)s->crtc);
+            g.n++;
+            continue;
+        }
+        if (black) {
+            serial_printf("[drm-spare] %a: black (%a), crtc %u\n", s->name, why, (UINT64)s->crtc);
             g.n++;
             continue;
         }
@@ -332,31 +402,53 @@ static void *spare_main(void *arg)
     }
     drmModeFreeResources(res);
     if (g.n == 0) return NULL;
+    g.log_dirty = driver_copies(g.fd);
 
     /* From here on only pixels: the log at up to 20 updates a second, at low
      * priority; guest Monitor-2 polled every 4 ms (its frames come at the guest's
      * refresh) at normal priority. */
-    int any_head2 = 0;
+    __atomic_store_n(&g_ready, 1, __ATOMIC_RELEASE);
+    int any_head2 = 0, shown = 1;
     for (int i = 0; i < g.n; i++) any_head2 |= g.out[i].head2;
     if (!any_head2) setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
     for (unsigned tick = 0; !__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE); tick++) {
         struct timespec ts = { 0, (any_head2 ? 4 : 50) * 1000 * 1000 };
         nanosleep(&ts, NULL);
         int log_now = !any_head2 || tick % 12 == 0;
+        if (!__atomic_load_n(&g_kept, __ATOMIC_ACQUIRE)) shown = 1;
+        else if (tick % 20 == 0) shown = still_shown();
+        if (!shown || (g.log_dirty && __atomic_load_n(&g_kept, __ATOMIC_ACQUIRE))) continue;   /* another machine's picture is there now · or it stands still: showing a new one takes the mastership here */
+        if (log_now && ui_mode() != UI_MODE_CONSOLE) ui_console_idle_prompt();   /* the hotkey may have been rebound */
         for (int i = 0; i < g.n; i++) {
             if (g.out[i].head2) {
                 /* the GPU path has it — card 1's ring has one reader */
                 if (!__atomic_load_n(&g_head2_taken, __ATOMIC_ACQUIRE)) head2_update(&g.out[i]);
                 else __atomic_store_n(&g_head2_let_go, 1, __ATOMIC_RELEASE);
             }
-            else if (log_now)   logcon_update(g.out[i].con, row_out, &g.out[i]);
+            else if (g.out[i].con && log_now && logcon_update(g.out[i].con, row_out, &g.out[i]) && g.log_dirty)
+                drmModeDirtyFB(g.fd, g.out[i].fb_id, NULL, 0);
         }
     }
     return NULL;
 }
 
+static void spare_end(int off);
+static void *spare_main(void *arg)
+{
+    void *r = spare_run(arg);
+    __atomic_store_n(&g_ready, 1, __ATOMIC_RELEASE);  /* (it may end before its loop: nothing to light) */
+    return r;
+}
+
 void drm_spare_takeover(int fd, uint32_t guest_crtc, uint32_t guest_conn)
 {
+    if (g_kept) {                                     /* §multi: back in front */
+        if (still_shown() && g.guest_crtc == guest_crtc && g.guest_conn == guest_conn) {
+            __atomic_store_n(&g_kept, 0, __ATOMIC_RELEASE);
+            return;
+        }
+        spare_end(0);                                 /* what is lit there is another's, or gone */
+    }
     if (fd < 0 || g_started_fd >= 0) return;          /* once: the GPU device is final */
     g_started_fd = fd;
     g.fd = fd; g.guest_crtc = guest_crtc; g.guest_conn = guest_conn;
@@ -368,17 +460,33 @@ void drm_spare_takeover(int fd, uint32_t guest_crtc, uint32_t guest_conn)
     pthread_setname_np(g_th, "osa-spare");
 }
 
-void drm_spare_stop(void)
+/* §multi — the main monitor goes to another program: the log stays lit and goes on (it draws into the buffer that is
+ * scanned: no mastership needed).  Switched off and lit again at every switch, the monitor lost its signal for seconds,
+ * and its modeset blanked the MAIN monitor for one frame (AMD, 2026-12-31).  Guest Monitor-2 the same way, on the CPU
+ * (drm_spare_head2_back).  FALSE = nothing is lit: stop. */
+int drm_spare_keep(void)
+{
+    if (g_started_fd < 0) return 1;
+    for (int i = 0; i < 2000 && !__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE); i++) usleep(1000);
+    if (!g_ready || !g.n) return 0;
+    __atomic_store_n(&g_kept, 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
+static void spare_end(int off)
 {
     if (g_started_fd < 0) return;
     __atomic_store_n(&g_stop, 1, __ATOMIC_RELEASE);
     pthread_join(g_th, NULL);
     for (int i = 0; i < g.n; i++) {
-        drmModeSetCrtc(g.fd, g.out[i].crtc, 0, 0, 0, NULL, 0, NULL);
+        if (off) drmModeSetCrtc(g.fd, g.out[i].crtc, 0, 0, 0, NULL, 0, NULL);
         if (g.out[i].head2) guest_view_set_head2(FALSE);
         spare_free(&g.out[i]);
     }
     memset(&g, 0, sizeof g);
     g_head2_lit = NULL; g_head2_taken = g_head2_let_go = 0;
     g_stop = 0; g_started_fd = -1;
+    g_ready = 0; g_kept = 0;
 }
+void drm_spare_stop(void) { spare_end(1); }
+int  drm_spare_done(void) { return g_started_fd < 0 || __atomic_load_n(&g_ready, __ATOMIC_ACQUIRE); }

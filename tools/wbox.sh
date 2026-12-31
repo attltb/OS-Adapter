@@ -14,9 +14,10 @@
 #
 #   wbox make <name> <ini> [--keep]   ini → machine <name> in the install folder (tools/make-install-dir.sh --no-kernel
 #                                     --no-assets: machines/<name>/ + its disks in the shared pool disks/<name>-*.IMG)
-#   wbox start [<name>] [secs]        the Manager; with <name>: it is selected (OSA_MANAGER_LAST — the Manager's own
-#                                     «back from a machine» selection) and Enter starts it (the box path: box_prepare →
-#                                     start_machine → re-exec).  secs = KVM_RUN_SECS safety limit (default 3600)
+#   wbox start [<name>] [secs]        the Manager; with <name>: it starts that machine at once (OSA_MANAGER_START = the
+#                                     shortcut's --start: box_prepare → start_machine → re-exec, so one run and one handle.
+#                                     Started from the list with Enter a machine is a process of its own — §multi).
+#                                     secs = KVM_RUN_SECS safety limit (default 3600)
 #   wbox shot <out.png>               the frame on screen (Manager or machine) → PNG
 #   wbox key '<directive>'            one KEY_PATH directive (prun/wprun syntax: key enter · cmd <text> = text + Enter · open · cont …)
 #                                     (qsave · qload = Quick Save / Load as the hotkey does)
@@ -38,7 +39,7 @@ TAG=wbox
 PY=$("$R/tools/osa-tool.sh" python) || exit 1
 OSARUN=$("$R/tools/osa-tool.sh" osa-run) || exit 1
 WIN() { cygpath -w "$1"; }
-pid() { tr -d '\r\n' < "$H/pid" 2>/dev/null; }
+pid() { tr -d '\r\n' 2>/dev/null < "$H/pid"; }
 alive() { local p; p=$(pid); [ -n "$p" ] && tasklist //FI "PID eq $p" 2>/dev/null | grep -qi "osa-vmm"; }
 sig() {   # sig shot|key — set the run's named event
     powershell.exe -NoProfile -Command "\$ev=\$null; if ([System.Threading.EventWaitHandle]::TryOpenExisting('Local\\osa-$1-$TAG', [ref]\$ev)) { [void]\$ev.Set(); 'set' } else { 'no event' }" | tr -d '\r'
@@ -96,7 +97,7 @@ start)
     [ -f "$EXE" ] || { echo "[wbox] no $EXE (osa-run 'tools/win-vmm-build.sh')"; exit 1; }
     rm -f "$H/pid" "$H/shot.ppm"; : > "$H/key"; : > "$H/log"; : > "$H/err"
     mkdir -p "$INST/manager"
-    SEL=""; [ -n "$N" ] && SEL="\$env:OSA_MANAGER_LAST='$N';"
+    SEL=""; [ -n "$N" ] && SEL="\$env:OSA_MANAGER_START='$N';"    # §multi: Enter in the list would open the machine in a process of its own — this way it is one run, one handle
     # §box-lib — the library disks of machines made by `wbox <ini>` (tools/win-lib-disks.sh · src/ui/ui_manager.c
     # box_lib_disks): disks per machine, media folders together; the media overlay of the selected machine (or the first)
     LIBENV=""; BL=""; BF=""; OV=""
@@ -122,9 +123,7 @@ start)
     echo "[wbox] Manager pid $(pid) · install $INST · log $H/log"
     if [ -n "$N" ]; then
         "$0" wait '\[manager\] screen' 60 >/dev/null || { echo "[wbox] the Manager did not come up"; exit 1; }
-        sleep 1
         grep -aq "\[manager\] .*machine(s)" "$H/log" && echo "[wbox] $(grep -a '\[manager\] .*machine(s)' "$H/log" | tail -1)"
-        "$0" key 'key enter' >/dev/null
         "$0" wait "\[manager\] start '$N'" 60 >/dev/null && echo "[wbox] Start '$N' (box runner)" \
             || { echo "[wbox] Start did not happen — the status line says why: wbox shot"; exit 1; }
     fi ;;

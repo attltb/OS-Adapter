@@ -747,8 +747,8 @@ vm_exit_result_t vcpu_run(vcpu_t *v)
                     pic_irq_ring_dump();
                     /* Full bundle (diag files + guest snapshot) + halt — at the
                      * run-loop top with the guest stopped, so the snapshot is
-                     * consistent.  Never returns. */
-                    debug_freeze_service("wedge (no-progress loop)", TRUE);
+                     * consistent.  Returns (debug_freeze_suspect). */
+                    debug_freeze_suspect("wedge (no-progress loop)");
                 }
             }
             ws_last_inj = inj;
@@ -810,7 +810,7 @@ vm_exit_result_t vcpu_run(vcpu_t *v)
                         serial_printf("[strand-trip] IRQ%d in-service %lu JIT C-entries, NO EOI & NO forward "
                                       "progress (rip=%lx) — real strand; capturing bundle\n",
                                       (UINT64)b, (UINT64)(gc - strand_set_gc[b]), vcpu_rip(v));
-                        debug_freeze_service("IRQ in-service >100k C-entries, no progress (strand onset)", TRUE);
+                        debug_freeze_suspect("IRQ in-service >100k C-entries, no progress (strand onset)");
                     }
                 } else {
                     strand_seen &= (UINT8)~(1u << b);     /* bit cleared (any route) → reset its timer */
@@ -1208,6 +1208,9 @@ void vcpu_cpu_set(vcpu_cpu_t cpu)
             serial_printf("[exec-mode] 실행 모드 %a → %a\n", vcpu_cpu_name(g_vcpu_cpu), vcpu_cpu_name(cpu));
     }
     if (g_vcpu_cpu == VCPU_CPU_JIT_ONLY && cpu != VCPU_CPU_JIT_ONLY) {
+#ifdef _WIN32
+        { extern void osa_wheel_unwatch(void); osa_wheel_unwatch(); }   /* §wheel-vcpu */
+#endif
         extern void jit_pace_engine_leave(void);   /* §gt-leave — G 가 JIT 장부면 시계로 (HV 는 사이클을 안 센다) */
         jit_pace_engine_leave();
     }

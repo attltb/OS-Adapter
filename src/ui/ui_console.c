@@ -2,19 +2,20 @@
  * ui_console.c — Layer 3 키-구동 디버그 콘솔 (DESIGN-DEBUG-PIVOT.md 기둥 2).
  *
  * 텍스트 라인 REPL: 키로 명령을 타이핑(라인 에디터) → Enter 시 파싱·실행.
- * 출력은 화면(80×25 Layer3) + serial 미러(헤드리스 Claude 가 stdout 직독).
+ * 출력은 화면(여분 로그 모니터와 같은 화면 — render/logscreen.h) + serial 미러(헤드리스 Claude 가 stdout 직독).
  * COM2 바이트 프로토콜(checkpoint.c)을 대체 — 같은 명령 문법(qctl chk-cmd)을
  * 앱-내 텍스트 파서로 이식.  증분 1: help / log / echo / clear / cont.
  * mem·regs·poke·bp(게스트 접근)·중단점 HIT 진입은 후속 증분.
  */
 
 #include "tools/hyb_meter.h"           /* §hyb-live — engine hybrid */
+#include <string.h>
 #include <stdlib.h>          /* realloc — shot 명령 프레임 복사 */
 #include "ui/ui.h"
 #include "ui/ui_console.h"
-#include "ui/ui_draw.h"
-#include "ui/layer3_chrome.h"
-#include "ui/ui_palette.h"
+#include "render/logcon.h"
+#include "render/logscreen.h"
+#include "driver/hotkey.h"
 #include "render/render_ctx.h"
 #include "render/surface.h"
 #include "render/fb.h"           /* host_display_dump_geometry — shot geom dump */
@@ -42,15 +43,15 @@
 /* ================================================================== */
 
 #define CON_INMAX    120         /* 입력 라인 최대 길이 */
-#define CON_BODYROWS 19          /* 로그 tail 표시 줄 수 (box 안) */
-#define CON_COLS     78          /* 줄당 칸 */
-#define CON_TAILSCAN 8192        /* 매 렌더 스캔할 링 꼬리 바이트 (성능 cap) */
+#define CON_HIST     32          /* Up / Down 으로 되부르는 명령 수 */
 
 static struct {
     char    in[CON_INMAX + 1];
     UINT32  inlen;
     BOOLEAN exit_req;
     BOOLEAN active;
+    char    hist[CON_HIST][CON_INMAX + 1];   /* the lines run, a ring */
+    UINT32  hn, hpos;                        /* lines ever run · where Up / Down is */
 } con;
 
 /* ---- tiny ASCII string helpers (libc 비의존) ---- */
@@ -63,7 +64,7 @@ static BOOLEAN s_ieq(const char *a, const char *b){ while(*a&&*b){ if(s_lower(*a
 /* ================================================================== */
 
 /* 콘솔 출력은 호스트 로그 링에만 쓴다(serial).  화면엔 별도 버퍼가 아니라 그
- * 링의 라이브 tail 을 그린다(con_render) — 그래서 덤프 명령(regs/mem 등)이
+ * 링의 라이브 tail 을 그린다(render/logcon.c) — 그래서 덤프 명령(regs/mem 등)이
  * serial 로 쓰는 출력도 콘솔에 자동으로 보이고, 콘솔 I/O 도 Host Log 앱에 보인다
  * (단일 store).  베어메탈도 콘솔 하나로 전부 관찰. */
 static void con_putline(const char *str)
@@ -808,24 +809,71 @@ void ui_console_enter(void)
     con.inlen = 0; con.in[0] = 0;
     con.exit_req = FALSE;
     con.active = TRUE;
-    con_putline("OS Adapter debug console.  type 'help'.  'cont' to resume.");
+    con.hpos = con.hn;
+    logcon_prompt_set(TRUE, "");
+    logscreen_open();
+    con_putline("OS Adapter debug console.  type 'help'.  'cont' to resume.  PgUp / PgDn = scroll, Up = last command.");
 }
 
 void ui_console_leave(void)
 {
     con.active = FALSE;
+    logscreen_close();
+    ui_console_idle_prompt();
+}
+
+/* Without the keyboard the prompt row says how to get it (the spare log monitors show it all the time). */
+void ui_console_idle_prompt(void)
+{
+    hotkey_binding_t b = setup_cfg_hotkey(setup_cfg_get(), HOTKEY_ACTION_OPEN_CONSOLE);
+    char key[48], t[64];
+    if (!b.key) { logcon_prompt_set(FALSE, ""); return; }
+    hotkey_format_display(&b, key, sizeof key);
+    snprintf(t, sizeof t, "%s", key);
+    logcon_prompt_set(FALSE, t);
+}
+
+static void con_set_line(const char *t)
+{
+    con.inlen = 0;
+    while (t[con.inlen] && con.inlen < CON_INMAX) { con.in[con.inlen] = t[con.inlen]; con.inlen++; }
+    con.in[con.inlen] = 0;
+}
+
+/* the line about to run, for Up / Down (not twice in a row) */
+static void con_remember(void)
+{
+    if (con.inlen && !(con.hn && s_eq(con.hist[(con.hn - 1) % CON_HIST], con.in)))
+        memcpy(con.hist[con.hn++ % CON_HIST], con.in, sizeof con.in);
+    con.hpos = con.hn;
 }
 
 void ui_console_handle_key(UINT16 key, BOOLEAN down)
 {
     if (!down) return;
     UINT8 sc = (UINT8)(key & 0xFF);
+    if (KBD_KEY_IS_E0(key)) {
+        switch (sc) {
+        case 0x49: logscreen_scroll(1);  return;                                    /* PgUp */
+        case 0x51: logscreen_scroll(-1); return;                                    /* PgDn */
+        case 0x4F: logscreen_live();     return;                                    /* End */
+        case 0x48:                                                                  /* Up */
+            if (con.hpos > 0 && con.hpos + CON_HIST > con.hn) con_set_line(con.hist[--con.hpos % CON_HIST]);
+            return;
+        case 0x50:                                                                  /* Down */
+            if (con.hpos < con.hn) con.hpos++;
+            con_set_line(con.hpos < con.hn ? con.hist[con.hpos % CON_HIST] : "");
+            return;
+        }
+    }
     if (!KBD_KEY_IS_E0(key)) {
         if (sc == 0x0E) {                         /* Backspace */
             if (con.inlen > 0) { con.inlen--; con.in[con.inlen] = 0; }
             return;
         }
         if (sc == 0x1C) {                         /* Enter — 실행 */
+            logscreen_live();
+            con_remember();
             con_execute();
             con.inlen = 0; con.in[0] = 0;
             return;
@@ -844,81 +892,8 @@ BOOLEAN ui_console_consume_exit_request(void)
     return FALSE;
 }
 
-/* 로그 소스 → 글자색.  Host Log 앱(ui_hostlog)의 매핑과 일치(402=녹, E9=청,
- * HV=흰)시키고, 콘솔 전용 소스 둘을 비충돌 색으로 추가(입력=노랑, 출력=마젠타). */
-static UINT32 con_src_color(UINT8 src)
-{
-    switch (src) {
-        case LOG_SRC_402:     return CGA_LIGHT_GREEN;
-        case LOG_SRC_E9:      return CGA_LIGHT_CYAN;
-        case LOG_SRC_CON_IN:  return CGA_YELLOW;
-        case LOG_SRC_CON_OUT: return CGA_LIGHT_MAGENTA;
-        default:              return UI_PAL_BODY_TEXT;   /* HV = white */
-    }
-}
-
-static void con_render(void)
-{
-    surface_t *s = &hypervisor_surface;
-    if (!s->pixels) return;
-
-    layer3_topbar_begin(s);
-    layer3_topbar_title(s, "Debug Console");
-    layer3_body_box_full(s, 1, 23);
-
-    /* 호스트 로그 링 tail 을 단순 터미널로 렌더.  마지막 CON_TAILSCAN 바이트만
-     * 스캔(성능), newline/줄넘침=다음 행, 가득 차면 위로 스크롤.  행마다 첫
-     * 바이트의 소스 태그를 기억해(rowsrc) 소스별 색으로 그린다. */
-    const char *buf; const UINT8 *srcp; UINT32 head, used;
-    serial_log_get(&buf, &srcp, &head, &used);
-    const UINT32 MASK = SERIAL_LOG_SIZE - 1;
-    UINT32 scan  = used < CON_TAILSCAN ? used : CON_TAILSCAN;
-    UINT32 begin = (head - scan) & MASK;
-
-    static char  rows[CON_BODYROWS][CON_COLS + 1];
-    static UINT8 rowsrc[CON_BODYROWS];
-    UINT32 rr = 0, rc = 0, filled = 0;
-    for (UINT32 r = 0; r < CON_BODYROWS; r++) { rows[r][0] = 0; rowsrc[r] = LOG_SRC_HV; }
-
-#define CON_NEWROW() do {                                                    \
-        rows[rr][rc] = 0; rc = 0;                                            \
-        if (rr + 1 < CON_BODYROWS) { rr++; if (rr > filled) filled = rr; }   \
-        else { for (UINT32 k = 1; k < CON_BODYROWS; k++) {                   \
-                   UINT32 c = 0; for (; rows[k][c]; c++) rows[k-1][c]=rows[k][c]; rows[k-1][c]=0; \
-                   rowsrc[k-1] = rowsrc[k]; }                                \
-               filled = CON_BODYROWS - 1; }                                  \
-        rows[rr][0] = 0;                                                     \
-    } while (0)
-
-    for (UINT32 i = 0; i < scan; i++) {
-        UINT32 idx = (begin + i) & MASK;
-        char ch = buf[idx];
-        if (ch == '\n')            CON_NEWROW();
-        else if (ch >= 0x20 && ch < 0x7f) {
-            if (rc >= CON_COLS) CON_NEWROW();
-            if (rc == 0) rowsrc[rr] = srcp ? srcp[idx] : LOG_SRC_HV;
-            rows[rr][rc++] = ch; rows[rr][rc] = 0;
-        }
-    }
-#undef CON_NEWROW
-
-    for (UINT32 r = 0; r <= filled && r < CON_BODYROWS; r++)
-        if (rows[r][0]) ui_draw_string(s, 2, 2 + r, rows[r], con_src_color(rowsrc[r]), UI_PAL_BODY_BG);
-
-    /* 프롬프트 라인 (row 22) — 입력 중인 명령 + 커서 */
-    char line[CON_INMAX + 4];
-    line[0]='>'; line[1]=' ';
-    UINT32 i=0; for (; i<con.inlen && i<CON_INMAX; i++) line[i+2]=con.in[i];
-    line[i+2]='_'; line[i+3]=0;
-    ui_draw_string(s, 2, 22, line, UI_PAL_BODY_ACCENT, UI_PAL_BODY_BG);
-
-    s->used.x = 0; s->used.y = 0;
-    s->used.w = UI_COLS * UI_CELL_W;
-    s->used.h = UI_ROWS * UI_CELL_H;
-    s->dirty  = s->used;
-}
-
+/* The screen is the log's (render/logscreen.h · render/logcon.h); the console only owns the prompt row. */
 void ui_console_tick(void)
 {
-    if (con.active) con_render();
+    if (con.active) logcon_prompt_set(TRUE, con.in);
 }

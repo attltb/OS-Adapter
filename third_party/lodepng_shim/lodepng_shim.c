@@ -1,86 +1,68 @@
 /*
- * lodepng_shim.c — implementation of lodepng's allocator hooks plus a
- * one-shot bump arena.
+ * lodepng_shim.c — lodepng's allocator hooks (LODEPNG_NO_COMPILE_ALLOCATORS): ordinary heap memory, and everything still
+ * held is given back at once by lodepng_arena_reset (the callers' «arena» contract: a pointer is good until then).
  *
- * Sizing rationale (LODEPNG_ARENA_SIZE = 16 MB):
- *
- *   - Worst-case capture canvas: 1600×1200 32 bpp = 7.68 MB raw output
- *     for decode, 5.76 MB RGB input for encode.
- *   - Decode path needs the inflated raw stream (~6 MB) + the decoded
- *     RGB(A) buffer (5.76–7.68 MB) + small zlib/filter state.  ~14 MB
- *     ceiling.
- *   - Encode path needs filter scratch rows (~24 KB), deflate window
- *     (32 KB), and the growing output buffer (typically ~2 MB for a
- *     screen capture, can spike higher under incompressible content).
- *     ~3 MB ceiling.
- *
- * 16 MB covers both with a margin and stays static in BSS, so there
- * is no PMM dependency.  Adjust upward only after lodepng_arena_peak()
- * shows a real capture hitting the ceiling.
+ * It was a 16 MB bump arena, never reused within a call — a detailed picture grows lodepng's output buffer step by step, and
+ * every step stayed in it: a game's painted 1024x768 screen was «PNG encoder ran out of memory» (2026-12-31 user).
  */
-
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #include "lodepng_shim.h"
 
-#define LODEPNG_ARENA_SIZE  (16UL * 1024UL * 1024UL)
+typedef struct block { struct block *prev, *next; size_t size, pad; } block_t;      /* 32 bytes: what follows stays 16-aligned */
 
-static uint8_t arena[LODEPNG_ARENA_SIZE] __attribute__((aligned(16)));
-static size_t  arena_pos;
-static size_t  arena_peak;
+static block_t *g_all;
+static size_t   g_used, g_peak;
 
-/* 16-byte alignment — lodepng allocates plain byte buffers, but we keep
- * the alignment generous so future SIMD use (if ever enabled) is safe. */
-static size_t arena_align_up(size_t n)
+static void link_in(block_t *b)
 {
-    return (n + 15UL) & ~15UL;
+    b->prev = NULL; b->next = g_all;
+    if (g_all) g_all->prev = b;
+    g_all = b;
+    g_used += b->size;
+    if (g_used > g_peak) g_peak = g_used;
 }
-
-static void *arena_alloc(size_t size)
+static void unlink_it(block_t *b)
 {
-    if (size == 0) return (void *)0;
-    size_t aligned = arena_align_up(size);
-    if (arena_pos + aligned > LODEPNG_ARENA_SIZE) return (void *)0;
-    void *p = &arena[arena_pos];
-    arena_pos += aligned;
-    if (arena_pos > arena_peak) arena_peak = arena_pos;
-    return p;
+    if (b->prev) b->prev->next = b->next; else g_all = b->next;
+    if (b->next) b->next->prev = b->prev;
+    g_used -= b->size;
 }
-
-/* lodepng allocator hooks ------------------------------------------- */
 
 void *lodepng_malloc(size_t size)
 {
-    return arena_alloc(size);
+    if (size == 0 || size > SIZE_MAX - sizeof(block_t)) return NULL;
+    block_t *b = malloc(sizeof *b + size);
+    if (!b) return NULL;
+    b->size = size;
+    link_in(b);
+    return b + 1;
 }
-
 void *lodepng_realloc(void *ptr, size_t new_size)
 {
-    /* Bump-allocate fresh space, copy old contents up to the new size.
-     * We don't track the old block's size, so we read what's there and
-     * trust lodepng's "grow" usage pattern — any over-read stays inside
-     * the same arena (no segfault risk). */
-    if (new_size == 0) return (void *)0;
-    void *np = arena_alloc(new_size);
-    if (!np || !ptr) return np;
-
-    /* Cap the copy so we never read past the end of the arena.  This
-     * is paranoia — lodepng wouldn't realloc a pointer it didn't get
-     * from us — but it's cheap. */
-    uint8_t *src = (uint8_t *)ptr;
-    uint8_t *end = arena + LODEPNG_ARENA_SIZE;
-    size_t   avail = (src < end) ? (size_t)(end - src) : 0;
-    size_t   copy_n = (avail < new_size) ? avail : new_size;
-
-    uint8_t *dst = (uint8_t *)np;
-    for (size_t i = 0; i < copy_n; i++) dst[i] = src[i];
-    return np;
+    if (!ptr) return lodepng_malloc(new_size);
+    if (new_size == 0 || new_size > SIZE_MAX - sizeof(block_t)) return NULL;
+    block_t *b = (block_t *)ptr - 1;
+    unlink_it(b);
+    block_t *n = realloc(b, sizeof *b + new_size);
+    if (!n) { link_in(b); return NULL; }                    /* the old one is still there */
+    n->size = new_size;
+    link_in(n);
+    return n + 1;
+}
+void lodepng_free(void *ptr)
+{
+    if (!ptr) return;
+    block_t *b = (block_t *)ptr - 1;
+    unlink_it(b);
+    free(b);
 }
 
-void lodepng_free(void *ptr) { (void)ptr; /* no-op — reset after call */ }
-
-/* Shim API ---------------------------------------------------------- */
-
-void   lodepng_arena_reset(void) { arena_pos = 0; arena_peak = 0; }
-size_t lodepng_arena_peak (void) { return arena_peak; }
+void lodepng_arena_reset(void)
+{
+    while (g_all) { block_t *n = g_all->next; free(g_all); g_all = n; }
+    g_used = g_peak = 0;
+}
+size_t lodepng_arena_peak(void) { return g_peak; }

@@ -288,7 +288,10 @@ void ui_macroimg_draw(surface_t *s)
     put(s, LX, BY + 1, "Name", CGA_YELLOW, UI_PAL_BODY_BG, 16);
     put(s, LX + 18, BY + 1, "Areas", CGA_YELLOW, UI_PAL_BODY_BG, 6);
     put(s, LX + 25, BY + 1, "Uses", CGA_YELLOW, UI_PAL_BODY_BG, 6);
-    if (!nimg) put(s, LX, LY + 1, "None yet - Insert > Data > Image from Screen makes them.", UI_PAL_BODY_DIM, UI_PAL_BODY_BG, BW - 4);
+    if (!nimg) {                                                  /* beside the preview: PX - LX - 1 wide */
+        put(s, LX, LY + 1, "None yet.  To make one:", UI_PAL_BODY_DIM, UI_PAL_BODY_BG, PX - LX - 1);
+        put(s, LX, LY + 2, "F2 > Data > Image from Screen", UI_PAL_BODY_DIM, UI_PAL_BODY_BG, PX - LX - 1);
+    }
     for (UINT32 k = 0; k < LVIS && scroll + k < nimg; k++) {
         const UINT32 i = scroll + k, y = LY + k;
         const BOOLEAN on = i == sel;

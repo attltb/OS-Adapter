@@ -20,6 +20,7 @@
  */
 
 void postfx_blit(const surface_t *src);
+void postfx_invalidate(void);      /* something else drew into the framebuffer: the next blit draws all of it */
 scale_cap_t postfx_live_cap(void);
 void postfx_set_display_policy(stretch_mode_t mode, scale_cap_t cap,
                                BOOLEAN aa,

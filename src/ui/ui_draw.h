@@ -33,6 +33,7 @@
 #define CGA_LIGHT_RED     0x00FF5555u
 #define CGA_LIGHT_MAGENTA 0x00FF55FFu
 #define CGA_YELLOW        0x00FFFF55u
+#define UI_LOG_KERNEL     0x00FFA050u   /* not CGA: the kernel's lines in the log (Host Log · log screens) */
 #define CGA_WHITE         0x00FFFFFFu
 
 /* ---- Cell metrics ------------------------------------------------- */

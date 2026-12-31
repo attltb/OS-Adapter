@@ -68,6 +68,7 @@ typedef struct {
     /* P3b (timer.h) — 엣지는 타이머 스레드에서 즉시, 나머지는 큐로. */
     void        (*edge)(void *arg);
     BOOLEAN       lazy;
+    BOOLEAN       nospin;        /* §win-spin-late — 1–3 ms 늦어도 되는 짧은 주기 */
     BOOLEAN       turbo_worker;  /* §turbo — 터보에서도 작업자로 (합쳐져도 되는 일 = 그리기만) */
 } timer_entry_t;
 
@@ -346,7 +347,8 @@ static void timer_selfcheck_tick(UINT64 now_host)
 static UINT64 armed_host_tsc;
 
 /* Arm the host one-shot for `delta` from now and remember when that lands. */
-int g_timer_arm_precise;          /* §win-timer-spin — the deadline being armed is a fast timer's (period ≤ 2 ms) */
+int g_timer_arm_precise;          /* §win-timer-spin — the deadline being armed is a fast timer's: 1 = period ≤ 2 ms · 2 = < 0.5 ms (§wheel-vcpu keeps the spin) */
+static int fast_level(UINT64 interval_tsc) { return interval_tsc < 500u * (tsc_per_us ? tsc_per_us : 1) ? 2 : 1; }
 static void arm_from_now(UINT64 delta_tsc)
 {
     armed_host_tsc = tsc_rdtsc() + delta_tsc;
@@ -400,7 +402,8 @@ static void arm_if_sooner(const timer_entry_t *e)
     if (e->clock == TIMER_CLOCK_GUEST) delta = gtime_to_host_delta(delta);   /* Fast Forward — guest time runs ×n */
     if (delta > POLL_INTERVAL_US * tsc_per_us) return;   /* the cap already covers it */
     if (tsc_rdtsc() + delta < armed_host_tsc) {
-        g_timer_arm_precise = !e->lazy && e->interval_tsc && e->interval_tsc <= 2000u * (tsc_per_us ? tsc_per_us : 1);   /* §win-spin-lazy */
+        g_timer_arm_precise = !e->lazy && !e->nospin && e->interval_tsc && e->interval_tsc <= 2000u * (tsc_per_us ? tsc_per_us : 1)   /* §win-spin-lazy */
+                              ? fast_level(e->interval_tsc) : 0;
         arm_from_now(delta);
     }
 }
@@ -435,7 +438,7 @@ static void timer_tick(void)
     /* Start at the POLL_INTERVAL cap so no-active-entries and
      * all-entries-far-in-future cases fall out of the same min logic. */
     UINT64 min_delta = POLL_INTERVAL_US * tsc_per_us;
-    BOOLEAN fast = FALSE;            /* §win-timer-spin — an active entry with a period ≤ 2 ms */
+    int    fast = 0;                 /* §win-timer-spin — an active entry with a period ≤ 2 ms */
     int    min_idx   = -1;
     g_timer_wheel_ticks++;
 
@@ -528,8 +531,9 @@ static void timer_tick(void)
              *   being late costs nothing: no spin for it.  The Hybrid meter's 1 ms window timer (hyb_meter.c §fx-lazy · lazy while on
              *   HV) spun a host core on Windows for the whole HV stretch — Win98 Cirrus HV_ONLY with the meter on: warm notepad 50–54
              *   ↔ 42–49 ms off · HYBRID 54–60 (meter always on).  Windows only in effect (the flag feeds osa_timerfd_precise). */
-            if (e->bsp_only && !e->lazy && e->clock == TIMER_CLOCK_GUEST && e->interval_tsc && e->interval_tsc <= 2000u * (tsc_per_us ? tsc_per_us : 1)) {
-                fast = TRUE;
+            if (e->bsp_only && !e->lazy && !e->nospin && e->clock == TIMER_CLOCK_GUEST && e->interval_tsc && e->interval_tsc <= 2000u * (tsc_per_us ? tsc_per_us : 1)) {
+                const int l_ = fast_level(e->interval_tsc);
+                if (l_ > fast) fast = l_;
             }
             UINT64 delta = (e->next_tsc > now) ? (e->next_tsc - now) : 1;
             if (e->clock == TIMER_CLOCK_GUEST) delta = gtime_to_host_delta(delta);   /* Fast Forward ×n */
@@ -650,6 +654,7 @@ static int timer_register_internal(timer_func_t func, void *arg,
      * 된다 (기계의 사실을 옆에 베낀 것이 조용히 썩는 그 부류). */
     e->edge         = NULL;
     e->lazy         = FALSE;
+    e->nospin       = FALSE;
     e->turbo_worker = FALSE;
 
     /* Report any registration fast enough to dominate the wheel — and with it
@@ -829,6 +834,14 @@ void timer_set_turbo_worker(int handle)
     if (handle < 0) return;
     TIMER_LOCK();
     if (handle < entry_count) entries[handle].turbo_worker = TRUE;
+    TIMER_UNLOCK();
+}
+
+void timer_set_nospin(int handle, BOOLEAN on)
+{
+    if (handle < 0) return;
+    TIMER_LOCK();
+    if (handle < entry_count) entries[handle].nospin = on;
     TIMER_UNLOCK();
 }
 

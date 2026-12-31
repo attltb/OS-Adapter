@@ -166,13 +166,13 @@ fi
 QEMU=(qemu-system-x86_64 -enable-kvm -cpu host -M q35 -m 2G -smp 2
       -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
       -drive if=pflash,format=raw,file="$W/vars.fd"
-      -drive file="$W/disk.qcow2",if=none,id=d0,format=qcow2 -device virtio-blk-pci,drive=d0,bootindex=0
+      -drive file="$W/disk.qcow2",if=none,id=d0,format=qcow2,cache=unsafe -device virtio-blk-pci,drive=d0,bootindex=0
       -vga std -display none -no-reboot)
 
 if [ -z "${AGAIN:-}" ]; then
 echo "[deb-vm-test] boot 1: cloud-init installs and sets up (a few minutes)"
-timeout 900 "${QEMU[@]}" -drive file="$W/seed.iso",media=cdrom -drive file="$W/deb.ext4",if=virtio,format=raw \
-    -drive file="$W/data.ext4",if=virtio,format=raw \
+timeout 900 "${QEMU[@]}" -drive file="$W/seed.iso",media=cdrom -drive file="$W/deb.ext4",if=virtio,format=raw,cache=unsafe \
+    -drive file="$W/data.ext4",if=virtio,format=raw,cache=unsafe \
     -serial file:"$W/boot1.log" -nic user,model=virtio-net-pci >/dev/null 2>&1 || true
 tr -d '\r' < "$W/boot1.log" | grep -a '^DEBTEST' > "$W/debtest.log" || true
 cat "$W/debtest.log"
@@ -180,7 +180,7 @@ grep -q '^DEBTEST: OK' "$W/debtest.log" || { echo "[deb-vm-test] boot 1 FAILED (
 fi
 
 echo "[deb-vm-test] boot 2 (VIA=$VIA): the install folder is on a SATA disk the firmware left off"
-"${QEMU[@]}" -device ahci,id=a1 -drive file="$W/data.ext4",if=none,id=data,format=raw -device ide-hd,drive=data,bus=a1.0 -serial file:"$W/boot2.log" -qmp unix:"$W/qmp.sock",server,nowait >/dev/null 2>&1 &
+"${QEMU[@]}" -device ahci,id=a1 -drive file="$W/data.ext4",if=none,id=data,format=raw,cache=unsafe -device ide-hd,drive=data,bus=a1.0 -serial file:"$W/boot2.log" -qmp unix:"$W/qmp.sock",server,nowait >/dev/null 2>&1 &
 QPID=$!
 qmp() { python3 - "$W/qmp.sock" "$1" <<'PY'
 import json, socket, sys

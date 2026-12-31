@@ -581,3 +581,6 @@ msgstr "제거 완료"
 
 msgid "Not removed"
 msgstr "제거하지 못함"
+
+msgid "This computer has Secure Boot on, and this test build of OS Adapter is not signed for it. Turn Secure Boot off in the computer's firmware settings to install it here."
+msgstr "이 컴퓨터는 보안 부팅(Secure Boot)이 켜져 있어, 서명되지 않은 이 시험용 빌드를 설치할 수 없습니다. 설치하려면 컴퓨터의 펌웨어 설정에서 보안 부팅을 끄세요."

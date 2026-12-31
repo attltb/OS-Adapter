@@ -55,6 +55,8 @@ const char *usb_auto_set_default(const usb_auto_dev_t *d, BOOLEAN shown);      /
 void        usb_auto_remove(const usb_auto_dev_t *d);  /* = never seen, from the next time it is plugged in; what the guest has now stays */
 /* §com-auto — may a COM port set to (auto) have the serial adapter plugged in at `path`: not hidden, not a USB port's.  Any thread. */
 BOOLEAN     usb_auto_com_may(const char *path);
+/* §multi-usb — this machine is in the back and has just got `name`: told on the screen of the one in front.  FALSE = we are that one. */
+BOOLEAN     usb_auto_said_in_front(const char *name);
 BOOLEAN     usb_auto_hidden(const host_disk_t *hd);    /* the user hid it, or a USB port names it: not auto-mounted as a floppy / CD either */
 
 #endif /* GUEST_USB_USB_AUTO_H */

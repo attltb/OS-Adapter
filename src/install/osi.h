@@ -255,6 +255,11 @@ int osi_linux_fw_entry(const char *dest, char *msg, size_t mcap);
  * (a development build) is refused when Secure Boot is on.  `msg` = what happens next. */
 enum { OSI_SB_OFF, OSI_SB_ENROLLED, OSI_SB_ENROLL };
 int osi_secure_boot_on(void);
+/* a PE file (the kernel) with an Authenticode signature — its security directory is not empty: 1 · 0 = none · -1 = cannot be read.
+ * Which key signed it is not looked at.  The setups ask it before their first question: an unsigned build cannot be installed
+ * on this computer while Secure Boot is on.  `h` = the file's first KB. */
+int osi_pe_signed(const char *path);
+int osi_pe_head_signed(const unsigned char *h, size_t n);
 int osi_linux_sb_state(void);
 /* In the appliance: the MokTimeout the installer set to -1 back to what it was (manager/MOKTIMEOUT.TXT) once no
  * enrolment is pending.  1 = put back · 0 = nothing to do / still pending · -1 = msg says why. */

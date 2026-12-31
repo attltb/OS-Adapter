@@ -331,6 +331,24 @@ voodoo_readw(uint32_t addr, void *priv)
     return 0xffff;
 }
 
+/* §fifo-wake-now (Voodoo 1/2 · 2027-01-01) — 일감이 남은 채 상태를 읽는다 = 게스트가 그 일을 기다린다: FIFO 스레드를 지금 깨운다.
+ *   86Box 의 WAKE_DELAY (100 µs) 는 에뮬 시간이고, 우리는 호스트 시간 + 타이머 스레드의 한 바퀴다 — 명령 하나를 기다릴 때마다 리눅스
+ *   ~0.2 ms · 윈도우 ~0.5–1 ms 를 헛돌았다 (Voodoo3 는 12-15 에 고침).  Glide 의 카드 검사 (nopCMD 를 수백 번 기다림) 가 그만큼 길다.
+ *   ★길면 부딪히기도 쉽다: 3dfx Voodoo2 드라이버는 로그인할 때 시작 항목 (rundll32 3dfxv2ps.dll,UpdateRegSettings) 이 Glide 로 카드를 검사하고,
+ *   그때 게임도 저절로 켜지게 해 두면 두 검사가 한 카드에서 겹쳐 한쪽이 «glide2x.dll expected Voodoo^2, none detected» 로 멈춘다 (실제 윈도우 ·
+ *   Win98 · 고치기 전 절반쯤 → 뒤 ~20 판 중 두 판).  게스트의 경쟁이라 없앨 수는 없다 — 게임을 15 초 늦게 켜면 앞뒤 모두 멈추지 않는다 (3/3 · 3/3).
+ *   이미 깨운 채면 다시 부르지 않는다 (게스트는 수천 번 읽는다). */
+static void
+voodoo_status_wake(voodoo_t *voodoo)
+{
+    extern int voodoo_host_event_is_set(event_t *e);
+
+    if (FIFO_EMPTY && voodoo->cmdfifo_depth_rd == voodoo->cmdfifo_depth_wr)
+        voodoo_wake_fifo_thread(voodoo);
+    else if (!voodoo_host_event_is_set(voodoo->wake_fifo_thread))
+        voodoo_wake_fifo_thread_now(voodoo);
+}
+
 /* §vd-status-ram — 레지스터 읽기의 값.  peek = 부작용 없이 (FIFO 를 비우거나 깨우지 않는다 · 로그 없음) — Voodoo 창 첫 페이지의
  * RAM 사본을 채울 때 (voodoo_host_reg_peek).  사본은 카드가 한가할 때만 쓰이므로 (FIFO · 렌더 · CMDFIFO 가 비었다) 비우기는 어차피 할 일이 없다. */
 static uint32_t
@@ -367,7 +385,7 @@ voodoo_reg_value(voodoo_t *voodoo, uint32_t addr, int peek)
                         (voodoo_other->render_threads == 4 && (RENDER_VOODOO_BUSY(voodoo_other, 2) || RENDER_VOODOO_BUSY(voodoo_other, 3))))
                         busy = 1;
                     if (!voodoo_other->voodoo_busy)
-                        { if (!peek) voodoo_wake_fifo_thread(voodoo_other); }
+                        { if (!peek) voodoo_status_wake(voodoo_other); }
                 }
 
                 fifo_size = 0xffff - fifo_entries;
@@ -396,7 +414,7 @@ voodoo_reg_value(voodoo_t *voodoo, uint32_t addr, int peek)
                     temp |= 0x380; /*Busy*/
 
                 if (!voodoo->voodoo_busy)
-                    { if (!peek) voodoo_wake_fifo_thread(voodoo); }
+                    { if (!peek) voodoo_status_wake(voodoo); }
             }
             break;
 

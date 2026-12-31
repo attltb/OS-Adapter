@@ -156,6 +156,9 @@ UINT64 timer_edge_overdue(int handle);
  * 어차피 나오는 다음 지점에서 순서대로 돈다.  엣지를 만들면 그때 `pic_spark_*`
  * 가 스스로 깨우므로 지연이 문제되지 않는 콜백에만 쓴다. */
 void timer_set_lazy(int handle, BOOLEAN lazy);
+/* §win-spin-late — 주기가 2 ms 이하라도 1–3 ms 늦어도 되는 타이머: 윈도우에서 이것 때문에 호스트 코어를 헛돌리지 않는다
+ * (§win-timer-spin).  vCPU 는 그대로 깨운다. */
+void timer_set_nospin(int handle, BOOLEAN on);
 
 /* §fire-now — «일이 왔다»: 급함으로 올리고 다음 발화를 지금으로 당긴다 (어느 스레드에서든).  timer_set_lazy(FALSE) 만으로는
  * 이미 잡힌 다음 눈금까지 기다린다 — 완료 하나가 한 주기를 문다 (vhost-user-blk 4k 직접 읽기 4 MB/s = 1 ms 에 하나).

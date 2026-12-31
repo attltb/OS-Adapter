@@ -44,9 +44,9 @@ QEMU_BASE=(qemu-system-x86_64 -enable-kvm -cpu host -m 2G -smp 2 -machine q35,sm
            -drive if=pflash,format=raw,unit=0,readonly=on,file="$CODE"
            -drive if=pflash,format=raw,unit=1,file="$W/vars.fd"
            -chardev socket,id=chrtpm,path="$W/tpm.sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0
-           -drive file="$W/disk.qcow2",if=none,id=d0,format=qcow2 -device virtio-blk-pci,drive=d0,bootindex=0
-           -drive file="$W/luks.img",if=none,id=d1,format=raw -device virtio-blk-pci,drive=d1,serial=osaluks
-           -drive file="$W/deb.ext4",if=none,id=d2,format=raw -device virtio-blk-pci,drive=d2,serial=osadeb
+           -drive file="$W/disk.qcow2",if=none,id=d0,format=qcow2,cache=unsafe -device virtio-blk-pci,drive=d0,bootindex=0
+           -drive file="$W/luks.img",if=none,id=d1,format=raw,cache=unsafe -device virtio-blk-pci,drive=d1,serial=osaluks
+           -drive file="$W/deb.ext4",if=none,id=d2,format=raw,cache=unsafe -device virtio-blk-pci,drive=d2,serial=osadeb
            -nic user,model=virtio-net-pci
            -vga std -display none)
 # ★the SAME devices on every boot: an option ROM (the NIC's iPXE) is PCR 2, the disks' GPTs PCR 5 — a boot with a

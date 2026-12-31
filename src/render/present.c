@@ -12,6 +12,9 @@
 #include "render/present.h"
 #include "render/fb.h"
 #include "render/render_ctx.h"
+#include "render/logscreen.h"
+#include "host/seat.h"
+#include "ui/ui_switcher.h"
 #include "render/postfx.h"
 #include "render/gl_postfx.h"
 #include "render/compositor.h"
@@ -408,16 +411,91 @@ static BOOLEAN post_overlay_will_draw(void)
 /* Fold of every element's state — the value the gate compares frame to frame. */
 static UINT64 post_overlay_token(void)
 {
+    if (ui_switcher_active()) return ui_switcher_token();
+    if (logscreen_active()) return logscreen_token();
     UINT64 t = 1;
     for (UINTN i = 0; i < POST_DRAW_N; i++)
         t = t * 1000003u + post_draws[i].state();
     return t;
 }
 
+/* Averaged from the machine's picture (its VGA is 4:3 whatever its pixels are: filled to 4:3), or from the Manager's and
+ * other wide ones with the sides cut. */
+BOOLEAN present_small(UINT32 *dst, UINT32 w, UINT32 h)
+{
+    const BOOLEAN own = ui_layer() == LAYER_HYPERVISOR_ONLY && !logscreen_active();   /* (the console has no surface: the machine behind it) */
+    surface_t s = own ? hypervisor_surface : gv_present_current();
+    BOOLEAN ok = FALSE;
+    const UINT32 sw = s.used.w ? s.used.w : s.w, sh = s.used.h ? s.used.h : s.h;
+    if (s.pixels && sw >= w / 8 && sh >= h / 8) {
+        UINT32 x0 = s.used.x, cw = sw;
+        if (sw >= 1024 && sw * 10 > sh * 17) { cw = sh * w / h; x0 += (sw - cw) / 2; }
+        for (UINT32 y = 0; y < h; y++) {
+            const UINT32 ya = (UINT32)((UINT64)y * sh / h);
+            UINT32 yb = (UINT32)((UINT64)(y + 1) * sh / h);
+            if (yb <= ya) yb = ya + 1;
+            for (UINT32 x = 0; x < w; x++) {
+                const UINT32 xa = (UINT32)((UINT64)x * cw / w);
+                UINT32 xb = (UINT32)((UINT64)(x + 1) * cw / w), r = 0, g = 0, b = 0, n = 0;
+                if (xb <= xa) xb = xa + 1;
+                for (UINT32 j = ya; j < yb; j++) {
+                    const UINT32 *p = s.pixels + (size_t)(s.used.y + j) * s.stride + x0;
+                    for (UINT32 i = xa; i < xb; i++) { const UINT32 c = p[i]; r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; n++; }
+                }
+                dst[(size_t)y * w + x] = (r / n) << 16 | (g / n) << 8 | b / n;
+            }
+        }
+        ok = TRUE;
+    }
+    if (!own) gv_present_release();
+    return ok;
+}
+
 static void present_compose(BOOLEAN do_flush)
 {
-    if (!fb.initialized)
+    if (!fb.initialized || !seat_mine())
         return;
+
+    /* §multi — the switcher has the screen: as the log below, drawn instead of the machine's picture. */
+    if (ui_switcher_active()) {
+        const BOOLEAN gl = gl_postfx_active();
+        if (gl) host_display_gl_bind();
+        if (ui_switcher_present()) {
+            ext_scanout_mark_unshown();
+            if (do_flush) {
+                fb_flush();
+                if (gl) host_display_gl_unbind();
+            }
+            return;
+        }
+    } else if (ui_switcher_retire()) {
+        compositor_invalidate();
+        postfx_invalidate();
+        logscreen_redraw();
+    }
+
+    /* The debug console: the log has the screen, in the display's own pixels, and the machine's renderer — compositor,
+     * scaling, AA, CRT, overlays — does not run (render/logscreen.h). */
+    if (logscreen_active()) {
+        UINT64 p0 = tsc_rdtsc();
+        const BOOLEAN gl = gl_postfx_active();
+        if (gl) host_display_gl_bind();
+        if (logscreen_present()) {
+            g_compose_us = 0;
+            g_postfx_us  = tsc_to_us(tsc_rdtsc() - p0);
+            ext_scanout_mark_unshown();
+            if (do_flush) {
+                UINT64 f0 = tsc_rdtsc();
+                fb_flush();
+                g_last_flush_us = tsc_to_us(tsc_rdtsc() - f0);
+                if (gl) host_display_gl_unbind();
+            }
+            return;
+        }
+    } else if (logscreen_retire()) {
+        compositor_invalidate();
+        postfx_invalidate();
+    }
 
     composite_layer_t layer = ui_layer();
 
@@ -472,11 +550,14 @@ static void present_compose(BOOLEAN do_flush)
                 published.dirty = published.used;
             }
             /* 계측: 실기 잔상 재현/부재를 이 이벤트 발생과 대조하기 위한
-             * 로그.  gap 이벤트는 위 보정으로 무해해졌으므로 처음 몇 번 +
-             * 이후 희석해서만 찍는다. */
+             * 로그 (PRESENT_LOG 를 켠 판만 · 2026-12-31 사용자: 게스트가 화면보다 자주 그리면 늘 생기는 일이고
+             * 위 보정으로 무해하다).  처음 몇 번 + 이후 희석해서만 찍는다. */
             static UINT32 gap_events;
+            static int say = -1;
+            if (say < 0) { const char *e = getenv("PRESENT_LOG"); say = e && *e && *e != '0'; }
             gap_events++;
-            if (gap_events <= 8 || (gap_events & 0xFF) == 0)
+            if (!say) { }
+            else if (gap_events <= 8 || (gap_events & 0xFF) == 0)
                 serial_printf("[present] pub-gap=%d (#%d) dirty %s\n",
                               (UINT64)gap, (UINT64)gap_events,
                               (gap == 2) ? "union(prev)" : "promoted-full");
@@ -734,6 +815,10 @@ static BOOLEAN present_have_new(UINT32 *seq_out)
      * 그릴 게 없다고 답하는데, 잡아 버리면 발행자가 그 슬롯을 피해 회전 폭이
      * 좁아진다.  실제 픽셀을 쓰는 present_compose 만 잡는다. */
     UINT32 nseq = gv_present_seq();
+    if (logscreen_active() || ui_switcher_active()) {      /* only the log and its prompt are on the screen */
+        if (seq_out) *seq_out = nseq;
+        return post_overlay_token() != g_last_overlay_token || fb_geom_gen() != g_last_geom_gen;
+    }
     composite_layer_t lyr = ui_layer();
     BOOLEAN overlay_live = (lyr != LAYER_GUEST_ONLY) &&
                            hypervisor_surface.dirty.w && hypervisor_surface.dirty.h;
@@ -785,6 +870,11 @@ static void present_tick(void *arg, UINT64 sched)
      * redraw.  catch-up 이든 정상 frame 이든 매 tick 호출. */
     ui_tick();
     ui_toast_tick();
+    if (!seat_mine()) {                           /* §multi — another program has the screen: nothing to draw */
+        __sync_lock_release(&presenting);
+        return;
+    }
+    ui_switcher_tick();
 
     /* Pre-GPU-driver gap: while efifb is up but the GPU DRM isn't promoted yet, hold
      * the POST composite off — leave the kernel's own boot console (console=tty0)
@@ -796,6 +886,13 @@ static void present_tick(void *arg, UINT64 sched)
         return;
     }
 
+    if (g_worker_suspended && ui_switcher_active()) {     /* over a machine's POST too */
+        static UINT64 shown;
+        const UINT64 t = ui_switcher_token();
+        if (t != shown) { shown = t; present_frame(); }
+        __sync_lock_release(&presenting);
+        return;
+    }
     if (g_worker_suspended) {     /* POST phase: main owns rendering via present_now */
         __sync_lock_release(&presenting);
         return;

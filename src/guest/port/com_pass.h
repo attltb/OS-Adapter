@@ -3,6 +3,7 @@
 
 #include <efi.h>
 #include "host/com_host.h"
+#include "host/usbdev.h"
 
 /* COM<port+1> wired to a serial port of this computer (docs/device/DESIGN-SERIAL-LPT.md §9). */
 BOOLEAN com_pass_plug(int port, const char *id);     /* "" = no host port chosen: nothing plugged */
@@ -17,6 +18,7 @@ void    com_pass_unplug(int port);
 #define COM_PASS_AUTO "auto"
 BOOLEAN com_pass_has_auto(void);
 BOOLEAN com_pass_auto_free(void);
+int     com_pass_paths(char (*path)[USBDEV_ID_LEN]);       /* where the adapters they have are plugged in (COM_PORT_MAX) */
 int     com_pass_of(const char *path, BOOLEAN *named);
 void    com_pass_ui_tick(void);
 

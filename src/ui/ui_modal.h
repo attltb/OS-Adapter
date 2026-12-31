@@ -74,6 +74,9 @@ void ui_modal_3way_lines(const char *title, const char *const *lines, UINT32 nli
  * 입력된 문자열 회수.  Esc/우클릭/Enter 만 dismiss 키. */
 void ui_modal_input(const char *title, const char *initial, UINT32 max_len);
 
+/* The same for a name that is kept in capitals (macro scripts · images): they show as capitals while typed. */
+void ui_modal_input_upper(const char *title, const char *initial, UINT32 max_len);
+
 /* INPUT 모달의 dismiss 후 입력 문자열 (null-terminated, ASCII).  다른 kind
  * dismiss 후 호출하면 직전 INPUT 의 잔존 값 — 신뢰 말 것. */
 const char *ui_modal_input_text(void);

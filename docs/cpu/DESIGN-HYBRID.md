@@ -83,6 +83,27 @@ k 가 짐마다 2.3–20 으로 흔들려 (§3.2) 정밀한 예측 모델은 못
   실측 (bench-results/20261230-hf): 묶은 Voodoo 쓰기의 Quake 2 · 두 판 동시 140 → 163 장 (JIT_ONLY 170) · 전환 초당 ~155 → ~30.
   혼자 돌린 Trio64 · Cirrus DOS (Heretic · Quake 둘 · Doom2) · Win98 Quake 2 soft · XP 복사 · 7-Zip 은 예전과 같다.  ★머문 시간을 안 보고 다 세면
   XP 의 짧은 복사가 190 → 237–251 ms.
+- ★§fx-futile-calc (12-30 · 사용자) — «계산 루프» (1 ms 창) 로 간 HV 가 잇달아 헛걸음 (HV 가 잰 이득 < C_rt) 이면, 끊기지 않고 이어진 계산 창들의
+  이득이 C_rt × m × 배수만큼 쌓여야 간다.  4 번까지는 봐주고 (`_FREE`) 그 뒤 배수 1 · 2 · … 16 (`_CAP`) · 이득 낸 왕복이면 0 · 헛걸음 없는 1 초마다 반.
+  평소 (배수 0) 는 창 하나에 간다 — 잦은 왕복이 이득인 장면을 늦추지 않으려고.  `HYB_FX_FUTILE_CALC=0` = 예전.
+  까닭 (왕복별 손익 · 윈도우 10 · Ryzen 3 2200G): BM98 (XP) = 헛걸음 100 % · HV 에 31 ms 씩 · 번마다 −18 ms — JIT 이 1 ms 에 떠나 JIT 왕복이 헛걸음이
+  되고 §fx-futile 이 HV→JIT 문턱을 ×16 으로 올려 HV 에 갇혔다.  도스 Heretic = 초당 62 왕복 · 헛걸음 25 % · 잇단 것 최대 4 · 합은 큰 이득.
+  `HYB_RT_NETJ` 는 0.1 초 순합이라 화면 쓰기 창이 계산 창을 지워 Heretic 을 JIT 에 가둔다 (왕복 초당 1–6).
+  결과 (끔 → 켬): BM98 19–20 → 28–30 fps · 도스 (Trio64 · Cirrus) Heretic · Quake · PCPBench · Doom2 같음 · Test Drive 6 = JIT_ONLY 와 같음 (28–30).
+  리눅스 박스 (Ryzen 7 7745): 도스 전부 99–101 % · XP 시나리오 같음 (한 판씩) · Win98 네 판씩 = 창 · 풀기는 흔들림 안, zip 만 2 215 → 2 401 ms 로 갈렸으나
+  그 구간에 배수가 한 번도 안 섰다 (켜진 2 분 동안 0–3 줄) → 이 규칙 탓이 아님 · 원인 미상.
+- ★§cexit-win (12-30 · `HYB_CEXIT_WIN` · 윈도우 기본 켬 · 리눅스 기본 끔 — 안 잼) — c_exit 배움은 엔진이 안 바뀐 100 ms 틱에서만 돌아, ms 단위로 오가는 장면은 옛 장면의
+  값에 굳는다.  Win98 Test Drive 6 주행 (저쪽 PC · 윈도우 · 출발선에 멈춘 차 · 새 그림 = 경주 시계 자리): 메뉴에서 배운 7.8 µs ↔ 실제 49–64 µs (꼭짓점을 `fstp` 로 써서
+  §simd-mmio 길 — 하이퍼바이저 호출 하나 6–7 µs × 여러 번) → JIT 이 1 ms 만에 «계산 루프» 로 HV 에 되돌림 → §fx-futile ×16 → HV 95 %.  이제 섞인 틱엔 HV 의 ms 창으로 배운다.
+  새 그림 초당: Hybrid 0.8–1.3 → 16.0–17.0 · JIT_ONLY 24.8.  남은 차이 = 한 장에 세 번쯤의 왕복 (초당 43–50 · 그 절반쯤이 헛걸음) — 안 고침.
+  같은 꼴 하나 더 (12-30 · 같은 PC · 윈도우 · XP 머신 · BM98 같은 곡 · 게임이 보이는 FPS): Hybrid 20 · JIT_ONLY 26 · 베어메탈 Hybrid 30.  HV 97 % · Banshee 상태
+  읽기 (e6000000) 초당 ~7 만 × 11 µs · JIT 은 1 ms 만에 «계산 루프» 로 돌아옴 (왕복 30 번 모두 헛걸음 · 문턱 ×16).
+  안 통한 것: x87 명령에 XMM 안 옮기기 · 네이티브 스텁 기억 (16.5 장 · c_exit 그대로).
+- ★§simd-cost (12-31) — 게스트 시간을 못 재는 호스트 (perf 권한 없음 — Ubuntu 기본값) 는 «바쁨 − exit × c_exit» 로 추정한다.  게스트가 x87/MMX/SSE 로 장치에 쓰면
+  KVM 이 못 해 우리가 대신하고 (`kvm_simd_mmio` · FPU 상태를 통째로 옮김) exit 하나가 ~12 µs — 보통 값 6.6 µs 와의 차가 «게스트 계산» 으로 보였다.  이제 그 시간을
+  직접 재서 뺀다.  Win98 Test Drive 6 주행 (리눅스 박스 · Ryzen 7 7745 · Voodoo2 · 초당 화면 넘김): Hybrid 1–2 (HV 100 % · R 0.82) → 55–61 · JIT_ONLY 60.
+- ★로고 깜빡임 (같은 게임 · 베어메탈 Ryzen 3 2200G · 12-31) 은 판정 탓이 아니었다 — 로고 내내 JIT 이었다.  한 장 = LFB dword 쓰기 153 600 번을 33 ms 안에 못 쓰면 게임이
+  그림 없이 버퍼만 넘긴다 (초당 15 장 · 4 귀선 주기).  쓰기 하나의 값을 줄여 풀었다: §fifo-batch · §x87-dev-once (DESIGN-DEVICE-OPTIONS §qword-bytes 아래).
 - ★§rt-align (12-14) — 정품 커널 + 커널 PIT 이면 KVM_SET_PIT2 가 카운터 0 주기를 «지금» 부터 다시 세므로, JIT → HV 넘김은 우리 PIT 의
   주기 머리까지 미뤄진다 (§kirq-align).  미뤄진 동안 JIT 에 머물며 잃은 몫 = 기다림 × (1 − HV 였다면 ÷ 지금) (그 →HV 를 낸 JIT 창의 값 ·
   없으면 k) 을 C_rt 에 더한다 → HV → JIT 문턱 (m × C_rt) 이 기다림만큼 높아진다.  번들 커널은 위상을 이어 기다림 0 → 더할 것도 0 —
@@ -95,7 +116,11 @@ k 가 짐마다 2.3–20 으로 흔들려 (§3.2) 정밀한 예측 모델은 못
   (100) 안의 바쁜 창마다 (지금 − JIT 이었다면) 의 부호째 합이다.  §rt-align 으로 C_rt 가 8.5 ms 로 부풀자 Cirrus DOS 가 2× 창 사이의 덜 진 창에
   매번 0 으로 돌아가 HV 에 갇혔었다 (PC Player 91 · Heretic 184 fps).  고친 뒤 (`bench-results/20261214-rtspan` · `20261215-rt1`): Cirrus
   PC Player 786 · Heretic 793 · Trio64 Heretic 2 595–2 909 · Quake 948–959 · Win98 시나리오 97.1 s (HV 97.9) · 7-Zip 풀기 4 판 592–598 ms.
-  JIT→HV 에 같은 문턱 (`HYB_RT_NETJ=1`) 은 기본 끔 — Cirrus Quake 225 · 3DBench 866 이지만 Trio64 Heretic 1 920 (사용자 12-15 ①).
+  JIT→HV 에 같은 문턱 (`HYB_RT_NETJ=1`) 은 기본 끔 (BM98 은 §fx-futile-calc 가 맡음) — Cirrus Quake 225 · 3DBench 866 이지만 Trio64 Heretic 1 920 (사용자 12-15 ①).
+  12-30 윈도우 10 (Ryzen 3 2200G · 박스 · 끔 → 켬): BM98 (XP) 19–20 → 25–30 fps (왕복 0) · Heretic Trio64 34 → 51 · Cirrus 33 → 52 realtics
+  (−33 %) · Quake demo1 Cirrus 1 010 → 930 · Trio64 1 021 → 1 056 · PCPBench · Doom2 같음 → 윈도우에서도 기본 끔.
+  Test Drive 6 주행은 켜도 16–17.5 fps (JIT 100 % 인데) ↔ JIT_ONLY 27 — 왕복 탓이 아니다: 같은 JIT 인데 Voodoo 읽기가 HYBRID 초당
+  850 만–1 740 만 번 ↔ JIT_ONLY 0–110 만 번 (계측을 켜도 27 이라 계측 비용도 아님).  원인 = 소리의 1 ms 타이머가 호스트 코어를 헛돌림 — 고침 (DESIGN-WINDOWS-PORT §win-spin-late).
   `HYB_RT_NET=0` = 예전 길.
 - **§rt-either · §fx-openj · §fx-eager (12-17 사용자 결정: 번들 커널에서만 기본 켬 · 정품 커널은 예전 값 — §fx-osa)** — 베어메탈 (번들 커널 · Ryzen 7 PRO 7745) 에서 12-14/15 규칙 넷을
   하나씩 꺼 보니 Win98 창 열기를 늦추는 것은 §rt-net 하나였다 (그림판 58 → 41 ms · 워드패드 73 → 41 · 도움말 136 → 102).  Cirrus Quake 는 넷과

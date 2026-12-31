@@ -682,12 +682,25 @@ BOOLEAN jit_x87_env_form(UINT8 op, UINT8 modrm, UINT8 opsz, UINT32 *len, BOOLEAN
 
 /* §x87-stage-wb — 걸친 «제어» 저장의 되쓰기 예약 (jit_x87_ptr 이 세우고, 겹이 끝에 흘린다). */
 static UINT8  g_x87_wb_seg, g_x87_wb_a32; static UINT64 g_x87_wb_off;
+/* §x87-dev-once (12-31) — 되쓸 곳이 «한 페이지 안의 장치 · 정렬된 dword 들» 이면 jit_x87_ptr 이 이미 검사하고 변환한 주소다: 되쓰기는
+ *   그 gpa 로 곧장 dword 주기만 낸다 (세그먼트 검사 · 변환 · 영역 판정을 두 번 하지 않는다).  장치 프레임엔 블록이 없어 자기 블록 판정도
+ *   필요 없다.  Test Drive 6 의 MMX 저장: 640×480 한 장 = 76 800 번. */
+static UINT8  g_x87_wb_dev; static UINT32 g_x87_wb_gpa;
 UINT32 g_x87_wb_len;                     /* ★번역 코드가 읽는다 (JSYM X87_WB_LEN) — 0 이면 흘리기 겹을 안 부른다 */
 UINT64 g_x87_ptr_stage;                  /* staging 으로 받은 횟수 (통계) */
 JIT_ABI BOOLEAN jit_x87_stage_commit(jit_cpu_t *c)
 {
     JIT_XMM_GUARD_C(c);                                   /* §xmm-res — 번역 코드가 부르는 C 입구 */
     if (!g_x87_wb_len) return TRUE;
+    if (g_x87_wb_dev && !(g_x87_wb_len & 3u)) {           /* §x87-dev-once (겹이 길이를 줄였으면 아래 길) */
+        const UINT32 n = g_x87_wb_len;
+        g_x87_wb_len = 0; g_x87_wb_dev = 0;
+        for (UINT32 i = 0; i < n; i += 4u) {
+            UINT32 v; __builtin_memcpy(&v, g_x87_stage + i, 4u);
+            jit_dev_enter(); mmio_try_access(g_x87_wb_gpa + i, TRUE, 4u, &v); jit_dev_leave();
+        }
+        return TRUE;
+    }
     {   BOOLEAN ok = x87_mem_write_o(c, g_x87_wb_seg, (BOOLEAN)g_x87_wb_a32, g_x87_wb_off, g_x87_wb_len, g_x87_stage);
         g_x87_wb_len = 0;
         return ok; }
@@ -709,7 +722,7 @@ UINT8 *jit_x87_ptr(jit_cpu_t *c, const jea_t *J, UINT32 len, UINT32 is_write)
     UINT32 gpa;
     UINT8 *p;
     pg_res_t pr;
-    g_x87_wb_len = 0;                    /* §x87-stage-wb — 지난 되쓰기 예약은 없다 */
+    g_x87_wb_len = 0; g_x87_wb_dev = 0;  /* §x87-stage-wb — 지난 되쓰기 예약은 없다 */
     if (!len) { why = X87WHY_SPAN; goto nope; }
     /* ★★§seg-gate (2026-09-18 감사) — 이 경로엔 세그먼트 검사가 «없었다» (페이징만).  정본 `lmem_get_core` 와 같은
      *   함수: usable · 쓰기 권한 · 한계(expand-down 포함).  벡터가 나오면 `pm_fault` 로 무장하고 물러난다 — 블록이
@@ -779,6 +792,8 @@ UINT8 *jit_x87_ptr(jit_cpu_t *c, const jea_t *J, UINT32 len, UINT32 is_write)
         if (len > (UINT32)sizeof g_x87_stage) { why = X87WHY_HOSTPTR; goto nope; }
         if (is_write) {
             g_x87_wb_seg = J->seg; g_x87_wb_a32 = (UINT8)J->a32; g_x87_wb_off = off; g_x87_wb_len = len;
+            if ((len == 4u || len == 8u || len == 16u) && !(gpa & 3u) && mmio_is_mmio(gpa, TRUE) && mmio_is_mmio(gpa + len - 1u, TRUE)) {
+                g_x87_wb_dev = 1u; g_x87_wb_gpa = gpa; }      /* §x87-dev-once */
         } else if (!x87_mem_read_o(c, J->seg, (BOOLEAN)J->a32, off, len, g_x87_stage)) { why = X87WHY_HOSTPTR; goto nope; }
         if (!ctrl) x87_note_dptr(c, J->seg, off);
         g_x87_ptr_stage++;
@@ -1149,16 +1164,15 @@ static JIT_GRO UINT32 simd_gate_body(jit_cpu_t *c, UINT32 xmm)
     if ((c->cr0 & 0x4ull) || (xmm && !(c->cr4 & (1ull << 9)))) { jit_xmm_spill_c(c, 2u); jit_raise_fault(6, -1); return JIT_X87CTL_FAULT; }  /* EM · (SSE) ¬OSFXSR → #UD */
     if (c->cr0 & 0x8ull) { jit_xmm_spill_c(c, 2u); jit_raise_fault(7, -1); return JIT_X87CTL_FAULT; }   /* TS → #NM */
     /* ★상주 중이면(방출 함수의 `fp_req` 가 fxrstor 를 먼저 냈다) 이미지가 낡았다 — live 를 읽는다. */
-    {   UINT16 sw; UINT32 mxcsr;
-        const UINT8 *gfx = c->xmm_res ? g_xmm_img : c->hv->ops->fpu_area(c->hv);   /* §xmm-res — 상주 중엔 C 를 안 부른다 */
-        if (c->xmm_res) __asm__ volatile("stmxcsr %0" : "=m"(mxcsr));      /* §xmm-res — 상주 중엔 레지스터가 정본 */
-        else            mxcsr = fx_r32(gfx, 24);
+    if (!xmm) {                                    /* MMX 는 SW 만 본다 — MXCSR · FXSAVE 이미지는 안 읽는다 (MMX 명령마다 도는 길) */
+        UINT16 sw;
         __asm__ __volatile__("fnstsw %0" : "=m"(sw));   /* §x87-always — x87 성분은 실리콘이 정본 */
-        if (!xmm) {
-            if (sw & 0x80u) { jit_xmm_spill_c(c, 2u); return JIT_X87CTL_BAIL; }   /* 보류 #MF: VM 이 낸다 */
-        } else {
-            if ((~mxcsr) & 0x1F80u) { jit_xmm_spill_c(c, 2u); return JIT_X87CTL_BAIL; }   /* 언마스크 → #XM 은 VM */
-        }
+        if (sw & 0x80u) { jit_xmm_spill_c(c, 2u); return JIT_X87CTL_BAIL; }   /* 보류 #MF: VM 이 낸다 */
+    } else {
+        UINT32 mxcsr;
+        if (c->xmm_res) __asm__ volatile("stmxcsr %0" : "=m"(mxcsr));      /* §xmm-res — 상주 중엔 레지스터가 정본 (C 를 안 부른다) */
+        else            mxcsr = fx_r32(c->hv->ops->fpu_area(c->hv), 24);
+        if ((~mxcsr) & 0x1F80u) { jit_xmm_spill_c(c, 2u); return JIT_X87CTL_BAIL; }   /* 언마스크 → #XM 은 VM */
     }
     return JIT_X87CTL_GO;
 }

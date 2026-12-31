@@ -56,7 +56,15 @@ else
         echo "make-machine-dir: $DIR exists and is not a machine folder (no .ini-stamp) — refusing to wipe it" >&2
         exit 1
     fi
-    rm -rf -- "$DIR"
+    # disks/ keeps the images this ini has: run-guest-images.sh makes them the master's again, writing only what differs (§disk-wear)
+    if [ -d "$DIR/disks" ] && [ ! -L "$DIR" ] && [ ! -L "$DIR/disks" ] && [ "$NO_DISKS" = 0 ]; then
+        rm -f -- "$STAMP"
+        find "$DIR" -mindepth 1 -maxdepth 1 ! -name disks -exec rm -rf -- {} +
+        keep=(); while IFS=$'\t' read -r n _; do keep+=(! -name "$n"); done < <(tools/config.py guest-images "$CONFIG_INI")
+        find "$DIR/disks" -mindepth 1 -maxdepth 1 "${keep[@]}" -exec rm -rf -- {} +
+    else
+        rm -rf -- "$DIR"
+    fi
 fi
 mkdir -p "$DIR"
 

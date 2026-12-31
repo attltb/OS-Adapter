@@ -68,6 +68,8 @@ static inline BOOLEAN hyb_thunk_countable(void)   /* abs32 로 짚을 수 있나
 void hyb_meter_add_run(UINT64 tsc);
 void hyb_meter_add_hdl(UINT64 tsc);
 void hyb_meter_add_cb(UINT64 tsc);
+extern BOOLEAN g_hyb_cb_time;   /* §fx-share — 장치 함수의 시간을 재나: [hyb-cb] 줄을 찍는 진단 판 (HYB_METER) 만.  판정은 안 쓰는데 접근마다 TSC 두 번이었다 (12-31) */
+void hyb_meter_note_simd(UINT64 tsc);   /* §simd-cost — kvm_simd_mmio 한 번 */
 void hyb_meter_note_slots(UINT64 tsc);  /* KVM 슬롯 다시 짜기 (진입 전) */     /* KVM_RUN ioctl 안 */
 void hyb_meter_add_halt(UINT64 tsc);    /* HLT 대기 (HV 파크 · JIT 파크) */
 void hyb_meter_add_xlate(UINT64 tsc);   /* JIT 번역 시간 */

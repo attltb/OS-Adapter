@@ -1,3 +1,4 @@
+#define _GNU_SOURCE          /* sched_setaffinity · environ */
 /*
  * ui_manager.c — OS Adapter Manager (ui_manager.h).
  *
@@ -31,6 +32,10 @@
 #include "ui/mgr_install.h"     /* §bm-install — «Install on This Computer» */
 #include "ui/mgr_files.h"       /* §machine-pkg — the file list */
 #include "ui/media_place.h"
+#include "guest/disk/disk_pool.h"
+#include "ui/ui.h"
+#include "host/cpu_pin.h"
+#include "host/runreg.h"          /* §multi — the machines that run now */
 #include "guest/disk/disk.h"     /* disk_image_busy_elsewhere — §pool-lock */
 #include "config/devcfg.h"
 #include "config/machine_order.h"   /* §mach-order */
@@ -51,6 +56,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/resource.h>
+#include <sched.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <poll.h>
@@ -68,6 +75,7 @@ typedef struct {
     UINT32 ram_mb;          /* [system] ram_mb, 0 = not set */
     char   board[24];       /* [system] machine ("" = not set — the product PII board) */
     BOOLEAN hidden;         /* not a GRUB entry (MACHINE.INI) */
+    BOOLEAN running;        /* §multi — in a window of its own now (run_poll) */
 } mgr_machine_t;
 
 typedef enum { ROW_MACHINE, ROW_NEW, ROW_INSTALL, ROW_SETTINGS, ROW_POWER } row_kind_t;
@@ -78,7 +86,7 @@ typedef enum {
     PG_LIST, PG_NAME, PG_SETUPTYPE, PG_OS, PG_MEDIA, PG_MEDIA_FILE,   /* §os-preset */
     PG_CLASS, PG_PARAVIRT, PG_RAM, PG_VIDEO, PG_SOUND, PG_YEAR, PG_DISK, PG_SIZE, PG_SIZETYPE, PG_DISKNAME, PG_PASS,
     PG_FREEDOS, PG_SUMMARY,
-    PG_MACHINE, PG_RENAME, PG_REMOVE, PG_CLONE,   /* the per-machine menu */
+    PG_MACHINE, PG_RENAME, PG_REMOVE, PG_CLONE, PG_TURNOFF, PG_OFFWAIT, PG_OFFASK, PG_CORES,   /* the per-machine menu */
     /* Settings (DESIGN-SETUP-LAYOUT §4.2): the user's own groups, then this computer's (§4.1) */
     PG_SETTINGS, PG_HK_CATS, PG_HK_LIST, PG_HK_KEY, PG_VCAP, PG_DISPLAY, PG_CLOCK, PG_PREF_PICK,
     PG_HOST, PG_HOST_PICK,
@@ -91,6 +99,7 @@ static BOOLEAN is_field_page(page_t p);
 static char   *field_buf(void);
 static void    go(page_t p);
 static void    go_back(void);
+static void    build_page(page_t p);
 static const char *settings_note(page_t p);
 static const char *wrap_note(const char *t, int w, int lines);
 enum { HS_MON1 = 1, HS_MON2, HS_AOUT, HS_VOL, HS_AIN, HS_LOGSPARE, HS_GPU, HS_CLOCK, HS_WIN };   /* This Computer Only rows */
@@ -128,6 +137,10 @@ static struct {
     BOOLEAN       dirty;
     char          status[400];      /* one line under the box (a refusal, "not yet", …) — wraps */
     BOOLEAN       status_info;      /* status is news, not a refusal (drawn white, not red) */
+    BOOLEAN       cores_ok;         /* §multi — «Start Anyway»: the user knows no core is free */
+    BOOLEAN       off_knows;        /* PG_TURNOFF — its OS turns itself off at the power button (ui_switcher.c moff_rows) */
+    UINT64        off_ms;           /* PG_OFFWAIT — when its power button was pressed */
+    UINT32        off_sec;
     BOOLEAN       launch_only;      /* §mgr-start — started with --start <machine>: the machine's power-off ends the program */
     enum { ACT_NONE, ACT_START, ACT_POWER, ACT_CREATE, ACT_SETTINGS } act;
     char          cur[64];                  /* the machine the per-machine menu is about (= mgr_machine_t.name) */
@@ -198,6 +211,10 @@ static int machine_cmp(const void *a, const void *b)
 /* §remote — the Manager on the host OS (the remote Manager · DESIGN-INSTALL-LAYOUT.md §번들):
  * OSA_REMOTE=1.  Power Off is Quit (this window, not the computer).  Start = the box runner (§box):
  * the machine runs in a window on this OS, with its own settings — after a check of its disks. */
+#include "host/seat.h"
+#include "ui/ui_switcher.h"
+/* §multi — machines run beside the Manager: in windows on a desktop, or taking turns on the screen (bare metal · host/seat.h) */
+static BOOLEAN multi(void) { const char *r = getenv("OSA_REMOTE"); return (r && atoi(r) > 0) || seat_on(); }
 static BOOLEAN remote(void) { const char *r = getenv("OSA_REMOTE"); return r && atoi(r) > 0; }
 
 /* §box — run a helper and read what it says.  Exit status, or -1. */
@@ -290,6 +307,30 @@ static void box_marks_clear(void)
     if (dir) closedir(dir);
 }
 
+/* §multi — the machine that was just started has them: its marks say its process, not ours */
+static void box_marks_give(long to)
+{
+#ifndef _WIN32
+    char rt[300], d[400];
+    box_rt(rt, sizeof rt);
+    snprintf(d, sizeof d, "%s/box", rt);
+    DIR *dir = opendir(d);
+    struct dirent *e;
+    while (dir && (e = readdir(dir))) {
+        char p[700];
+        long pid = 0;
+        if (e->d_name[0] == '.') continue;
+        snprintf(p, sizeof p, "%s/%s", d, e->d_name);
+        FILE *f = fopen(p, "r");
+        if (f) { if (fscanf(f, "%ld", &pid) != 1) pid = 0; fclose(f); }
+        if (pid == (long)getpid() && (f = fopen(p, "w"))) { fprintf(f, "%ld\n", to); fclose(f); }
+    }
+    if (dir) closedir(dir);
+#else
+    (void)to;
+#endif
+}
+
 /* §box — one passthrough disk: «pkexec osa-install open-disk» opens it as root (the administrator password —
  * polkit keeps it a few minutes) and sends the descriptor back over a socket of ours.  fd, or -1 (why). */
 static int box_get_disk(const char *tool, const char *dev, char *why, size_t cap)
@@ -370,6 +411,15 @@ static void box_lib_disks(const mgr_machine_t *m, char *list, size_t cap)
         return;
     }
 }
+/* §multi — a passthrough disk is one machine's at a time */
+static BOOLEAN disk_taken(const char *disk)
+{
+    char who[80];
+    if (!runreg_disk_user(disk, who, sizeof who)) return FALSE;
+    const char *n = strstr(disk, "PhysicalDrive");           /* Windows: as its Disk Management says it */
+    snprintf(mg.status, sizeof mg.status, "Not started: %s%.60s is in use by \"%.60s\".  Turn that machine off first.", n ? "Disk " : "", n ? n + 13 : disk, who);
+    return TRUE;
+}
 static BOOLEAN box_prepare(const mgr_machine_t *m)
 {
     mg.status_info = FALSE;
@@ -395,6 +445,7 @@ static BOOLEAN box_prepare(const mgr_machine_t *m)
             l = e ? e + 1 : NULL;
         }
         if (wrc != 0) { snprintf(mg.status, sizeof mg.status, "The disk check failed (osa-install box-check: %d).", wrc); return FALSE; }
+        for (int i = 0; i < wn; i++) if (disk_taken(wphys[i])) return FALSE;
         char wlist[4096] = "";
         for (int i = 0; i < wn; i++) {
             char ans[600];
@@ -443,6 +494,7 @@ static BOOLEAN box_prepare(const mgr_machine_t *m)
     /* §box: no disk of this computer but the machine's own — its passthrough disks, opened for it as root */
     char list[4096] = "";
     int fds[8];
+    for (int i = 0; i < nphys; i++) if (disk_taken(phys[i])) return FALSE;
     for (int i = 0; i < nphys; i++) {
         char why[600];
         fds[i] = box_get_disk(tool, phys[i], why, sizeof why);
@@ -469,6 +521,122 @@ static BOOLEAN box_prepare(const mgr_machine_t *m)
     return TRUE;
 }
 
+/* ---- §multi (2026-12-31 user · docs/host/DESIGN-MULTI-MACHINE.md) — machines run beside the Manager ------------------
+ * On a desktop OS Start opens the machine in a window of its own and the Manager stays; more than one may run.  Which ones
+ * run is the table in host/runreg.c.  Two machines never share a disk that is written: refused before the start, with who
+ * has it.  (--start <machine> is as before: this process becomes the machine.) */
+static void machine_dir(const char *name, char *out, size_t cap) { snprintf(out, cap, "%s/machines/%s", mg.install, name); }
+static BOOLEAN machine_runs(const char *name)
+{
+    char d[700];
+    if (!multi()) return FALSE;
+    machine_dir(name, d, sizeof d);
+    return runreg_state(d, NULL) == RUN_ON;
+}
+/* what changed since the last look: the list's heartbeats (§vm-beat), and a word about one that is gone */
+static void run_poll(void)
+{
+    BOOLEAN page = FALSE;
+    if (!multi()) return;
+    for (int i = 0; i < mg.n; i++) {
+        char d[700];
+        machine_dir(mg.m[i].name, d, sizeof d);
+        run_state_t st = runreg_state(d, NULL);
+        BOOLEAN on = st == RUN_ON;
+        if (on == mg.m[i].running) continue;
+        mg.m[i].running = on;
+        mg.dirty = TRUE;
+        if (!strcmp(mg.m[i].name, mg.cur)) page = TRUE;
+        if (!on && !strcmp(mg.m[i].name, mg.cur) && (mg.pg == PG_TURNOFF || mg.pg == PG_OFFWAIT || mg.pg == PG_OFFASK)) go_back();
+        serial_printf("[manager] '%a' %a\n", mg.m[i].name, on ? "runs" : st == RUN_DIED ? "is gone (a crash?)" : "is off");
+        if (on || (mg.pg != PG_LIST && mg.pg != PG_MACHINE)) continue;
+        mg.status_info = st != RUN_DIED;
+        if (st == RUN_DIED)
+            snprintf(mg.status, sizeof mg.status, "\"%.60s\" stopped because of an error in OS Adapter.  HOSTLOG.TXT in its folder has the details.", mg.m[i].name);
+        else snprintf(mg.status, sizeof mg.status, "\"%.60s\" is off.", mg.m[i].name);
+    }
+    if (page && mg.pg == PG_MACHINE) build_page(PG_MACHINE);
+}
+static void run_show(const char *name)                      /* its window to the front */
+{
+    char d[700];
+    uint32_t pid = 0;
+    machine_dir(name, d, sizeof d);
+    if (runreg_state(d, &pid) != RUN_ON) return;
+    if (seat_on()) { seat_go(pid); return; }
+#ifdef _WIN32
+    osa_win_let_front(pid);
+#endif
+    runreg_request(d, RUN_REQ_SHOW);
+}
+
+static UINT64 free_ram_mb(void)                             /* 0 = unknown */
+{
+#ifdef _WIN32
+    return osa_win_free_ram_mb();
+#else
+    char l[128];
+    unsigned long long kb = 0;
+    FILE *f = fopen("/proc/meminfo", "r");
+    while (f && fgets(l, sizeof l, f)) if (sscanf(l, "MemAvailable: %llu", &kb) == 1) break;
+    if (f) fclose(f);
+    return kb >> 10;
+#endif
+}
+/* a pool disk of this machine that a running machine writes to (one of its own runs, or shares it) */
+static BOOLEAN disk_in_use(const char *name, char *disk, size_t dcap, char *who, size_t wcap)
+{
+    BOOLEAN busy = FALSE;
+    who[0] = 0;
+    mgr_pool_disk_t *d = calloc(16, sizeof *d);
+    UINTN nd = d ? mgr_machine_pool_disks(mg.install, name, d, 16) : 0;
+    for (UINTN i = 0; i < nd && !busy; i++) {
+        char p[900];
+        snprintf(p, sizeof p, "%s/disks/%s", mg.install, d[i].name);
+        if (access(p, W_OK) != 0 || !disk_image_busy(p)) continue;   /* a read-only image is shared */
+        disk_pool_holder(p, who, wcap);
+        snprintf(disk, dcap, "%s", d[i].name);
+        busy = TRUE;
+    }
+    free(d);
+    return busy;
+}
+/* May it run beside the ones that do?  FALSE = mg.status says why.  Alone: nothing is asked. */
+static BOOLEAN run_fits(const mgr_machine_t *m)
+{
+    char disk[256], who[64], dir[700];
+    mg.status_info = FALSE;
+    machine_dir(m->name, dir, sizeof dir);
+    if (runreg_in_setup(dir)) {
+        snprintf(mg.status, sizeof mg.status, "\"%.60s\" was not started: its settings are open in the Manager.", m->name);
+        return FALSE;
+    }
+    for (int i = 0; runreg_any(1) && i < 30; i++) usleep(100000);   /* one resets: its disks are let go for a moment, not free */
+    if (disk_in_use(m->name, disk, sizeof disk, who, sizeof who)) {
+        snprintf(mg.status, sizeof mg.status, "\"%.60s\" was not started: its hard disk %.80s is in use by %s%.60s%s.  Turn that machine off first.",
+                 m->name, disk, who[0] ? "\"" : "", who[0] ? who : "another machine", who[0] ? "\"" : "");
+        return FALSE;
+    }
+    UINT64 mb = free_ram_mb();
+    if (mb && runreg_any(0) && mb < (UINT64)m->ram_mb + 256) {
+        snprintf(mg.status, sizeof mg.status, "\"%.60s\" was not started: it needs %u MB of memory and this computer has %u MB free.  Turn off a running machine first.",
+                 m->name, (unsigned)m->ram_mb, (unsigned)mb);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* §multi (2026-12-31 user) — said only when no core is left for one more: the machines that run have one each, and the last
+ * is this program's own work (drawing, sound).  Never a refusal. */
+static BOOLEAN no_core_left(char *out, size_t cap)
+{
+    const int run = runreg_machines(), cores = host_cores();
+    if (run < 1 || cores < 1 || run + 1 < cores) return FALSE;
+    snprintf(out, cap, "%d processor core%s, %d machine%s already running:\nno core is free for one more.  All of them can become slower.",
+             cores, cores == 1 ? "" : "s", run, run == 1 ? "" : "s");
+    return TRUE;
+}
+
 static void scan_machines(void)
 {
     char dir[600];
@@ -489,6 +657,7 @@ static void scan_machines(void)
             memcpy(m->name, e->d_name, strlen(e->d_name) + 1);
             read_machine_ini(p, m);
             m->hidden = mgr_machine_hidden(mg.install, m->name);
+            m->running = machine_runs(m->name);
         }
         closedir(d);
     }
@@ -560,7 +729,9 @@ static void draw_list(surface_t *s)
     static char info[MGR_MAX_MACHINES][64];
     ui_vmenu_screen_t sc;
     screen_base(&sc, "OS Adapter Manager",
-                mg.rows[mg.sel].kind == ROW_MACHINE ? "Enter = Start    → = Machine Menu    ↑↓ = Select    Shift+↑↓ = Move"
+                mg.rows[mg.sel].kind == ROW_MACHINE && mg.m[mg.rows[mg.sel].machine].running
+                                                    ? "Enter = Show    → = Machine Menu    ↑↓ = Select    Shift+↑↓ = Move"
+              : mg.rows[mg.sel].kind == ROW_MACHINE ? "Enter = Start    → = Machine Menu    ↑↓ = Select    Shift+↑↓ = Move"
                                                     : "Enter = Select    ↑↓ = Move");
     if (mg.n == 0) sc.note = "No machines yet.\nChoose New Machine to create the first one.";
     for (int i = 0; i < mg.nrows; i++) {
@@ -575,9 +746,10 @@ static void draw_list(surface_t *s)
             rows[i].info = info[r->machine];
             rows[i].more = TRUE;
             rows[i].icon = icon_of[ROW_MACHINE];
+            rows[i].beat = m->running;                /* §vm-beat */
         } else {
             rows[i].label = r->kind == ROW_NEW ? "New Machine" : r->kind == ROW_INSTALL ? "Install on This Computer" : r->kind == ROW_SETTINGS ? "Settings"
-                         : remote() ? "Quit" : "Power Off";
+                         : multi() && runreg_any(0) ? "Close Manager" : remote() ? "Quit" : "Power Off";
             rows[i].rule_before = r->kind == ROW_NEW && mg.n > 0;
             rows[i].icon = icon_of[r->kind];
             rows[i].soft = TRUE;                      /* the actions recede behind the machines */
@@ -666,11 +838,32 @@ static const char *page_question(page_t p)
     case PG_RENAME:  return "Rename";
     case PG_REMOVE:  return "Remove";
     case PG_CLONE:   return "Clone";
+    case PG_TURNOFF: return "Turn Off";
+    case PG_OFFWAIT: return "Turning Off";
+    case PG_OFFASK:  return "Turn Off";
+    case PG_CORES:   return "Start";
     case PG_HOST:    return "This Computer Only";
     case PG_SETTINGS: return "Settings";
     case PG_UPDATE:  return "OS Adapter Update";
     default:         return "";
     }
+}
+
+static const char *switcher_note(void)
+{
+    static char n[200];
+    char k[HOTKEY_STR_MAX];
+    hotkey_format_display(&pref_cfg_get()->hotkeys[HOTKEY_ACTION_SWITCHER], k, sizeof k);
+    snprintf(n, sizeof n, "Boots the machine.  This Manager stays open, and other\nmachines may run too.\n%s goes from one to another.", k);
+    return n;
+}
+
+static BOOLEAN off_known(void)
+{
+    char d[700];
+    uint32_t pid = 0;
+    machine_dir(mg.cur, d, sizeof d);
+    return runreg_state(d, &pid) == RUN_ON && runreg_button_known(pid) ? TRUE : FALSE;
 }
 
 static const char *page_note(page_t p)
@@ -705,13 +898,33 @@ static const char *page_note(page_t p)
     case PG_RENAME:  return "Its folder and its GRUB menu entry take the new name.";
     case PG_REMOVE:  return "Deletes its settings and snapshots.";
     case PG_CLONE:   return "A new machine: these settings, the same (shared) hard disks.";
+    case PG_TURNOFF: {                              /* what the row under the bar does */
+        const int v = mg.nopt ? mg.opt[mg.osel].val : 0;
+        return v == 1 && !mg.off_knows ? "Its operating system cannot shut itself down: what is not saved in it is lost."
+             : v == 2 ? "Presses its power button: its operating system shuts down by itself."
+             : v == 1 ? "Like pulling the plug: what the machine has not saved is lost." : "The machine keeps running.";
+    }
+    case PG_OFFWAIT: {
+        static char n[80];
+        snprintf(n, sizeof n, "Its power button was pressed.  %u s", mg.off_sec);
+        return n;
+    }
+    case PG_OFFASK:  return "It is still running: its operating system did not shut down.\nTurning it off now loses what is not saved there.";
+    case PG_CORES: {
+        static char n[200];
+        return no_core_left(n, sizeof n) ? n : "";
+    }
     case PG_MACHINE: {                              /* what the row under the bar does */
         int v = mg.nopt ? mg.opt[mg.osel].val : 0;
         BOOLEAN hid = mgr_machine_hidden(mg.install, mg.cur);
         switch (v) {
         case 1: return remote() ? "Runs the machine in a window on this computer.\n"
-                                  "Turning it off brings you back here."
+                                  "This Manager stays open; other machines may run too."
+                                : seat_on() ? switcher_note()
                                 : "Boots the machine.  Turning it off brings you back here.\n";
+        case 7: return remote() ? "Brings the machine's window to the front.\n" : "Shows the machine, as you left it.\n";
+        case 8: return "Shuts the machine down, or ends it at once.\n"
+                       "The next page asks first.";
         case 2: return "Opens the machine's own Setup.\n"
                        "Leaving Setup brings you back here.";
         case 3: return "Gives the machine a new name - its folder and its GRUB\n"
@@ -1114,7 +1327,7 @@ static void save_prefs(const char *what)
         mg.pc = *pref_cfg_get();                     /* back to what is stored */
     } else {
         mg.status_info = TRUE;
-        snprintf(mg.status, sizeof mg.status, "%s", what ? what : "Saved.  Machines use it from their next start.");
+        snprintf(mg.status, sizeof mg.status, "%s", what ? what : "Saved.  Running machines use it from now on, too.");
     }
 }
 
@@ -1228,12 +1441,15 @@ static const char *settings_note(page_t p)
     case PG_HK_LIST: {
         static char n[700];
         const char *h = o && o->val ? hotkey_actions[o->val - 1].help : "Back to the hotkey groups.";
-        snprintf(n, sizeof n, "%s\n\nA machine whose hotkey is (auto) uses this one.", wrap_note(h, 58, 3));
+        snprintf(n, sizeof n, "%s\n\n%s", wrap_note(h, 58, 3), o && o->val && hotkey_app_wide(o->val - 1)
+                 ? "The same key in every machine." : "A machine whose hotkey is (auto) uses this one.");
         return n;
     }
     case PG_HK_KEY:
-        return "Hold Ctrl or Alt (and Shift, if you like) and press a key.\n"
-               "Del = no hotkey (not for the menu's).  Esc = keep the one it has.";
+        return hotkey_never_none(mg.hkact) ? "Hold Ctrl or Alt (and Shift, if you like) and press a key.\n"
+                                             "Esc = keep the one it has.  This one cannot be turned off."
+                                           : "Hold Ctrl or Alt (and Shift, if you like) and press a key.\n"
+                                             "Del = no hotkey.  Esc = keep the one it has.";
     case PG_VCAP:
         return wrap_note(o && o->val ? vcap_rows[o->val - 1].help : "Back to Settings.", 58, 3);
     case PG_DISPLAY:
@@ -1246,7 +1462,7 @@ static const char *settings_note(page_t p)
                                   "(not set) = the computer's own clock as it is.";
     case PG_PREF_PICK:
         if (mg.prow == PR_TZ || mg.prow == PR_NET) return "Every machine uses it from its next start.";
-        return mg.prow == PR_DIM ? "Every machine uses it from its next start."
+        return mg.prow == PR_DIM ? "Every machine uses it, the running ones from now on."
                                  : wrap_note(vcap_rows[mg.prow].help, 58, 3);
     default:
         return "";
@@ -1287,6 +1503,11 @@ static void hk_field_text(char *out, UINTN cap)
 
 static void track_mods(UINT16 key, BOOLEAN down)
 {
+#ifndef _WIN32
+    static UINT32 seen;                                     /* §multi — Ctrl+Alt were let go of in the switcher */
+    const UINT32 n = ui_switcher_closed();
+    if (n != seen) { seen = n; mg.mods = 0; }
+#endif
     UINT8 m = 0;
     if (key == 0x1D || key == KBD_KEY_E0(0x1D)) m = HOTKEY_MOD_CTRL;
     else if (key == 0x38 || key == KBD_KEY_E0(0x38)) m = HOTKEY_MOD_ALT;
@@ -1303,9 +1524,9 @@ static void hk_key(UINT16 key)
     if (!mg.mods && key == 0x01) { go_back(); return; }                      /* Esc */
     hotkey_binding_t nb = { 0, 0 };
     if (!mg.mods && key == KBD_KEY_E0(0x53)) {                              /* Del = (none) */
-        if (mg.hkact == HOTKEY_ACTION_OPEN_MENU) {                          /* §11.14 — the way back to the host: never none */
+        if (hotkey_never_none(mg.hkact)) {                                  /* §11.14 — the way back to the host, and to the others */
             mg.status_info = FALSE;
-            snprintf(mg.status, sizeof mg.status, "The menu hotkey cannot be off - press another chord, or Esc.");
+            snprintf(mg.status, sizeof mg.status, "%s cannot be off - press another chord, or Esc.", hotkey_actions[mg.hkact].label);
             return;
         }
         mg.pc.hotkeys[mg.hkact] = nb;
@@ -1328,9 +1549,9 @@ static void hk_key(UINT16 key)
     int swapped = -1;
     for (int i = 0; i < HOTKEY_ACTION_COUNT; i++)
         if (i != mg.hkact && mg.pc.hotkeys[i].key && hotkey_same(&mg.pc.hotkeys[i], &nb)) {
-            if (i == HOTKEY_ACTION_OPEN_MENU && !old.key) {                 /* the menu would be left with none */
+            if (hotkey_never_none(i) && !old.key) {                         /* it would be left with none */
                 mg.status_info = FALSE;
-                snprintf(mg.status, sizeof mg.status, "That is the menu's hotkey - give the menu another one first.");
+                snprintf(mg.status, sizeof mg.status, "%s has that key - give it another one first.", hotkey_actions[i].label);
                 return;
             }
             mg.pc.hotkeys[i] = old;
@@ -1415,7 +1636,7 @@ static void settings_commit(const opt_t *o)
         else if (mg.prow == PR_DIM) mg.pc.pause_dim = (crt_strength_t)v;
         else ((UINT8 *)&mg.pc.vcap)[vcap_rows[mg.prow].off] = (UINT8)v;
         go_back();                                   /* the group page, rebuilt with the new value */
-        save_prefs(NULL);
+        save_prefs(mg.prow == PR_TZ || mg.prow == PR_NET ? "Saved.  Machines use it from their next start." : NULL);
         break;
     }
     default: break;
@@ -1523,11 +1744,17 @@ static const char *ins_note(page_t p)
     }
 }
 
+static struct { BOOLEAN out; char file[2700], name[64], armed[2700]; } xp;
 static void add_mach_opts(void)                            /* mi.mach, each with its box */
 {
     char l[96], a[24], info[48];
     for (int i = 0; mi.job == MI_IDLE && i < mi.nmach; i++) {
-        const mi_mach_t *m = &mi.mach[i];
+        mi_mach_t *m = &mi.mach[i];
+        char dk[256], who[64];
+        if (is_x_page(mg.pg) && xp.out && !m->why[0] && (machine_runs(m->name) || disk_in_use(m->name, dk, sizeof dk, who, sizeof who))) {
+            snprintf(m->why, sizeof m->why, machine_runs(m->name) ? "running" : "its disk is in use");     /* §multi */
+            m->pick = FALSE;
+        }
         UINT64 sz = m->own;
         for (int k = 0; k < m->ndisks; k++) sz += m->disk_bytes[k];
         snprintf(l, sizeof l, "[%c] %.60s", m->pick ? 'x' : ' ', m->name);
@@ -1746,7 +1973,6 @@ static void ins_commit(const opt_t *o)
 #define X_EXT ".osapkg"
 static void commit(void);
 static struct timespec x_over;                             /* when the last one ended */
-static struct { BOOLEAN out; char file[2700], name[64], armed[2700]; } xp;
 
 static int x_picked(void) { int n = ins_picked(); for (int i = 0; i < mi.nmedia; i++) n += mi.media[i].pick; return n; }
 static void x_refuse(const char *why) { mg.status_info = FALSE; snprintf(mg.status, sizeof mg.status, "%.390s", why); }
@@ -2179,6 +2405,18 @@ static void build_page(page_t p)
     }
     case PG_MACHINE: {
         BOOLEAN hid = mgr_machine_hidden(mg.install, mg.cur);
+        if (machine_runs(mg.cur)) {                         /* §multi — its folder is in use: the rest after it is off */
+            add_opt(remote() ? "Show Its Window" : "Go to It", NULL, FALSE, 7);
+            add_opt("Turn It Off", NULL, FALSE, 8);
+            add_opt("Change Its Settings (Setup)", "turn it off first", TRUE, 2);
+            add_opt("Rename It", "turn it off first", TRUE, 3);
+            add_opt("Make a Copy (Clone)", "turn it off first", TRUE, 6);
+            add_opt(hid ? "Show in the Boot Menu" : "Hide from the Boot Menu", "turn it off first", TRUE, 4);
+            add_opt("Remove This Machine", "turn it off first", TRUE, 5);
+            add_opt("Back to the Machine List", NULL, FALSE, 0);
+            cur = 7;
+            break;
+        }
         /* §mgr-wording (2026-11-19 user): say what each one does — no «...» */
         add_opt("Start This Machine", NULL, FALSE, 1);
         add_opt("Change Its Settings (Setup)", "board, devices, disks", FALSE, 2);
@@ -2191,6 +2429,27 @@ static void build_page(page_t p)
         cur = 1;
         break;
     }
+    case PG_TURNOFF:
+        mg.off_knows = off_known();
+        if (mg.off_knows) add_opt("Shut Down", NULL, FALSE, 2);
+        add_opt(mg.off_knows ? "Turn Off Now" : "Turn Off", NULL, FALSE, 1);
+        add_opt("Cancel", NULL, FALSE, 0);
+        cur = 0;
+        break;
+    case PG_OFFWAIT:
+        add_opt("Back", "it goes on shutting down", FALSE, 0);
+        cur = 0;
+        break;
+    case PG_OFFASK:
+        add_opt("Turn Off Now", NULL, FALSE, 1);
+        add_opt("Cancel", NULL, FALSE, 0);
+        cur = 0;
+        break;
+    case PG_CORES:
+        add_opt("Start Anyway", NULL, FALSE, 1);
+        add_opt("Cancel", NULL, FALSE, 0);
+        cur = 0;
+        break;
     case PG_REMOVE: {
         /* §pool-refs (DESIGN-INSTALL-LAYOUT.md §지우기) — its disks stay in the pool unless
          * asked; only the ones no other machine names can go with it. */
@@ -2264,6 +2523,30 @@ static void go(page_t p)
     mg.pg = p;
     mg.status[0] = 0;
     build_page(p);
+}
+
+static UINT64 off_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (UINT64)t.tv_sec * 1000 + (UINT64)t.tv_nsec / 1000000;
+}
+#define MGR_OFF_WAIT_MS 30000                                /* as the switcher's OFF_WAIT_MS */
+/* PG_OFFWAIT: the seconds · it does not know the button, or half a minute went by: ask again */
+static void off_wait_tick(void)
+{
+    if (mg.pg == PG_TURNOFF && off_known() != mg.off_knows) { build_page(mg.pg); mg.dirty = TRUE; return; }   /* it started (ended) its OS meanwhile */
+    if (mg.pg != PG_OFFWAIT) return;
+    char d[700];
+    uint32_t pid = 0;
+    run_prog_t p[32];
+    machine_dir(mg.cur, d, sizeof d);
+    if (runreg_state(d, &pid) != RUN_ON) return;            /* (run_poll goes back) */
+    BOOLEAN deaf = FALSE;
+    for (int i = 0, n = runreg_programs(p, 32); i < n; i++) if (p[i].pid == pid) deaf = p[i].button == 2;
+    const UINT64 dt = off_now() - mg.off_ms;
+    if (deaf || dt > MGR_OFF_WAIT_MS) { mg.pg = PG_OFFASK; build_page(mg.pg); mg.dirty = TRUE; return; }
+    if (dt / 1000 != mg.off_sec) { mg.off_sec = (UINT32)(dt / 1000); mg.dirty = TRUE; }
 }
 
 static void go_back(void)
@@ -2460,6 +2743,8 @@ static void commit(void)
     case PG_MACHINE:
         switch (o->val) {
         case 1: mg.act = ACT_START; break;
+        case 7: run_show(mg.cur); break;
+        case 8: go(PG_TURNOFF); break;
         case 2: mg.act = ACT_SETTINGS; break;
         case 3: snprintf(mg.nw.name, sizeof mg.nw.name, "%.40s", mg.cur); go(PG_RENAME); break;
         case 4:
@@ -2488,6 +2773,28 @@ static void commit(void)
         default: go_back(); break;
         }
         break;
+    case PG_TURNOFF: case PG_OFFASK: {
+        char d[700];
+        uint32_t pid = 0;
+        machine_dir(mg.cur, d, sizeof d);
+        if (mg.pg == PG_TURNOFF && o->val && off_known() != mg.off_knows) { build_page(mg.pg); break; }   /* the rows were for another state */
+        if (o->val == 2 && runreg_state(d, &pid) == RUN_ON && runreg_button(pid)) {
+            mg.off_ms = off_now(); mg.off_sec = 0;
+            mg.pg = PG_OFFWAIT;                     /* in this page's place: back = the machine's */
+            build_page(mg.pg);
+            break;
+        }
+        if (o->val == 1) runreg_request(d, RUN_REQ_OFF);
+        go_back();
+        break;
+    }
+    case PG_OFFWAIT: go_back(); break;
+    case PG_CORES: {
+        const BOOLEAN yes = o->val != 0;
+        go_back();
+        if (yes) { mg.cores_ok = TRUE; mg.act = ACT_START; }
+        break;
+    }
     case PG_RENAME:
         if (EFI_ERROR(mgr_rename(mg.install, mg.cur, mg.nw.name, err, sizeof err))) {
             snprintf(mg.status, sizeof mg.status, "%s", err[0] ? err : "Could not rename the machine.");
@@ -2767,7 +3074,8 @@ static void draw_wizard(surface_t *s)
                                           : mg.pg == PG_INS_SUM ? " - Summary" : "");
     else if (is_x_page(mg.pg))   snprintf(title, sizeof title, "%s%s", xp.out ? "Export Machines" : "Import Machines",
                                           mg.pg == PG_X_FILE ? (xp.out ? " - Folder" : " - File") : mg.pg == PG_X_MACH ? " - Machines" : mg.pg == PG_X_MEDIA ? " - Media" : mg.pg == PG_X_NAME ? " - Name" : "");
-    else if (mg.pg == PG_RENAME || mg.pg == PG_REMOVE || mg.pg == PG_CLONE)
+    else if (mg.pg == PG_RENAME || mg.pg == PG_REMOVE || mg.pg == PG_CLONE ||
+             (mg.pg >= PG_TURNOFF && mg.pg <= PG_CORES))
                                  snprintf(title, sizeof title, "%s - %s", page_question(mg.pg), mg.cur);
     else                         snprintf(title, sizeof title, "New Machine - %s", page_question(mg.pg));
     if (mg.pg == PG_SUMMARY) summary_lines(lines, &nl);
@@ -2790,11 +3098,12 @@ static void draw_wizard(surface_t *s)
       : mg.pg == PG_INS_RUN ? (mi.stopping ? "Keep the USB drive in" : "Keep the USB drive in    Enter = Cancel")
       : mg.pg == PG_INS_END ? "Enter = Select    ↑↓ = Move"
       : mg.pg == PG_INS_VOL || mg.pg == PG_INS_THERE || mg.pg == PG_INS_SUM ? "Enter = Select    ↑↓ = Move    Esc = Back"
+      : mg.pg == PG_HK_KEY && hotkey_never_none(mg.hkact) ? "Ctrl/Alt + a key = Set    Esc = Back"
       : mg.pg == PG_HK_KEY ? "Ctrl/Alt + a key = Set    Del = (none)    Esc = Back"
       : mg.pg == PG_HOST || mg.pg == PG_HK_LIST || mg.pg == PG_VCAP || mg.pg == PG_DISPLAY || mg.pg == PG_CLOCK
               ? "Enter = Change    ↑↓ = Move    Esc = Back"
       : mg.pg == PG_SETTINGS || mg.pg == PG_HK_CATS || mg.pg == PG_PREF_PICK
-     || mg.pg == PG_SUMMARY || mg.pg == PG_MACHINE || mg.pg == PG_REMOVE || mg.pg == PG_HOST_PICK || mg.pg == PG_UPDATE
+     || mg.pg == PG_SUMMARY || mg.pg == PG_MACHINE || mg.pg == PG_REMOVE || (mg.pg >= PG_TURNOFF && mg.pg <= PG_CORES) || mg.pg == PG_HOST_PICK || mg.pg == PG_UPDATE
               ? "Enter = Select    ↑↓ = Move    Esc = Back"
               : "Enter = Next    ↑↓ = Select    Esc = Back";
     ui_vmenu_screen_t sc;
@@ -2815,6 +3124,22 @@ static void draw_wizard(surface_t *s)
         sc.rows = rows;
         sc.nrows = mg.nopt;
         sc.sel = mg.osel;
+        /* the pages whose note tells about the row under the bar: what the other rows would say */
+        if (mg.pg == PG_MACHINE || mg.pg == PG_TURNOFF || mg.pg == PG_HOST || is_settings_page(mg.pg)) {
+            static char all[24][300];
+            static const char *ap[24];
+            const int at = mg.osel;
+            int n = 0;
+            for (mg.osel = 0; mg.osel < mg.nopt && n < 24; mg.osel++) {
+                if (mg.opt[mg.osel].off) continue;
+                snprintf(all[n], sizeof all[n], "%s", page_note(mg.pg));
+                ap[n] = all[n]; n++;
+            }
+            mg.osel = at;
+            sc.note = page_note(mg.pg);                 /* (its text may be in a buffer the others used) */
+            if (!sc.note[0]) sc.note = NULL;
+            sc.notes = ap; sc.nnotes = n;
+        }
     }
     ui_vmenu_draw(&mg.th, s, &sc, &mg.lay);
 }
@@ -3093,7 +3418,18 @@ UINT64 ui_manager_pointer_token(void)
     return ((UINT64)(UINT32)x << 32 | (UINT32)y) * 31 + 1;
 }
 
+static void handle_key(UINT16 key, BOOLEAN down, BOOLEAN shift);
+/* A key's own message is a refusal unless it says otherwise; one that says nothing leaves the line as it was (it turned
+ * red under a lone Ctrl). */
 void ui_manager_handle_key(UINT16 key, BOOLEAN down, BOOLEAN shift)
+{
+    static char was[sizeof mg.status];
+    const BOOLEAN info = mg.status_info;
+    memcpy(was, mg.status, sizeof was);
+    handle_key(key, down, shift);
+    if (info && !strcmp(was, mg.status)) mg.status_info = TRUE;
+}
+static void handle_key(UINT16 key, BOOLEAN down, BOOLEAN shift)
 {
     track_mods(key, down);
     if (ui_term_is_open() || key == 0x3A) {                         /* §mgr-term (CapsLock: it follows it while closed too) */
@@ -3239,6 +3575,241 @@ static void start_machine(const mgr_machine_t *m, BOOLEAN setup_only)
     host_reset_cold();             /* the same image swap a reboot uses; does not return */
 }
 
+/* §multi — the machine in a process of its own.  Its environment is made in ours (as start_machine does) and taken back
+ * after: a child of a program with many threads may do nothing but exec. */
+#ifndef _WIN32
+static long run_fork(char *const *envp)                     /* envp NULL = ours */
+{
+    int keep[8], nk = 0, pp[2];
+    const char *hd = getenv("KVM_HOST_DISKS");              /* the passthrough disks go along (box_prepare) — nothing else we have open */
+    for (const char *f = hd ? strstr(hd, ":fd=") : NULL; f && nk < 8; f = strstr(f + 4, ":fd=")) keep[nk++] = atoi(f + 4);
+    char *argv[] = { "/proc/self/exe", NULL };
+    if (pipe(pp)) return 0;
+    pid_t a = fork();
+    if (a == 0) {                                           /* twice: the machine is not our child, nothing to wait for */
+        pid_t b = fork();
+        if (b) { (void)!write(pp[1], &b, sizeof b); _exit(0); }
+        setsid();                                           /* the terminal's Ctrl+C ends the Manager, not the machines */
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        for (int fd = 3; fd < 4096; fd++) {
+            BOOLEAN mine = FALSE;
+            for (int k = 0; k < nk; k++) mine |= keep[k] == fd;
+            if (!mine) close(fd);
+        }
+        if (envp) {                                         /* bare metal: the CPUs and the scheduling a fresh program starts with, and the screen */
+            cpu_set_t cs;
+            struct sched_param sp = { 0 };
+            if (seat_supervisor_pid() > 0 && sched_getaffinity(seat_supervisor_pid(), sizeof cs, &cs) == 0) sched_setaffinity(0, sizeof cs, &cs);
+            sched_setscheduler(0, SCHED_OTHER, &sp);
+            setpriority(PRIO_PROCESS, 0, 0);
+            seat_spawn_child();
+            execve(argv[0], argv, envp);
+            _exit(127);
+        }
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(pp[1]);
+    pid_t pid = 0;
+    if (a > 0 && read(pp[0], &pid, sizeof pid) != (ssize_t)sizeof pid) pid = 0;
+    close(pp[0]);
+    if (a > 0) waitpid(a, NULL, 0);
+    return pid > 0 ? (long)pid : 0;
+}
+#endif
+static BOOLEAN run_machine(const mgr_machine_t *m)
+{
+    static const char *const vars[] = { "META_MOUNT", "OSA_POOL", "OSA_MACHINE", "OSA_MANAGER", "OSA_FROM_MANAGER", "OSA_MANAGER_META",
+                                        "OSA_SETUP_ONLY", "OSA_SETUP_NOVM", "OSA_RUN_TAG", "OSA_PIDFILE", "OSA_MACHINE_ENV", "REEXEC" };
+    enum { NV = sizeof vars / sizeof vars[0] };
+    char *old[NV], dir[700], disks[720], tag[128];
+    for (int i = 0; i < NV; i++) { const char *v = getenv(vars[i]); old[i] = v ? strdup(v) : NULL; }
+    machine_dir(m->name, dir, sizeof dir);
+    snprintf(disks, sizeof disks, "%s/disks", mg.install);
+    unsetenv("OSA_FROM_MANAGER"); unsetenv("OSA_MANAGER_META"); unsetenv("OSA_MANAGER");
+    unsetenv("OSA_SETUP_ONLY"); unsetenv("OSA_SETUP_NOVM");
+    setenv("META_MOUNT", dir, 1);
+    setenv("OSA_POOL", disks, 1);
+    setenv("OSA_MACHINE", m->name, 1);
+    setenv("REEXEC", "1", 1);                               /* no display warm-up in its POST (as when the Manager became the machine) */
+    if (getenv("OSA_RUN_TAG")) { snprintf(tag, sizeof tag, "%s-%.60s", getenv("OSA_RUN_TAG"), m->name); setenv("OSA_RUN_TAG", tag, 1); }   /* a harness's events: each its own */
+    unsetenv("OSA_PIDFILE");                                /* (the Manager's) */
+    unsetenv("OSA_MACHINE_ENV");
+    machine_env(dir);
+    fflush(NULL);
+#ifdef _WIN32
+    long pid = (long)osa_win_start_machine();
+#else
+    long pid = run_fork(NULL);
+#endif
+    if (pid) { runreg_add(dir, (uint32_t)pid); box_marks_give(pid); }
+    {   char v[1024]; const char *e = getenv("OSA_MACHINE_ENV");
+        snprintf(v, sizeof v, "%s", e ? e : "");
+        for (char *sv, *n = strtok_r(v, " ", &sv); n; n = strtok_r(NULL, " ", &sv)) unsetenv(n); }
+    for (int i = 0; i < NV; i++) { if (old[i]) setenv(vars[i], old[i], 1); else unsetenv(vars[i]); free(old[i]); }
+    box_marks_clear();                                      /* our copies of its disks: the machine has them now (failed: they go back) */
+    serial_printf("[manager] start '%a' in a window of its own — process %u\n", m->name, (UINT64)pid);
+    return pid != 0;
+}
+
+/* §multi on bare metal — `dir` (a machine's folder, or NULL = the Manager) in a process of its own that has the screen from
+ * its first moment.  Its environment is made aside: this may be a machine, with its own settings in the environment. */
+#ifndef _WIN32
+typedef struct { char **v; int n; } envl_t;
+static BOOLEAN env_has(const envl_t *e, const char *name, size_t len)
+{
+    for (int i = 0; i < e->n; i++) if (!strncmp(e->v[i], name, len) && e->v[i][len] == '=') return TRUE;
+    return FALSE;
+}
+static void env_put(envl_t *e, const char *name, const char *val)
+{
+    char *t = NULL;
+    if (asprintf(&t, "%s=%s", name, val) < 0) return;
+    e->v = realloc(e->v, (size_t)(e->n + 2) * sizeof *e->v);
+    e->v[e->n++] = t;
+    e->v[e->n] = NULL;
+}
+/* the names (and values) in a machine folder's OSAENV */
+static void env_file(const char *dir, envl_t *e)
+{
+    char p[760], line[512];
+    snprintf(p, sizeof p, "%s/OSAENV", dir);
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *eq = strchr(line, '=');
+        if (line[0] == '#' || !eq || eq == line) continue;
+        *eq = 0;
+        if (!strcmp(line, "PATH") || !strcmp(line, "HOME") || !strncmp(line, "LD_", 3) || !strncmp(line, "OSA_SEAT", 8)) continue;
+        if (!env_has(e, line, strlen(line))) env_put(e, line, eq + 1);
+    }
+    fclose(f);
+}
+static BOOLEAN run_beside(const char *name)
+{
+    static const char *const drop[] = { "META_MOUNT", "OSA_POOL", "OSA_MACHINE", "OSA_MANAGER", "OSA_FROM_MANAGER", "OSA_MANAGER_META",
+                                        "OSA_SETUP_ONLY", "OSA_SETUP_NOVM", "OSA_MACHINE_ENV", "REEXEC", "OSA_NOTICE", "OSA_MANAGER_GPU",
+                                        "OSA_MANAGER_PAGE", "OSA_MANAGER_LAST", "OSA_VIDCAP_RESUME" };
+    envl_t own = { 0 }, add = { 0 }, e = { 0 };
+    char dir[700], pool[720];
+    const char *self = getenv("OSA_MANAGER") ? NULL : getenv("OSA_MACHINE");
+    if (self) { machine_dir(self, dir, sizeof dir); env_file(dir, &own); }      /* what this machine set for itself */
+    if (name) { machine_dir(name, dir, sizeof dir); env_file(dir, &add); }
+    else      snprintf(dir, sizeof dir, "%s/manager", mg.install);
+    { extern void host_display_carry(void); host_display_carry(); }      /* §screen-keep — on the monitor that is in use */
+    for (char **v = environ; *v; v++) {
+        const size_t len = strcspn(*v, "=");
+        BOOLEAN skip = env_has(&own, *v, len);
+        for (unsigned i = 0; i < sizeof drop / sizeof drop[0]; i++) skip |= strlen(drop[i]) == len && !strncmp(*v, drop[i], len);
+        if (skip || !(*v)[len]) continue;
+        char nm[128];
+        snprintf(nm, sizeof nm, "%.*s", (int)(len < sizeof nm ? len : sizeof nm - 1), *v);
+        env_put(&e, nm, *v + len + 1);
+    }
+    for (int i = 0; i < add.n; i++) {                       /* (what the computer's own start set wins, as in machine_env) */
+        char *eq = strchr(add.v[i], '=');
+        const size_t len = (size_t)(eq - add.v[i]);
+        if (env_has(&e, add.v[i], len)) continue;
+        *eq = 0;
+        env_put(&e, add.v[i], eq + 1);
+        serial_printf("[manager] machine env: %a=%a\n", add.v[i], eq + 1);
+    }
+    env_put(&e, "META_MOUNT", dir);
+    if (name) {
+        snprintf(pool, sizeof pool, "%s/disks", mg.install);
+        env_put(&e, "OSA_POOL", pool);
+        env_put(&e, "OSA_MACHINE", name);
+        env_put(&e, "REEXEC", "1");                         /* the monitor is lit: no warm-up in its POST */
+    } else {
+        env_put(&e, "OSA_MANAGER", "1");
+        if (self) env_put(&e, "OSA_MANAGER_LAST", self);
+    }
+    fflush(NULL);
+    seat_spawn_before();
+    const long pid = run_fork(e.v);
+    if (pid) runreg_add(dir, (uint32_t)pid);
+    else seat_spawn_failed();
+    unsetenv("OSA_GPU_DEFERRED");                           /* (the first machine brings the GPU up; not the next one again) */
+    serial_printf("[manager] start '%a' beside the others — process %u\n", name ? name : "OS Adapter Manager", (UINT64)pid);
+    for (int k = 0; k < 3; k++) {
+        envl_t *x = k == 0 ? &own : k == 1 ? &add : &e;
+        for (int i = 0; i < x->n; i++) free(x->v[i]);
+        free(x->v);
+    }
+    return pid != 0;
+}
+/* the list, in a program that is not the Manager */
+static void borrow_list(void)
+{
+    if (ui_mode() == UI_MODE_MANAGER) { run_poll(); return; }
+    const char *i = getenv("OSA_INSTALL");
+    snprintf(mg.install, sizeof mg.install, "%s", i ? i : "");
+    scan_machines();
+}
+int ui_manager_off_machines(mgr_off_t *out, int cap)
+{
+    int n = 0;
+    borrow_list();
+    for (int i = 0; i < mg.n && n < cap; i++) {
+        const mgr_machine_t *m = &mg.m[i];
+        if (machine_runs(m->name)) continue;
+        snprintf(out[n].name, sizeof out[n].name, "%s", m->name);
+        if (m->ram_mb) snprintf(out[n].info, sizeof out[n].info, "%s  %4u MB", machine_class_label(m), (unsigned)m->ram_mb);
+        else           snprintf(out[n].info, sizeof out[n].info, "%s", machine_class_label(m));
+        n++;
+    }
+    return n;
+}
+int ui_manager_start_beside(const char *machine, BOOLEAN anyway, char *why, UINTN cap)
+{
+    char keep[sizeof mg.status];
+    const BOOLEAN info = mg.status_info;
+    int ok = MGR_START_NO;
+    memcpy(keep, mg.status, sizeof keep);
+    snprintf(mg.status, sizeof mg.status, "\"%.60s\" could not be started.", machine);
+    for (int i = 0; i < mg.n && !ok; i++)
+        if (!strcmp(mg.m[i].name, machine)) {
+            if (machine_runs(machine) || !run_fits(&mg.m[i])) break;
+            if (!anyway && no_core_left(why, cap)) ok = MGR_START_ASK;
+            else if (run_beside(machine)) ok = MGR_START_YES;
+            else break;
+        }
+    if (ok != MGR_START_ASK) snprintf(why, cap, "%s", ok ? "" : mg.status);
+    memcpy(mg.status, keep, sizeof keep);
+    mg.status_info = info;
+    return ok;
+}
+BOOLEAN ui_manager_open_beside(char *why, UINTN cap)
+{
+    const char *i = getenv("OSA_INSTALL");
+    if (ui_mode() != UI_MODE_MANAGER) snprintf(mg.install, sizeof mg.install, "%s", i ? i : "");
+    const BOOLEAN ok = run_beside(NULL);
+    snprintf(why, cap, "%s", ok ? "" : "The Manager could not be started.");
+    return ok;
+}
+#else
+int     ui_manager_off_machines(mgr_off_t *out, int cap) { (void)out; (void)cap; return 0; }
+int     ui_manager_start_beside(const char *machine, BOOLEAN anyway, char *why, UINTN cap) { (void)machine; (void)anyway; (void)why; (void)cap; return MGR_START_NO; }
+BOOLEAN ui_manager_open_beside(char *why, UINTN cap) { (void)why; (void)cap; return FALSE; }
+#endif
+void ui_manager_say(const char *say, BOOLEAN bad)
+{
+    run_poll();                                             /* (it would say «… is off» itself) */
+    if (say[0]) { snprintf(mg.status, sizeof mg.status, "%s", say); mg.status_info = !bad; }
+    mg.dirty = TRUE;
+}
+
+static void ask_cores(const char *name)
+{
+    mg.launch_only = FALSE;
+    snprintf(mg.cur, sizeof mg.cur, "%s", name);
+    go(PG_CORES);
+    mg.dirty = TRUE;
+}
+
 /* §create-busy — the worker makes it; here the seconds go up until it has ended (keys are refused meanwhile). */
 static void create_tick(void)
 {
@@ -3297,8 +3868,44 @@ void ui_manager_tick(void)
             const mgr_machine_t *bm = NULL;
             if (mg.pg == PG_MACHINE) { for (int i = 0; i < mg.n; i++) if (!strcmp(mg.m[i].name, mg.cur)) bm = &mg.m[i]; }
             else if (r->kind == ROW_MACHINE) bm = &mg.m[r->machine];
-            if (bm && !box_prepare(bm)) { mg.launch_only = FALSE; mg.dirty = TRUE; return; }   /* §mgr-start: the Manager, with why */
+            if (bm && machine_runs(bm->name)) {             /* §multi — its window instead */
+                run_show(bm->name);
+                mg.status[0] = 0;
+                mg.dirty = TRUE;
+                if (mg.launch_only) host_power_off();
+                return;
+            }
+            char cw[200];
+            const BOOLEAN anyway = mg.cores_ok, fits = !bm || run_fits(bm);
+            mg.cores_ok = FALSE;
+            if (bm && fits && !anyway && multi() && no_core_left(cw, sizeof cw)) { ask_cores(bm->name); return; }
+            if (bm && (!fits || !box_prepare(bm))) { mg.launch_only = FALSE; mg.dirty = TRUE; return; }   /* §mgr-start: the Manager, with why */
+            if (bm && !mg.launch_only) {
+                mg.status_info = run_machine(bm);
+                snprintf(mg.status, sizeof mg.status, mg.status_info ? "\"%.60s\" runs in its own window." : "\"%.60s\" could not be started.", bm->name);
+                run_poll();
+                mg.dirty = TRUE;
+                return;
+            }
         }
+#ifndef _WIN32
+        if (!settings && seat_on()) {                       /* §multi — bare metal: beside us, or back to it */
+            const char *nm = mg.pg == PG_MACHINE ? mg.cur : r->kind == ROW_MACHINE ? mg.m[r->machine].name : NULL;
+            char name[64], why[sizeof mg.status];
+            if (!nm) return;
+            snprintf(name, sizeof name, "%.63s", nm);
+            mg.status[0] = 0;
+            mg.dirty = TRUE;
+            if (machine_runs(name)) { run_show(name); return; }
+            const BOOLEAN anyway = mg.cores_ok;
+            mg.cores_ok = FALSE;
+            const int st = ui_manager_start_beside(name, anyway, why, sizeof why);
+            if (st == MGR_START_ASK) { ask_cores(name); return; }
+            if (st == MGR_START_NO) { mg.status_info = FALSE; snprintf(mg.status, sizeof mg.status, "%s", why); }
+            run_poll();
+            return;
+        }
+#endif
         if (mg.pg == PG_MACHINE) {                          /* from the machine menu: by name */
             for (int i = 0; i < mg.n; i++)
                 if (!strcmp(mg.m[i].name, mg.cur)) start_machine(&mg.m[i], settings);
@@ -3328,6 +3935,9 @@ void ui_manager_tick(void)
         UINT64 now = (UINT64)ts.tv_sec * 1000 + (UINT64)ts.tv_nsec / 1000000;
         if (now >= next_ms) {
             next_ms = now + 500;
+            run_poll();                                     /* §multi */
+            off_wait_tick();
+            runreg_busy(mg.act == ACT_CREATE || mg.pg == PG_X_RUN || mg.pg == PG_INS_RUN);     /* it writes something: not to be closed from the switcher */
             su_state_t st = su_state();
             if (mg.pg == PG_LIST && mg.act == ACT_NONE && !ui_term_is_open() && ui_term_offered()) {   /* §host-drivers — what osa-drivers could not load, once */
                 FILE *nf = fopen("/run/osa-drivers.note", "r");
@@ -3354,7 +3964,11 @@ void ui_manager_tick(void)
     }
     if (ui_term_tick()) mg.dirty = TRUE;                    /* closed: the page is whole again */
 drawn:
-    if (!mg.dirty) { ui_term_draw(&hypervisor_surface, FALSE); return; }
+    if (!mg.dirty) {
+        if (mg.pg == PG_LIST && !mg.launch_only && !ui_term_is_open()) ui_vmenu_beat(&hypervisor_surface);   /* §vm-beat */
+        ui_term_draw(&hypervisor_surface, FALSE);
+        return;
+    }
     mg.dirty = FALSE;
     draw();
 }

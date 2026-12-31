@@ -5,7 +5,9 @@
 
 #include "ui/ui_vmenu.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <math.h>
 
 BOOLEAN ui_vmenu_theme_init(ui_vmenu_theme_t *t, UINT32 w, UINT32 h, const char *wallpaper_png)
@@ -113,6 +115,12 @@ static BOOLEAN icon_ink(UINT8 icon, double u, double v)
         if (in_box(u, v, 0.5 - ST / 2, 0.16, 0.5 + ST / 2, 0.44)) return TRUE;
         if (in_box(u, v, 0.14, 0.38, 0.86, 0.38 + ST)) return TRUE;
         return in_box(u, v, 0.14, 0.16, 0.86, 0.86) && !in_box(u, v, 0.14 + ST, 0.16 + ST, 0.86 - ST, 0.86 - ST);
+    case UI_VMENU_ICON_WRENCH: {                    /* a wrench at 45 degrees: p along the shaft (the open jaw at +), q across */
+        const double p = ((u - 0.5) - (v - 0.5)) * 0.70710678, q = ((u - 0.5) + (v - 0.5)) * 0.70710678;
+        const double hx = 0.27, dh = sqrt((p - hx) * (p - hx) + q * q);
+        if (dh < 0.235 && !(p > hx - 0.06 && fabs(q) < 0.095)) return TRUE;
+        if (p > -0.42 && p < hx - 0.1 && fabs(q) < 0.085) return TRUE;
+        return sqrt((p + 0.42) * (p + 0.42) + q * q) < 0.085; }
     case UI_VMENU_ICON_UP:                          /* an arrow up */
         if (in_box(u, v, 0.5 - ST / 2, 0.24, 0.5 + ST / 2, 0.84)) return TRUE;
         return v >= 0.16 && v <= 0.46 && fabs(dx) <= v - 0.16 && fabs(dx) >= v - 0.16 - ST * 1.5;
@@ -144,6 +152,93 @@ static void draw_icon(const ui_vmenu_theme_t *t, surface_t *s, UINT8 icon, INT32
             }
     }
 }
+
+/* ---- §vm-beat — a running machine: a heartbeat goes by on its monitor --------------
+ *
+ * (2027-01-01 user: the grey «Running» beside the class read as one of the specs · of the ideas drawn, this one.)
+ * All lengths are in 1/32 of the icon box (= pixels at text scale 2, where it was chosen).  A straight line, one spike
+ * every BEAT_GAP: less than the screen's width (15.4), so the screen is never flat.  The stroke is as wide on the slopes as
+ * on the flat — the distance to the line, not its height, decides — and its edges are smooth: no steps. */
+#define BEAT_GAP    14.0
+#define BEAT_MS     909.0                           /* one gap: 66 a minute */
+#define BEAT_STROKE 2.2
+#define BEAT_MAX    32                              /* rows */
+static struct { surface_t *s; int n; INT32 box; UINT32 rgb; UINT64 ms; struct { INT32 x, y; UINT32 *under; } at[BEAT_MAX]; } bt;
+
+static UINT64 beat_now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (UINT64)ts.tv_sec * 1000 + (UINT64)ts.tv_nsec / 1000000;
+}
+
+/* the monitor's inside (icon_ink's hole) in the box, 0..1 */
+#define BEAT_IN(v) (0.5 + ((v) - 0.5) * ICON_SCALE)
+static double beat_cover(INT32 i, double a, double b)
+{
+    const double lo = i > a ? i : a, hi = i + 1 < b ? i + 1 : b;
+    return hi > lo ? hi - lo : 0;
+}
+
+static void beat_paint(int which, UINT64 ms)
+{
+    surface_t *s = bt.s;
+    const INT32 n = bt.box;
+    const double u = n / 32.0, x0 = BEAT_IN(0.10 + ST) * n, x1 = BEAT_IN(0.90 - ST) * n, y0 = BEAT_IN(0.14 + ST) * n, y1 = BEAT_IN(0.68 - ST) * n;
+    const double w = BEAT_STROKE * u < 1.2 ? 1.2 : BEAT_STROKE * u, gap = BEAT_GAP * u, mid = 15.6 * u, base = 14.5 * u;
+    const double px[6] = { -4.0 * n, mid - 3.6 * u, mid - 1.2 * u, mid + 1.68 * u, mid + 3.6 * u, 4.0 * n };
+    const double py[6] = { base, base, y0 + w / 2 + 0.55 * u, y1 - w / 2 - 0.2 * u, base, base };
+    const double left = mid - gap / 2, go = fmod((double)ms, BEAT_MS) / BEAT_MS * gap;
+    for (INT32 j = (INT32)y0; j < y1; j++)
+        for (INT32 i = (INT32)x0; i < x1; i++) {
+            const INT32 sx = bt.at[which].x + i, sy = bt.at[which].y + j;
+            if (sx < 0 || sy < 0 || sx >= (INT32)s->w || sy >= (INT32)s->h) continue;
+            const double in = beat_cover(i, x0, x1) * beat_cover(j, y0, y1);
+            const double x = left + fmod(i + 0.5 + go - left + gap, gap), y = j + 0.5;
+            double d = 1e9;
+            for (int e = 0; e < 5; e++) {                       /* how far the line is */
+                const double dx = px[e + 1] - px[e], dy = py[e + 1] - py[e];
+                double q = ((x - px[e]) * dx + (y - py[e]) * dy) / (dx * dx + dy * dy);
+                q = q < 0 ? 0 : q > 1 ? 1 : q;
+                const double r = hypot(x - px[e] - q * dx, y - py[e] - q * dy);
+                if (r < d) d = r;
+            }
+            double l = w / 2 + 0.5 - d;
+            l = (l < 0 ? 0 : l > 1 ? 1 : l) * in;
+            s->pixels[(size_t)sy * s->stride + (size_t)sx] = bt.at[which].under[j * n + i];
+            ui_gfx_blend_rect(s, sx, sy, 1, 1, 0x080E16u, (UINT32)(140 * in));      /* a dark screen, on the selection bar too */
+            if (l > 0) ui_gfx_blend_rect(s, sx, sy, 1, 1, bt.rgb, (UINT32)(255 * l + 0.5));
+        }
+    surface_dirty_mark_rect(s, (UINT32)(bt.at[which].x < 0 ? 0 : bt.at[which].x), (UINT32)(bt.at[which].y < 0 ? 0 : bt.at[which].y), (UINT32)n, (UINT32)n);
+}
+
+/* the icon at (x, y) was just drawn on s: keep what is under its screen, and the first picture */
+static void beat_add(const ui_vmenu_theme_t *t, surface_t *s, INT32 x, INT32 y)
+{
+    const INT32 n = 16 * (INT32)t->k;
+    if (bt.n >= BEAT_MAX) return;
+    if (bt.box != n) { for (int i = 0; i < BEAT_MAX; i++) { free(bt.at[i].under); bt.at[i].under = NULL; } bt.box = n; bt.n = 0; }
+    if (!bt.at[bt.n].under && !(bt.at[bt.n].under = malloc((size_t)n * (size_t)n * 4))) return;
+    if (!bt.n) bt.ms = beat_now();                              /* one page's all beat together */
+    bt.s = s; bt.rgb = t->pal.title;
+    bt.at[bt.n].x = x; bt.at[bt.n].y = y;
+    for (INT32 j = 0; j < n; j++)
+        for (INT32 i = 0; i < n; i++)
+            bt.at[bt.n].under[j * n + i] = x + i >= 0 && y + j >= 0 && x + i < (INT32)s->w && y + j < (INT32)s->h
+                                         ? s->pixels[(size_t)(y + j) * s->stride + (size_t)(x + i)] : 0;
+    beat_paint(bt.n++, bt.ms);
+}
+
+void ui_vmenu_beat(surface_t *s)
+{
+    if (!bt.n || bt.s != s) return;
+    const UINT64 now = beat_now();
+    if (now - bt.ms < 16) return;
+    bt.ms = now;
+    for (int i = 0; i < bt.n; i++) beat_paint(i, now);
+}
+
+void ui_vmenu_icon(const ui_vmenu_theme_t *t, surface_t *s, UINT8 icon, INT32 x, INT32 y, UINT32 rgb) { draw_icon(t, s, icon, x, y, rgb, 120); }
 
 /* ---- text that fits (§vmenu-fit, 2026-11-24) ---------------------------------------
  * The box is 64 columns (less on a small screen) and the text inside used to be wrapped by
@@ -239,6 +334,7 @@ void ui_vmenu_draw(const ui_vmenu_theme_t *t, surface_t *s, const ui_vmenu_scree
     ui_vmenu_layout_t dummy;
     if (!lay) lay = &dummy;
     memset(lay, 0, sizeof *lay);
+    if (bt.s == s) bt.n = 0;               /* §vm-beat: a new picture of this screen */
 
     BOOLEAN icons = FALSE;                 /* any row with an icon: every label moves past the column */
     for (int i = 0; i < sc->nrows && i < UI_VMENU_MAX_ROWS; i++) if (sc->rows[i].icon) icons = TRUE;
@@ -248,6 +344,12 @@ void ui_vmenu_draw(const ui_vmenu_theme_t *t, surface_t *s, const ui_vmenu_scree
     const UINT32 textw = (UINT32)(bw - 4 * cw);
     static char note_l[FIT_MAX_LINES][FIT_LINE], body_l[FIT_MAX_LINES][FIT_LINE];
     int nnote = wrap_text(sc->note, textw, t->k, note_l, FIT_MAX_LINES);
+    int hnote = nnote;                     /* the rows kept for it */
+    for (int i = 0; i < sc->nnotes; i++) {
+        static char tmp[FIT_MAX_LINES][FIT_LINE];
+        const int n = wrap_text(sc->notes[i], textw, t->k, tmp, FIT_MAX_LINES);
+        if (n > hnote) hnote = n;
+    }
     int nbody = 0;
     for (int i = 0; i < sc->nlines && nbody < FIT_MAX_LINES; i++) {
         int got = wrap_text(sc->lines[i] && sc->lines[i][0] ? sc->lines[i] : " ", textw, t->k,
@@ -255,7 +357,7 @@ void ui_vmenu_draw(const ui_vmenu_theme_t *t, surface_t *s, const ui_vmenu_scree
         nbody += got ? got : 0;
     }
     int nrows = sc->nrows > UI_VMENU_MAX_ROWS ? UI_VMENU_MAX_ROWS : sc->nrows;
-    INT32 body = (nnote ? nnote + 1 : 0) + (nbody ? nbody + 1 : 0);
+    INT32 body = (hnote ? hnote + 1 : 0) + (nbody ? nbody + 1 : 0);
     /* Rows that do not fit between the title and the hint · footer scroll: a window
      * [first, last] that holds the selection, ↑ / ↓ at the right where rows are hidden. */
     #define ROW_H(i, top) (1 + ((i) != (top) && (sc->rows[i].gap_before || sc->rows[i].rule_before) ? 1 : 0))
@@ -300,10 +402,8 @@ void ui_vmenu_draw(const ui_vmenu_theme_t *t, surface_t *s, const ui_vmenu_scree
     ui_gfx_blend_rect(s, bx + cw, by + 2 * ch - ch / 4, bw - 2 * cw, k, p->frame, 120);
 
     INT32 x = bx + 2 * cw, y = by + 2 * ch + ch / 4;
-    if (nnote) {
-        for (int i = 0; i < nnote; i++, y += ch) text(t, s, x, y, note_l[i], p->dim);
-        y += ch;
-    }
+    for (int i = 0; i < nnote; i++) text(t, s, x, y + i * ch, note_l[i], p->dim);
+    if (hnote) y += (hnote + 1) * ch;
     for (int i = 0; i < nbody; i++, y += ch) text(t, s, x, y, body_l[i], p->text);
     if (nbody) y += ch;
 
@@ -343,6 +443,7 @@ void ui_vmenu_draw(const ui_vmenu_theme_t *t, surface_t *s, const ui_vmenu_scree
             INT32 lx = x;
             if (icons) {                           /* the icon column: two cells, the glyph centred */
                 if (r->icon) draw_icon(t, s, r->icon, x, y, fg, soft ? 80 : 160);
+                if (r->beat && r->icon == UI_VMENU_ICON_MACHINE) beat_add(t, s, x, y);
                 lx += 3 * cw;
             }
             /* the info right-aligned, then the label in what is left (cut with «…») */

@@ -149,4 +149,7 @@ void irqev_dump_file_path(const char *path)
 
 void irqev_dump_file(void) { irqev_dump_file_path("/IRQEV.BIN"); }
 
+#else
+#include "guest/debug/irqev.h"
+UINT64 g_irqev_inj;
 #endif /* DEBUG_MODE >= 1 && DEBUG_IRQEV */

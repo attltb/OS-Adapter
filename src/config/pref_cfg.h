@@ -34,6 +34,10 @@ void              pref_cfg_set_defaults(pref_cfg_t *c);
 /* The user's values (loaded on first use; factory values when there is no file). */
 const pref_cfg_t *pref_cfg_get(void);
 
+/* §multi — the Manager is open next to running machines: TRUE = it saved something since the last call, and pref_cfg_get() has it
+ * now.  UI thread, every tick (no file is touched until then). */
+BOOLEAN           pref_cfg_poll(void);
+
 /* Write c as the file and make it current.  EFI_NOT_FOUND = no install folder;
  * EFI_ACCESS_DENIED = could not write (read-only volume). */
 EFI_STATUS        pref_cfg_save(const pref_cfg_t *c);

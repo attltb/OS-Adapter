@@ -13,5 +13,6 @@ What is on this disk
   CWSDPMI.EXE   (c) Charles W Sandmann (CWSDPMI.TXT). You have the right
                 to receive its source code and updates:
                 http://sandmann.dotster.com/cwsdpmi/
-  KERNEL.SYS, COMMAND.COM   FreeDOS 1.4, GNU GPL version 2 or later
-                source: https://www.freedos.org/download/
+  KERNEL.SYS, COMMAND.COM   FreeDOS 1.4 (kernel 2043, FreeCOM 0.86a),
+                GNU GPL version 2 (COPYING.TXT). Source: beside this disk
+                on the page it came from, and https://www.freedos.org

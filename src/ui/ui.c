@@ -15,6 +15,8 @@
 #include "ui/ui.h"
 #include "ui/ui_boot.h"
 #include "ui/ui_draw.h"
+#include "config/pref_cfg.h"
+#include "render/compositor.h"
 #include "ui/ui_toast.h"
 #include "ui/ui_modal.h"
 #include "ui/ui_overlay.h"
@@ -1356,35 +1358,18 @@ static void invoke_screen_capture(void)
         return;
     }
 
-    /* 실패 분기 — 사용자에게 원인 + 자유 공간 알림.  ENOSPC 경로는
-     * design doc 의 "Couldn't save screenshot.  Partition has N MB free." */
-    char body[96];
-    UINTN i = 0;
-    const char *reason;
+    /* 실패 분기 — 원인.  빈 공간은 쓰지 못했을 때만 (다른 까닭에 붙이면 «가득 찼다» 로 읽힌다 — 2026-12-31 사용자). */
+    char body[120];
     switch (st) {
-    case EFI_NOT_READY:
-        reason = "Metadata partition is not mounted."; break;
-    case EFI_VOLUME_FULL:
-        reason = "All 1000 SHOT###.PNG slots are in use."; break;
-    case EFI_OUT_OF_RESOURCES:
-        reason = "PNG encoder ran out of memory."; break;
-    case EFI_INVALID_PARAMETER:
-        reason = "Active surface is empty."; break;
-    case EFI_DEVICE_ERROR:
+    case EFI_NOT_READY:         snprintf(body, sizeof body, "The machine's folder is not there."); break;
+    case EFI_VOLUME_FULL:       snprintf(body, sizeof body, "All 1000 SHOT###.PNG names are in use.  Delete some screenshots first."); break;
+    case EFI_OUT_OF_RESOURCES:  snprintf(body, sizeof body, "Not enough memory to make the picture file."); break;
+    case EFI_INVALID_PARAMETER: snprintf(body, sizeof body, "There is no picture on the screen."); break;
     default:
-        reason = "Couldn't write to the metadata partition."; break;
+        snprintf(body, sizeof body, "The picture could not be written.  The disk has %llu MB free.",
+                 (unsigned long long)(meta_free_bytes() / (1024ULL * 1024ULL)));
+        break;
     }
-    while (reason[i] && i + 1 < sizeof(body)) { body[i] = reason[i]; i++; }
-    if (i + 1 < sizeof(body)) body[i++] = ' ';
-
-    /* "X MB free" 부분. */
-    UINT64 free_mb = meta_free_bytes() / (1024ULL * 1024ULL);
-    const char *part = "Partition has ";
-    for (UINTN k = 0; part[k] && i + 1 < sizeof(body); k++) body[i++] = part[k];
-    format_uint(body, sizeof(body), &i, free_mb);
-    const char *suffix = " MB free.";
-    for (UINTN k = 0; suffix[k] && i + 1 < sizeof(body); k++) body[i++] = suffix[k];
-    body[i] = 0;
 
     /* Standalone (take_shot hotkey) trigger: the user binding fires only in
      * RUNNING / PAUSED_NO_UI (input_router dispatch_user), and in those modes
@@ -2837,6 +2822,7 @@ void ui_tick(void)
      * 있든(콘솔에 들어가 있어도) 흘러나오는 로그를 놓치지 않게. */
     meta_log_autoflush_poll();
     usb_auto_ui_tick();
+    if (pref_cfg_poll()) compositor_set_pause_dim(pref_cfg_get()->pause_dim);     /* §multi — changed in the Manager meanwhile */
     com_pass_ui_tick();
     glidept_ui_tick();
     host_disk_hotplug_ui_tick();            /* §usb-live — the volume list follows the disks that came and went */

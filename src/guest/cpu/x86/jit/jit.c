@@ -2445,6 +2445,9 @@ UINT64 jit_pace_rep_cap(jit_cpu_t *c, UINT32 ev, UINT32 extra_ns, UINT32 extra_c
     /* ★§xcount — 정확 계수가 무장된 판(JIT_RECORD/REPLAY · 예산 · TRAP gcount)에서는 자르지 않는다.  REP 는 조각마다 명령
      *   하나로 세는데 예산은 벽시계에서 오므로, 자르면 벽시계가 gcount 에 섞여 재생이 갈린다 (실측 2026-11-08: POST 의
      *   `rep stos` 에서 gcount 3908 부터 갈림).  대가 = 그런 판에서 큰 REP 하나만큼 마감이 늦을 수 있다. */
+#ifdef _WIN32
+    if (g_gt_hyb) { extern INT64 osa_wheel_watch(void); (void)osa_wheel_watch(); }   /* §wheel-vcpu — a long REP (LFB) passes here once a page */
+#endif
     if (!jit_pace_paced() || g_xcount_on) return cx;
     /* ★`again` 의 되돌기마다 런 헬퍼가 먼저 불린다 — 장치가 런을 사양해 원소 경로로 가는 REP(Cirrus BIOS 의 `rep stosw`)
      *   는 원소를 낸 코드의 직행 썽크가 청구해 C 를 안 거친다.  그래서 «여기» 서 바닥을 보고 초인종을 세운다: 이번 원소 뒤의

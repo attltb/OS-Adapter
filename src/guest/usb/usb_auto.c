@@ -15,12 +15,22 @@
  * that is a floppy or a CD in the guest already.  «In use» is looked at when the disk would go in; a disk found in use
  * then stays until it is plugged in again or given in the menu — ejecting an image must not make its stick jump into
  * the guest before the next image can be picked.
+ *
+ * §multi-usb — several machines on one computer (bare metal; docs/host/DESIGN-MULTI-MACHINE.md §5.2):
+ *   · the machine on the screen comes first; when it does not want the device, the one used last of those that do gets it at
+ *     once, and the screen says so.  In front of the Manager nothing moves: a stick is wanted there.
+ *   · only the machine on the screen decides about a device it has not met.  To the others it is one that was there already.
+ *   · what a machine has stays with it when another one comes to the front.
+ * Each machine writes what it wants into the table of the running ones (tell_tick) and reads the others' there (my_turn).
  */
+#include "host/runreg.h"
+#include "host/seat.h"
 #include "guest/usb/usb_auto.h"
 #include "guest/usb/usb_ports.h"
 #include "guest/disk/disk_internal.h"
 #include "guest/disk/topology.h"
 #include "guest/usb/usb_host.h"
+#include "guest/port/com.h"
 #include "guest/port/com_pass.h"
 #include "fs/meta.h"
 #include "tools/serial.h"
@@ -143,6 +153,7 @@ static void load_locked(void)
 
 static const usb_auto_at_t *g_at;                     /* usb_ports.c's: what each (auto) port has · [].dev changes under g_mtx */
 static void devs_tick(void);
+static void tell_tick(void);
 
 void usb_auto_start(const usb_auto_at_t *at)
 {
@@ -155,6 +166,7 @@ void usb_auto_start(const usb_auto_at_t *at)
 void usb_auto_ui_tick(void)
 {
     devs_tick();
+    tell_tick();
     if (!__atomic_load_n(&g_dirty, __ATOMIC_RELAXED)) return;
     pthread_mutex_lock(&g_mtx);
     const size_t cap = 256 + (size_t)g_nrec * (sizeof(rec_t) + 32);
@@ -194,6 +206,36 @@ static BOOLEAN autos_work(void)
 #endif
 }
 
+static UINT64 key_of(const char *a, const char *b)
+{
+    UINT64 h = 0xCBF29CE484222325ull;
+    for (; *a; a++) h = (h ^ (UINT8)*a) * 0x100000001B3ull;
+    h = (h ^ '|') * 0x100000001B3ull;
+    for (; *b; b++) h = (h ^ (UINT8)*b) * 0x100000001B3ull;
+    return h ? h : 1;
+}
+static UINT64 disk_key(host_disk_t *hd)
+{
+    char id[120];
+    const char *p = host_disk_blockdev_path(hd);
+    id_of(hd, id);
+    return key_of(p ? p : "", id);
+}
+static UINT64 dev_run_key(const usbdev_info_t *u) { return key_of(u->path, u->id); }
+static UINT64 com_key(const char *path)           { return key_of("com", path); }
+static int disk_turn(host_disk_t *hd, char *who, int cap)         { return seat_on() ? runreg_usb_turn(disk_key(hd), 0, who, cap) : RUN_TURN_YES; }
+static int dev_turn(const usbdev_info_t *u, char *who, int cap)   { return seat_on() ? runreg_usb_turn(dev_run_key(u), u->serial ? com_key(u->path) : 0, who, cap) : RUN_TURN_YES; }
+
+BOOLEAN usb_auto_said_in_front(const char *name)
+{
+    const char *m = getenv("OSA_MACHINE");
+    char msg[160];
+    if (seat_mine()) return FALSE;
+    snprintf(msg, sizeof msg, "%.60s -> %.60s", name, m ? m : "another machine");
+    runreg_tell(runreg_front(), msg, 0, 0);
+    return TRUE;
+}
+
 /* ---- the rule --------------------------------------------------------- */
 
 static BOOLEAN candidate(const host_disk_t *hd)
@@ -218,12 +260,19 @@ static BOOLEAN named(const host_disk_t *hd)
     return hd->usb_dev[0] && port_names(hd->usb_dev) >= 0;
 }
 
-static BOOLEAN in_use(host_disk_t *hd, char *why, UINTN cap)
+enum { USE_NO = 0, USE_HERE, USE_MACHINE };
+static int in_use(host_disk_t *hd, char *why, UINTN cap)
 {
-    if (host_disk_host_in_use(hd, why, cap)) return TRUE;
-    if (!host_disk_files_open(hd)) return FALSE;
+    char who[64];
+    if (disk_turn(hd, who, sizeof who) == RUN_TURN_HELD) { snprintf(why, cap, "\"%s\" is using it", who); return USE_MACHINE; }
+    if (host_disk_host_in_use(hd, why, cap)) return USE_HERE;
+    if (!host_disk_files_open(hd)) {
+        if (runreg_claim_disk(host_disk_blockdev_path(hd))) return USE_NO;      /* §multi */
+        snprintf(why, cap, "another running machine has it");
+        return USE_MACHINE;
+    }
     snprintf(why, cap, "a file on it is open (an image in a drive?)");
-    return TRUE;
+    return USE_HERE;
 }
 
 /* ---- the devices that are no disk ------------------------------------- */
@@ -261,13 +310,15 @@ static BOOLEAN to_com(const usbdev_info_t *u) { return u->serial && (com_pass_ha
 
 BOOLEAN usb_auto_com_may(const char *path)
 {
-    if (!usb_host_gen()) return TRUE;                 /* a machine without USB: nobody else wants it */
+    const BOOLEAN have = com_pass_of(path, NULL) >= 0;
+    if (!usb_host_gen()) return have || seat_mine();  /* a machine without USB: nothing else in it wants it */
     BOOLEAN may = FALSE;
     pthread_mutex_lock(&g_mtx);
     for (int k = 0; k < g_ndev; k++) {                /* not met yet: a moment later */
         const dev_t_ *d = &g_dev[k];
         if (d->away || strcmp(d->u.path, path)) continue;
-        may = d->port < 0 && port_names(d->u.id) < 0 && (d->removed || dev_state(d->u.id, NULL) == GIVEN);
+        may = d->port < 0 && port_names(d->u.id) < 0 && (d->removed || dev_state(d->u.id, NULL) == GIVEN)
+           && (have || dev_turn(&d->u, NULL, 0) == RUN_TURN_YES);
     }
     pthread_mutex_unlock(&g_mtx);
     return may;
@@ -361,13 +412,17 @@ static void devs_read(BOOLEAN say)                    /* UI thread: takes in the
         const BOOLEAN com = to_com(&d.u);
         const UINT8 was = dev_state(d.u.id, NULL);
         if (was && !(com && was == TOLD)) continue;                         /* TOLD = nobody decided: it has a place now */
+        if (!seat_mine() && !as[0]) continue;                               /* §multi-usb: the machine on the screen decides */
+        const BOOLEAN held = dev_turn(&d.u, NULL, 0) == RUN_TURN_HELD;
         char id[120];
         dev_key(d.u.id, id);
-        const UINT8 st = as[0] || com ? GIVEN : TOLD;                              /* given: the same thing as another product, firmware in */
+        const UINT8 st = as[0] || (com && !held) ? GIVEN : TOLD;                          /* given: the same thing as another product, firmware in */
+        if (st == was) continue;
+        change = TRUE;
         pthread_mutex_unlock(&g_mtx);
         remember_id(id, d.u.name, st, d.port + 1);
         pthread_mutex_lock(&g_mtx);
-        if (st == TOLD && live) snprintf(msg, sizeof msg, "%s stays with this PC (Ctrl+Alt+Pause > Media & USB)", d.u.name);
+        if (st == TOLD && live && !held) snprintf(msg, sizeof msg, "%s stays with this PC (Ctrl+Alt+Pause > Media & USB)", d.u.name);
     }
     pthread_mutex_unlock(&g_mtx);
     if (msg[0]) {
@@ -445,9 +500,14 @@ static void devs_assign(usb_auto_at_t at[PORTS], const BOOLEAN is_auto[PORTS])
         for (int p = 0; p < PORTS; p++) has |= at[p].dev[0] && usbdev_same(at[p].dev, u->id);
         if (has) continue;
         const BOOLEAN com = to_com(u);
+        char who[64];
+        const int turn = com && com_pass_of(u->path, NULL) >= 0 ? RUN_TURN_YES : dev_turn(u, who, sizeof who);
+        if (turn == RUN_TURN_WAIT || (turn == RUN_TURN_HELD && (v[i].told || !seat_mine()))) continue;
         if (com && (com_pass_of(u->path, NULL) >= 0 || com_pass_auto_free())) continue;
         const char *no = com ? "no free COM port set to (auto)" : "no free USB port set to (auto)";
-        for (int k = was ? -1 : 0; k < PORTS && port < 0 && !com; k++) {            /* first the port it had the last time */
+        char held[96];
+        if (turn == RUN_TURN_HELD) { snprintf(held, sizeof held, "\"%s\" is using it", who); no = held; }
+        for (int k = was ? -1 : 0; k < PORTS && port < 0 && !com && turn == RUN_TURN_YES; k++) {            /* first the port it had the last time */
             const int p = k < 0 ? was - 1 : k;
             if (!is_auto[p] || at[p].hd || at[p].dev[0]) continue;
             const char *r = usbdev_refuse(u, p >= 4);
@@ -461,7 +521,7 @@ static void devs_assign(usb_auto_at_t at[PORTS], const BOOLEAN is_auto[PORTS])
             char msg[160];
             snprintf(msg, sizeof msg, "%s: %s", u->name, no);
             serial_printf("[usb-auto] %a\n", msg);
-            ui_toast_show(msg);
+            if (seat_mine()) ui_toast_show(msg);
             continue;
         }
         pthread_mutex_lock(&g_mtx);
@@ -474,15 +534,69 @@ static void devs_assign(usb_auto_at_t at[PORTS], const BOOLEAN is_auto[PORTS])
     }
 }
 
-void usb_auto_meet(void)
+static void meet(BOOLEAN list)                        /* list = for «USB Device Defaults»: the ones another machine has, too */
 {
     if (!autos_work()) return;
     for (UINTN i = 0; i < host_disk_count(); i++) {
         host_disk_t *hd = host_disk_get(i);
         if (!candidate(hd) || hd->auto_removed || state_of(hd, NULL)) continue;      /* removed from the list: new when it is next plugged in */
+        if (!seat_mine()) { hd->plugged_live = FALSE; continue; }                    /* §multi-usb: here already when we come to the front */
+        const BOOLEAN held = disk_turn(hd, NULL, 0) == RUN_TURN_HELD;
+        if (held) hd->plugged_live = FALSE;
+        if (held && !list) continue;
         remember(hd, hd->plugged_live ? GIVEN : TOLD, 0);
-        hd->auto_new = !hd->plugged_live;
+        hd->auto_new = !hd->plugged_live && !held;
     }
+}
+void usb_auto_meet(void) { meet(FALSE); }
+
+/* §multi-usb — UI thread, every tick: what this machine wants of each device, for the others; and a look at the ports again when one
+ * of them, or who has the screen, changed. */
+static void tell_tick(void)
+{
+    static UINT32 seen;
+    static BOOLEAN mine;
+    static long long last;
+    run_usb_t v[RUN_USB_MAX];
+    int n = 0, autos = 0;
+    const int up = usb_ports_up();
+    if (!up || !seat_on() || !autos_work()) return;
+    const UINT32 gen = runreg_usb_gen();
+    if (gen == seen && now_ms() - last < 250) return;
+    if (gen != seen) usb_ports_again();
+    if (seat_mine() && !mine && usb_host_gen()) list_ask();         /* the ones nobody has decided about are ours to decide */
+    mine = seat_mine();
+    seen = gen;
+    last = now_ms();
+    for (int p = 0; p < PORTS; p++) autos += usb_ports_auto_state(p) >= 0;
+    for (UINTN i = 0; i < host_disk_count() && n < RUN_USB_MAX; i++) {
+        host_disk_t *hd = host_disk_get(i);
+        if (!candidate(hd)) continue;
+        const UINT8 st = state_of(hd, NULL);
+        UINT32 say = RUN_USB_NO;
+        if (disk_host_guest_bound(hd, NULL, NULL) || usb_ports_auto_has(hd)) say = RUN_USB_HAS;
+        else if (host_disk_files_open(hd))                                   say = RUN_USB_KEEP;
+        else if (up == 2 && (named(hd) || (st == GIVEN && autos)))           say = RUN_USB_WANT;
+        else if (up == 2 && !st && mine && !hd->auto_removed && disk_turn(hd, NULL, 0) != RUN_TURN_HELD) continue;     /* not met yet: they wait */
+        v[n++] = (run_usb_t){ disk_key(hd), say };
+    }
+    pthread_mutex_lock(&g_mtx);
+    for (int k = 0; k < g_ndev && n < RUN_USB_MAX; k++) {
+        const dev_t_ *d = &g_dev[k];
+        if (d->away) continue;
+        const UINT8 st = dev_state(d->u.id, NULL);
+        const BOOLEAN com = to_com(&d->u);
+        UINT32 say = RUN_USB_NO;
+        if (d->port >= 0 || com_pass_of(d->u.path, NULL) >= 0)                              say = RUN_USB_HAS;
+        else if (!general(&d->u) || port_names(d->u.id) >= 0 || (st == GIVEN && (autos || com))) say = RUN_USB_WANT;
+        else if (!st && mine && !d->removed && dev_turn(&d->u, NULL, 0) != RUN_TURN_HELD)   continue;
+        v[n++] = (run_usb_t){ dev_run_key(&d->u), say };
+    }
+    pthread_mutex_unlock(&g_mtx);
+    char path[COM_PORT_MAX][USBDEV_ID_LEN];
+    const int nc = com_pass_paths(path);
+    for (int i = 0; i < nc && n < RUN_USB_MAX; i++) v[n++] = (run_usb_t){ com_key(path[i]), RUN_USB_HAS };
+    runreg_usb_say(up == 2 ? RUN_USB_LISTS : com_pass_has_auto() ? RUN_USB_COM : RUN_USB_UP, v, n);
 }
 
 void usb_auto_assign(usb_auto_at_t at[PORTS], const BOOLEAN is_auto[PORTS], BOOLEAN quiet)
@@ -490,6 +604,18 @@ void usb_auto_assign(usb_auto_at_t at[PORTS], const BOOLEAN is_auto[PORTS], BOOL
     BOOLEAN any = FALSE;
     for (int p = 0; p < PORTS; p++) any |= is_auto[p];
     if (!any || !autos_work()) return;
+    for (UINTN i = 0; seat_on() && i < host_disk_count(); i++) {    /* §multi — what this machine no longer has is free for the others */
+        const char *path = host_disk_blockdev_path(host_disk_get(i));
+        BOOLEAN has = !path;                                        /* by the name: one that was pulled out may have left it to the next */
+        for (UINTN k = 0; k < host_disk_count() && !has; k++) {
+            host_disk_t *hd = host_disk_get(k);
+            const char *q = hd ? host_disk_blockdev_path(hd) : NULL;
+            if (!q || strcmp(q, path)) continue;
+            has = hd->is_guest_image || disk_host_guest_bound(hd, NULL, NULL) || (hd->present && named(hd));
+            for (int p = 0; p < PORTS; p++) has |= at[p].hd == hd;
+        }
+        if (!has) runreg_drop_disk(path);
+    }
     char msg[160], name[48], why[160];
     for (UINTN i = 0; i < host_disk_count(); i++) {
         host_disk_t *hd = host_disk_get(i);
@@ -507,10 +633,22 @@ void usb_auto_assign(usb_auto_at_t at[PORTS], const BOOLEAN is_auto[PORTS], BOOL
             ui_toast_show(msg);
             continue;
         }
-        if (in_use(hd, why, sizeof why)) {
+        const int turn = disk_turn(hd, NULL, 0);
+        if (turn == RUN_TURN_WAIT) continue;                        /* §multi-usb */
+        const int use = in_use(hd, why, sizeof why);
+        if (use == USE_MACHINE) {                                   /* ours when that one lets go of it */
+            if (turn == RUN_TURN_HELD && seat_mine() && !hd->auto_held) {
+                hd->auto_held = TRUE;
+                snprintf(msg, sizeof msg, "%s: %.100s", name, why);
+                serial_printf("[usb-auto] %a\n", msg);
+                ui_toast_show(msg);
+            }
+            continue;
+        }
+        if (use) {
             hd->auto_kept = TRUE;
             serial_printf("[usb-auto] %a stays with this computer: %a\n", name, why);
-            if (!quiet || hd->plugged_live) { snprintf(msg, sizeof msg, "%s stays with this PC: in use here", name); ui_toast_show(msg); }
+            if (seat_mine() && (!quiet || hd->plugged_live)) { snprintf(msg, sizeof msg, "%s stays with this PC: in use here", name); ui_toast_show(msg); }
             continue;
         }
         if (was && is_auto[was - 1] && !at[was - 1].hd && !at[was - 1].dev[0]) port = was - 1;       /* the port it had the last time */
@@ -520,10 +658,10 @@ void usb_auto_assign(usb_auto_at_t at[PORTS], const BOOLEAN is_auto[PORTS], BOOL
             hd->auto_full = TRUE;
             snprintf(msg, sizeof msg, "%s: no free USB port set to (auto)", name);
             serial_printf("[usb-auto] %a\n", msg);
-            ui_toast_show(msg);
+            if (seat_mine()) ui_toast_show(msg);
             continue;
         }
-        hd->auto_full = FALSE;
+        hd->auto_full = hd->auto_held = FALSE;
         at[port].hd = hd;
         remember(hd, GIVEN, port + 1);
         char where[24];
@@ -532,7 +670,7 @@ void usb_auto_assign(usb_auto_at_t at[PORTS], const BOOLEAN is_auto[PORTS], BOOL
                  hd->exfat ? " (exFAT: not for Windows before XP)" :
                  hd->is_gpt ? " (GPT: not for Windows before Vista)" : "");
         serial_printf("[usb-auto] %a\n", msg);
-        if (!quiet || hd->plugged_live) ui_toast_show(msg);
+        if ((!quiet || hd->plugged_live) && !usb_auto_said_in_front(name)) ui_toast_show(msg);
     }
     devs_assign(at, is_auto);
 }
@@ -635,6 +773,7 @@ const char *usb_auto_toggle(const usb_auto_row_t *want)
             return msg;
         }
         if (!d) return "That device is not here any more";
+        if (dev_turn(&d->u, why, sizeof why) == RUN_TURN_HELD) { snprintf(msg, sizeof msg, "%s: \"%.60s\" is using it", r->name, why); return msg; }
         const BOOLEAN com = to_com(&d->u);
         if (com && !com_pass_auto_free()) { snprintf(msg, sizeof msg, "%s: every COM port set to (auto) is taken", r->name); return msg; }
         if (!com && free_port(&d->u, &no) < 0) { snprintf(msg, sizeof msg, "%s: %s", r->name, no); return msg; }
@@ -678,13 +817,13 @@ static host_disk_t *here(const char *want)
     return NULL;
 }
 
-int usb_auto_records(const usb_auto_dev_t **out, BOOLEAN meet)
+int usb_auto_records(const usb_auto_dev_t **out, BOOLEAN meet_new)
 {
     static usb_auto_dev_t *d;
     static int cap;
     static usb_auto_row_t rows[USB_AUTO_ROWS];
     int n = 0;
-    if (meet) usb_auto_meet();
+    if (meet_new) meet(TRUE);
     const int nr = usb_auto_list(rows, USB_AUTO_ROWS);
     pthread_mutex_lock(&g_mtx);
     if (!g_loaded) load_locked();

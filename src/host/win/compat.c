@@ -181,6 +181,7 @@ static struct { int kind, nonblock, precise; HANDLE h; uint64_t count; int64_t d
  *   slept on: the wait spins on the clock to the deadline.  Costs a host core while the guest runs such a timer — not
  *   otherwise.  OSA_TIMER_SPIN=0 turns it off. */
 static int g_spin_on = -1;
+static int g_wv_fd = -1;                /* §wheel-vcpu — the wheel's timer (index) */
 static int64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec; }
 /* the timer wheel's thread (host/timer_timerfd.c — SCHED_FIFO there; refused here): it now spins to fast deadlines, and
  * a preemption by the render · audio · ring-0 threads it shares cores with is a late guest timer edge */
@@ -195,11 +196,84 @@ void osa_thread_drawing(void)
     const int q = e && *e ? atoi(e) : THREAD_PRIORITY_ABOVE_NORMAL;
     if (q) SetThreadPriority(GetCurrentThread(), q);
 }
+/* §late-tick — the sound tick: a fraction of a millisecond of work every 4 ms, on the cores the 3D card's three drawing threads fill.
+ * At their priority it waited up to 65 ms for a quantum to end.  The top one, as the timer wheel: two steps up was enough for
+ *   one machine, but with a 3D game in the front machine the music of the one in the back still had 12-41 holes in 65 s (15: none, twice).
+ *   Its locks are all sleeping ones (pthread) — it never spins on what a lower thread holds.  SOUND_PRIO=<n> (SetThreadPriority) · 0 = as before. */
+void osa_thread_sound(void)
+{
+    const char *e = getenv("SOUND_PRIO");
+    const int q = e && *e ? atoi(e) : THREAD_PRIORITY_TIME_CRITICAL;
+    if (q) SetThreadPriority(GetCurrentThread(), q);
+}
 void osa_timerfd_precise(int fd, int on)
 {
     if (g_spin_on < 0) { const char *e = getenv("OSA_TIMER_SPIN"); g_spin_on = !(e && e[0] == '0'); }
     int i = fd - FAKE_BASE;
-    if (i >= 0 && i < FAKE_MAX) g_fk[i].precise = on && g_spin_on;
+    if (i >= 0 && i < FAKE_MAX) { g_fk[i].precise = g_spin_on ? on : 0; if (g_fk[i].precise) g_wv_fd = i; }
+}
+/* ★§wheel-vcpu (2027-01-01) — the spin above costs a core the drawing threads want.  HYBRID while its engine is the JIT: the vCPU
+ *   is running flat out anyway and comes back to C whenever its cycle budget ends (jit_plan_run.inc jit_pace_wait_g), so IT looks
+ *   at the clock and wakes the wheel at the deadline; the wheel sleeps.  (JIT_ONLY never spun: the vCPU holds the guest's
+ *   deadlines there — §gtime-vcpu.)  Four cores, Win98 Quake II on Voodoo2 with its 1 ms PIT: docs/platform/DESIGN-WINDOWS-PORT.md.
+ *     g_wv_due    the precise deadline in TSC ticks · 0 = the wheel is not on a fast timer
+ *     g_wv_on     the vCPU watches it — said after 3 ms of unbroken JIT, taken back at HLT and at a move to HV (osa_wheel_unwatch)
+ *     g_wv_parked the wheel sleeps on g_wv_ev
+ *   Nobody can lose the edge: each side writes its own flag, then reads the other's (seq_cst), and the sleep ends after 1 ms by
+ *   itself — a vCPU held up somewhere else costs the 1-3 ms a plain sleep costs.  A timer faster than 0.5 ms (a DOS game's
+ *   sample DAC on IRQ0) is still spun to: ~3 % of the edges come > 50 us late this way (TIMER_LAT=1), nothing for a 1 ms clock,
+ *   audible there.  WHEEL_VCPU=0 = always spin. */
+static int64_t g_wv_due, g_wv_since;
+static int     g_wv_on, g_wv_parked, g_wv_knob = -1;
+static HANDLE  g_wv_ev;
+extern int      r0_win_inside(void);
+extern uint64_t r0_hostcall(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6);
+static int64_t wv_tsc_us(void) { extern uint64_t tsc_per_us; return (int64_t)(tsc_per_us ? tsc_per_us : 1); }
+static void wv_arm(int64_t ns)          /* the wheel's deadline: ns from now · 0 = not a fast one */
+{
+    if (g_wv_knob < 0) {
+        const char *e = getenv("WHEEL_VCPU");
+        g_wv_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+        g_wv_knob = g_wv_ev && !(e && e[0] == '0');
+    }
+    __atomic_store_n(&g_wv_due, ns && g_wv_knob ? (int64_t)__rdtsc() + ns * wv_tsc_us() / 1000 : 0, __ATOMIC_SEQ_CST);
+}
+static void wv_kick(void)
+{
+    if (!__atomic_exchange_n(&g_wv_parked, 0, __ATOMIC_SEQ_CST)) return;
+    if (r0_win_inside()) (void)r0_hostcall((uint64_t)(uintptr_t)SetEvent, (uint64_t)(uintptr_t)g_wv_ev, 0, 0, 0, 0, 0);
+    else SetEvent(g_wv_ev);
+}
+/* the vCPU, in JIT: TSC ticks until it should look again · 0 = nothing to watch */
+int64_t osa_wheel_watch(void)
+{
+    const int64_t due = __atomic_load_n(&g_wv_due, __ATOMIC_SEQ_CST), now = (int64_t)__rdtsc();
+    if (!due) return 0;
+    if (!g_wv_on) {
+        if (!g_wv_since) g_wv_since = now;
+        if (now - g_wv_since > 3000 * wv_tsc_us()) __atomic_store_n(&g_wv_on, 1, __ATOMIC_SEQ_CST);
+    }
+    if (now < due) return due - now;
+    wv_kick();                               /* what the wheel then hands over rings the doorbell — no need to look again soon */
+    return 250 * wv_tsc_us();
+}
+void osa_wheel_unwatch(void)            /* the vCPU: it is about to wait, or to run on the hypervisor */
+{
+    g_wv_since = 0;
+    if (!g_wv_on) return;
+    __atomic_store_n(&g_wv_on, 0, __ATOMIC_SEQ_CST);
+    wv_kick();
+}
+/* the wheel, before a deadline it would spin to: sleep while the vCPU watches */
+static void wv_park(HANDLE timer, const int64_t *due_ns, int64_t due)
+{
+    if (!__atomic_load_n(&g_wv_due, __ATOMIC_RELAXED) || !__atomic_load_n(&g_wv_on, __ATOMIC_SEQ_CST) || due - mono_ns() < 30000) return;
+    __atomic_store_n(&g_wv_parked, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&g_wv_on, __ATOMIC_SEQ_CST) && __atomic_load_n(due_ns, __ATOMIC_ACQUIRE) == due && mono_ns() < due) {
+        HANDLE hs[2] = { g_wv_ev, timer };        /* timer = armed again from another thread */
+        WaitForMultipleObjects(2, hs, FALSE, 1);
+    }
+    __atomic_store_n(&g_wv_parked, 0, __ATOMIC_SEQ_CST);
 }
 static SRWLOCK g_fk_lock = SRWLOCK_INIT;
 
@@ -248,12 +322,14 @@ int osa_timerfd_settime(int fd, int fl, const struct itimerspec *n, struct itime
         AcquireSRWLockExclusive(&g_fk_lock);
         g_fk[i].count = 0; __atomic_store_n(&g_fk[i].due_ns, mono_ns() + ns, __ATOMIC_RELEASE);
         ReleaseSRWLockExclusive(&g_fk_lock);
+        wv_arm(g_fk[i].precise == 1 ? ns : 0);         /* §wheel-vcpu */
         /* ★wake a wait that is already parked on this timer (armed from another thread — timer.c arm_if_sooner): it comes
          *   back through osa_ppoll, which spins to the deadline.  Cancelling instead left the wheel asleep for good. */
         LARGE_INTEGER now1; now1.QuadPart = -1;
         SetWaitableTimer(g_fk[i].h, &now1, 0, NULL, NULL, FALSE);
         return 0;
     }
+    if (g_fk[i].due_ns || (fd - FAKE_BASE) == g_wv_fd) wv_arm(0);   /* §wheel-vcpu — the wheel left its fast timer */
     g_fk[i].due_ns = 0;
     LARGE_INTEGER due; due.QuadPart = -(ns / 100 ? ns / 100 : 1);   /* relative, 100 ns units */
     LONG period = (LONG)(((int64_t)n->it_interval.tv_sec * 1000000000LL + n->it_interval.tv_nsec) / 1000000);
@@ -320,7 +396,7 @@ int osa_ppoll(struct pollfd *f, nfds_t n, const struct timespec *ts, const void 
         if (i < 0 || !(f[k].events & POLLIN)) continue;
         if (g_fk[i].kind == FK_TIMER && __atomic_load_n(&g_fk[i].due_ns, __ATOMIC_ACQUIRE) && n == 1) {   /* §win-timer-spin */
             int64_t due = __atomic_load_n(&g_fk[i].due_ns, __ATOMIC_ACQUIRE);
-            while (mono_ns() < due && __atomic_load_n(&g_fk[i].due_ns, __ATOMIC_ACQUIRE) == due) _mm_pause();
+            while (mono_ns() < due && __atomic_load_n(&g_fk[i].due_ns, __ATOMIC_ACQUIRE) == due) { wv_park(g_fk[i].h, &g_fk[i].due_ns, due); _mm_pause(); }
             if (__atomic_load_n(&g_fk[i].due_ns, __ATOMIC_ACQUIRE) != due) return 0;   /* re-armed meanwhile — the caller waits again */
             AcquireSRWLockExclusive(&g_fk_lock);
             g_fk[i].due_ns = 0; g_fk[i].count++;
@@ -494,7 +570,8 @@ int osa_pipe(int fd[2]) { return _pipe(fd, 65536, _O_BINARY); }
  * CMOS · disk pools · copies · the log). */
 extern int r0_win_inside(void);
 extern uint64_t r0_hostcall(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6);
-int osa_execv(const char *p, char *const a[])
+/* the same program again, with this one's environment · standard handles · the disks of KVM_HOST_DISKS */
+static BOOL start_again(const char *p, char *const a[], PROCESS_INFORMATION *pi)
 {
     wchar_t self[MAX_PATH], cmd[MAX_PATH + 64];
     if (!strcmp(p, "/proc/self/exe") || !*p) GetModuleFileNameW(NULL, self, MAX_PATH);
@@ -504,16 +581,11 @@ int osa_execv(const char *p, char *const a[])
         size_t l = wcslen(cmd);
         _snwprintf(cmd + l, MAX_PATH + 64 - l, L" %hs", a[i]);
     }
-    char pid[16], ev[48];
-    snprintf(pid, sizeof pid, "%lu", GetCurrentProcessId());
-    snprintf(ev, sizeof ev, "Local\\osa-ready-%s", pid);
-    HANDLE ready = CreateEventA(NULL, TRUE, FALSE, ev);
-    SetEnvironmentVariableA("OSA_WIN_PARENT", pid);
     STARTUPINFOEXW si = { .StartupInfo = { .cb = sizeof si.StartupInfo, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = GetStdHandle(STD_INPUT_HANDLE),
                         .hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE), .hStdError = GetStdHandle(STD_ERROR_HANDLE) } };
     /* §win-inherit (12-26, a real PC): only the standard handles go along.  The CRT opens every file inheritable, so the
      * Manager after a machine kept that machine's disk images open — «OS Adapter Disks» could not mount them (error 32). */
-    HANDLE keep[3], std[3] = { si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput, si.StartupInfo.hStdError };
+    HANDLE keep[3 + 32], std[3] = { si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput, si.StartupInfo.hStdError };
     int nkeep = 0;
     for (int i = 0; i < 3; i++) {
         DWORD hf;
@@ -521,19 +593,51 @@ int osa_execv(const char *p, char *const a[])
         for (int k = 0; k < nkeep; k++) dup |= keep[k] == std[i];
         if (!dup && std[i] && std[i] != INVALID_HANDLE_VALUE && GetHandleInformation(std[i], &hf) && (hf & HANDLE_FLAG_INHERIT)) keep[nkeep++] = std[i];
     }
+    /* §win-box — and the machine's passthrough disks: «:h=» the disk, «:v=» its volumes' locks (box_win.c) */
+    for (const char *f = getenv("KVM_HOST_DISKS"); f && (f = strchr(f, ':')) && nkeep < 35; f++) {
+        if ((f[1] != 'h' && f[1] != 'v') || f[2] != '=') continue;
+        HANDLE h = (HANDLE)(uintptr_t)strtoull(f + 3, NULL, 16);
+        DWORD hf;
+        int dup = 0;
+        for (int k = 0; k < nkeep; k++) dup |= keep[k] == h;
+        if (!dup && h && GetHandleInformation(h, &hf) && (hf & HANDLE_FLAG_INHERIT)) keep[nkeep++] = h;
+    }
     union { LPPROC_THREAD_ATTRIBUTE_LIST l; unsigned char b[256]; void *al; } at;
     SIZE_T atn = sizeof at;
     LPPROC_THREAD_ATTRIBUTE_LIST al = (LPPROC_THREAD_ATTRIBUTE_LIST)at.b;
     const int listed = nkeep && InitializeProcThreadAttributeList(al, 1, 0, &atn)
                     && UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, keep, nkeep * sizeof *keep, NULL, NULL);
     if (listed) { si.StartupInfo.cb = sizeof si; si.lpAttributeList = al; }
-    PROCESS_INFORMATION pi;
     fflush(NULL);
     /* started without a console (the launcher, osa-manager.exe): the next one stays without one too */
     DWORD fl = GetConsoleWindow() ? 0 : CREATE_NO_WINDOW;
     if (listed) fl |= EXTENDED_STARTUPINFO_PRESENT;
     /* no standard handle to pass: nothing is inherited at all */
-    if (!CreateProcessW(self, cmd, NULL, NULL, listed || nkeep, fl, NULL, NULL, &si.StartupInfo, &pi)) {
+    BOOL ok = CreateProcessW(self, cmd, NULL, NULL, listed || nkeep, fl, NULL, NULL, &si.StartupInfo, pi);
+    if (listed) DeleteProcThreadAttributeList(al);
+    return ok;
+}
+/* §multi — the Manager starts a machine and stays: its process id, 0 = failed */
+unsigned osa_win_start_machine(void)
+{
+    PROCESS_INFORMATION pi;
+    SetEnvironmentVariableA("OSA_WIN_PARENT", NULL);
+    _putenv_s("OSA_WIN_PARENT", "");
+    if (!start_again("", NULL, &pi)) return 0;
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return pi.dwProcessId;
+}
+int osa_execv(const char *p, char *const a[])
+{
+    PROCESS_INFORMATION pi;
+    char pid[16], ev[48];
+    snprintf(pid, sizeof pid, "%lu", GetCurrentProcessId());
+    snprintf(ev, sizeof ev, "Local\\osa-ready-%s", pid);
+    HANDLE ready = CreateEventA(NULL, TRUE, FALSE, ev);
+    SetEnvironmentVariableA("OSA_WIN_PARENT", pid);
+    if (!start_again(p, a, &pi)) {
         if (ready) CloseHandle(ready);
         errno = ENOEXEC; return -1;
     }

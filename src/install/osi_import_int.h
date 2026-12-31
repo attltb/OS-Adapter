@@ -25,7 +25,7 @@ typedef struct {
     const char *mach;                                      /* the machine whose settings are read */
 } imp_t;
 
-typedef struct { int nuse, use[64]; int phys, gone, off_hdd, off_media, big; char miss[256]; } mach_t;
+typedef struct { int nuse, use[256]; int phys, gone, off_hdd, off_media, big; char miss[256]; } mach_t;
 
 int  imp_open(imp_t *I, const char *src, const char *dst);
 int  imp_all_hdds(imp_t *I);

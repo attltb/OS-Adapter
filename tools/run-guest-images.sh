@@ -50,7 +50,9 @@ tools/config.py guest-images "$INI" | while IFS=$'\t' read -r name src size styl
         echo "  [guest-img] ★$out: the ini now names a different disk ($want) — remade" >&2
     fi
     # .osaw = the image's write history (§pool-gen) — a remade copy starts a new one.
-    rm -f "$out" "$out.src" "$out.osaw" "$out.cowbase" "$out.cowmaster" "$out.cow.data" "$out.cow.map"
+    # The image itself stays when a copy follows: copy-out writes only what the run changed (osad.py refresh · §disk-wear).
+    { [ "$src" != "-" ] && [ "$cow" != 1 ]; } || rm -f "$out"
+    rm -f "$out.src" "$out.osaw" "$out.cowbase" "$out.cowmaster" "$out.cow.data" "$out.cow.map"
     if [ "$src" != "-" ] && [ "$cow" = 1 ]; then
         # A small delta (a repro master — make-repro.sh: a few MB over its parent) is not expanded into a 4 GB cache
         # copy of its own: the base is its parent's, and its chunks pre-fill the overlay (osad.py cow-from-delta).

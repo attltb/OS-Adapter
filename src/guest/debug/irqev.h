@@ -69,11 +69,14 @@ void   irqev_dump_file(void);
 void   irqev_dump_file_path(const char *path);   /* same, to a caller-chosen META path */
 
 #else
+/* ★The count of injects is NOT part of the ring: vcpu.c's no-progress detectors live on it, and with the ring compiled out it
+ *   read 0 for good — every guest looked stuck to them (2027-01-01: a healthy Win98 was halted as a «strand»). */
+extern UINT64 g_irqev_inj;
 static inline void   irqev_pic(UINT8 k,UINT8 v,UINT8 a,UINT8 b,UINT8 c,UINT8 d,UINT8 e,UINT8 f)
-                     {(void)k;(void)v;(void)a;(void)b;(void)c;(void)d;(void)e;(void)f;}
+                     {if (k == IRQEV_INJECT) __atomic_fetch_add(&g_irqev_inj, 1, __ATOMIC_RELAXED); (void)v;(void)a;(void)b;(void)c;(void)d;(void)e;(void)f;}
 static inline void   irqev_dlv(UINT8 k,UINT8 v,UINT16 fl,UINT16 fc,UINT32 fi,UINT16 tc,UINT32 ti)
                      {(void)k;(void)v;(void)fl;(void)fc;(void)fi;(void)tc;(void)ti;}
-static inline UINT64 irqev_inject_count(void){return 0;}
+static inline UINT64 irqev_inject_count(void){return __atomic_load_n(&g_irqev_inj, __ATOMIC_RELAXED);}
 static inline void   irqev_set_frozen(BOOLEAN on){(void)on;}
 static inline void   irqev_dump_file(void){}
 static inline void   irqev_dump_file_path(const char *p){(void)p;}

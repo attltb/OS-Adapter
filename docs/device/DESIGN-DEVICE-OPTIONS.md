@@ -233,6 +233,9 @@ Award 실 BIOS · 한글 Win98 SE · 드라이버 = 전부 Win98 기본 내장 (
   ★2026-12-30 부터 JIT 도 정렬된 8 바이트 저장을 dword 두 번으로 낸다 (`jit/fpu.c §x87-dev-dword` · HV 와 같은 폭) — 바이트로 오는 것은
   정렬 안 된 것뿐.  바이트 8 번은 콜백도 버스 시간도 8 번이라 LFB 한 장이 56–85 ms (이제 22–25 ms): Test Drive 6 동영상이 33 ms 안에
   못 끝내고 그림 없이 화면을 넘겨 로고 · 까만 버퍼가 번갈아 보였다 (Hybrid 60 번 → 0 · 바쁜 PC 의 JIT 39 번 → 0).
+  ★12-31 — 쓰기 하나의 값 (`OSA_VOODOO_STATS=1` 줄의 `LFB N K writes/s  M ns each`): 이쪽 (Ryzen 7 7745) 155–199 → 92 ns · 저쪽 (Ryzen 3 2200G · 베어메탈 Hybrid)
+  ~215 (중간판) → 137 ns — 한 장 33 ms 에 드는 끝은 215 ns 다.  넷: **§fifo-batch** (`vid_voodoo_fifo.c` — FIFO 스레드가 LFB · 텍스처 쓰기를 64 개씩 묶어 읽은
+  자리를 한 번에 알린다) · **§x87-dev-once** (`jit/fpu.c` — 이미 검사 · 변환한 장치 주소로 되쓴다) · MMX 게이트는 MXCSR 을 안 읽음 · 장치 함수 시간 재기는 `HYB_METER` 판만.
 - `PCI_MAX_DEVICES` 16 (SLI 둘째 카드).
 - **앱 (우리 쪽 · JIT_ONLY · PII 300 · Trio64 · Win98 SE · 3dfx 레퍼런스 3.02.02)**: 대항해시대 4 PK (D3D) · 3DMark99 MAX (D3D · 1826 3DMarks) ·
   Quake II 데모 (3dfxvgl · MiniGL · V1 · V2 · SLI) · Unreal Tournament (Glide) · GLQuake (MiniGL · V2 · SLI) 정상.
@@ -265,7 +268,7 @@ Award 실 BIOS · 한글 Win98 SE · 드라이버 = 전부 Win98 기본 내장 (
   host 지정 → (auto) 는 Monitor-1 = 이 판이 쓰는 출력, 없으면 이름순 첫째 · Monitor-2 = Monitor-1 이 아닌 첫째).
   EDID 는 `monitor_fit_edid` 가 새로 만든다: 제조사 · 제품 · 일련번호 · 주 · 연도 · 이름 · 일련 문자열 · 크기 · 색 좌표는 호스트 것 ·
   선호 크기 = 패널 고유 크기 (카드가 보이면) · 아니면 카드가 보이는 크기 중 패널 비율 (2 % 안) 의 가장 큰 것 · 타이밍 = CVT-RB 60 Hz ·
-  EDID 1.3 아날로그 1 블록.  카드 한도 (`machine.c card_max_mode`): std 2560×1600 · bochs-display · virtio-vga · VMware SVGA 1600×1200 ·
+  EDID 1.3 아날로그 1 블록.  카드 한도 (`machine.c card_max_mode`): std · bochs-display 2560×1600 · virtio-vga · VMware SVGA 1600×1200 ·
   Voodoo3 2048×1536 · 당대 카드 · ISA 1280×1024.  ★EDID 는 스냅샷에 담긴다 (`DDC0` · `DDC1`): 불러오면 저장 때의 모니터.  호스트에 EDID 가
   있는 출력이 없으면 기본 모델.  Setup 목록 = «Host Monitor (패널 이름)».  86run = 경고 뒤 86Box 기본 모니터.
   확인: XP · HV · std — 호스트 패널 1600×900 이 첫 로그온 해상도 · 스냅샷 왕복.  안 재 봄: 어플라이언스 (실 DRM) · 듀얼 헤드 · Win9x.

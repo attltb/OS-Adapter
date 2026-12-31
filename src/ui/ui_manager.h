@@ -43,4 +43,13 @@ UINT64 ui_manager_pointer_token(void);
 /* Redraw when something changed; carry out a chosen action (start = re-exec). */
 void ui_manager_tick(void);
 
+/* §multi on bare metal (host/seat.h) — for the switcher (ui_switcher.c) in whichever program has the screen, the Manager or a
+ * machine.  All on the presenter; `why` = the refusal.  On success the screen is the new program's from that moment. */
+typedef struct { char name[64], info[48]; } mgr_off_t;
+int     ui_manager_off_machines(mgr_off_t *out, int cap);                     /* the machines that do not run */
+enum { MGR_START_NO = 0, MGR_START_YES, MGR_START_ASK };                        /* ASK = no processor core is free for it (why = the question's text) */
+int     ui_manager_start_beside(const char *machine, BOOLEAN anyway, char *why, UINTN cap);
+BOOLEAN ui_manager_open_beside(char *why, UINTN cap);                         /* the Manager itself */
+void    ui_manager_say(const char *say, BOOLEAN bad);                         /* the Manager's status line */
+
 #endif /* UI_MANAGER_H */

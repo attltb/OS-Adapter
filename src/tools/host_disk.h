@@ -76,8 +76,8 @@ typedef struct host_disk_t_tag {
     BOOLEAN             is_usb;
     /* §usb-auto — what guest/usb/usb_auto.c goes by.  usb_id = «vid:pid:serial:lun:sectors», "" when the
      * device has no serial number.
-     * plugged_live = came while we were running.  auto_kept / auto_full / auto_new / auto_removed = usb_auto.c's own notes. */
-    BOOLEAN             plugged_live, exfat, auto_kept, auto_full, auto_new, auto_removed;
+     * plugged_live = came while we were running.  auto_kept / auto_full / auto_new / auto_removed / auto_held = usb_auto.c's own notes. */
+    BOOLEAN             plugged_live, exfat, auto_kept, auto_full, auto_new, auto_removed, auto_held;
     char                usb_dev[64];       /* "vvvv:pppp[:serial]" — the device it is on, as host/usbdev.h names it */
     char                usb_id[96];
     char                vendor[9];

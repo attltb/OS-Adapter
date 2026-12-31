@@ -376,6 +376,16 @@ void kbd_dev_emit_guest_held_breaks(void (*sc_consumer)(UINT8))
     emit_breaks_from(guest_held, sc_consumer);
 }
 
+/* The same while the guest runs on (§multi, the switcher): also what is down right now.  Its make may still be on the way —
+ * in the controller, unread, so not in the ledger; Ctrl and Alt then stayed down for that guest (2026-12-31).  The break
+ * goes behind it; one the guest did not need does nothing. */
+void kbd_dev_emit_all_breaks(void (*sc_consumer)(UINT8))
+{
+    UINT8 all[KEY_BITMAP_SIZE];
+    for (int i = 0; i < KEY_BITMAP_SIZE; i++) all[i] = guest_held[i] | key_state[i];
+    emit_breaks_from(all, sc_consumer);
+}
+
 BOOLEAN kbd_dev_guest_holds_any(void)
 {
     for (int i = 0; i < KEY_BITMAP_SIZE; i++)

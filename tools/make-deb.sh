@@ -82,7 +82,7 @@ if [ -n "$MANAGER" ]; then
     install -D -m 0755 "$MANAGER" "$R/usr/lib/os-adapter/osa-vmm"
     install -m 0755 tools/pkg/os-adapter-manager "$R/usr/bin/os-adapter-manager"
     install -D -m 0644 tools/pkg/os-adapter-manager.desktop "$R/usr/share/applications/os-adapter-manager.desktop"
-    MGR_DEP=", libsdl2-2.0-0, libgles2, libasound2t64 | libasound2, libslirp0, libfreetype6, zlib1g, libblkid1, libglib2.0-0t64 | libglib2.0-0"
+    MGR_DEP=", libsdl2-2.0-0, libegl1, libgles2, libasound2t64 | libasound2, libslirp0, libfreetype6, zlib1g, libblkid1, libglib2.0-0t64 | libglib2.0-0"
     # the window's title bar on a GNOME Wayland desktop without X: libdecor's GTK plugin refuses any thread but the
     # program's first, and ours opens its window on another — the cairo one does not mind (2026-12-19)
     MGR_REC=", libdecor-0-plugin-1-cairo"

@@ -16,6 +16,7 @@ T=$OUT.tmp; cp "$IMA" "$T"
 mdeltree -i "$T" ::/EXTRA
 mdel -i "$T" $(mdir -b -i "$T" :: | grep -viE '/(KERNEL\.SYS|COMMAND\.COM)$')
 for f in "$HERE"/files/*; do sed 's/\r$//; s/$/\r/' "$f" > "$W/$(basename "$f")"; done
+sed 's/\r$//; s/$/\r/' "$ROOT/LICENSE" > "$W/COPYING.TXT"      # FreeDOS is under the GPL: its text goes along
 rm -f "$W/KERNEL.SYS" "$W/COMMAND.COM"
 mcopy -i "$T" "$W"/* ::/
 mlabel -i "$T" ::WIN9XFIX

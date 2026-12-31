@@ -23,6 +23,7 @@
 #include "driver/kbd_dev.h"
 #include "driver/mouse_dev.h"
 #include "event.h"
+#include "host/seat.h"
 #include "tools/serial.h"   /* serial_printf — 링에도 남겨야 실기에서 회수된다 */
 #include "tools/debug/debug_printf.h"   /* DBG_CLS_EVDEV */
 
@@ -81,6 +82,12 @@ static UINT16 lin2ps2(UINT16 code)
     }
 }
 
+/* §multi — the input is the front program's (host/seat.c): the others hold the devices open, not grabbed, and drop what
+ * they read.  A key's release only counts when its press was ours (Enter pressed in one program, let go in the next). */
+static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
+static int g_seat = 1;
+static UINT8 g_down[KEY_CNT];
+
 static UINT8 g_btn;                  /* mouse buttons: b0=left b1=right b2=middle */
 static INT16 acc_dx, acc_dy;         /* relative motion accumulated to SYN_REPORT */
 static INT8  acc_dz;
@@ -111,6 +118,12 @@ static void evdev_cb(void *ctx)
     int fd = (int)(intptr_t)ctx;
     struct input_event ev;
     while (read(fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
+        if (!g_seat) continue;
+        if (ev.type == EV_KEY && ev.code < KEY_CNT) {
+            if (ev.value == 1) g_down[ev.code] = 1;
+            else if (!g_down[ev.code]) continue;
+            else if (!ev.value) g_down[ev.code] = 0;
+        }
         switch (ev.type) {
         case EV_KEY:
             if (ev.code == KEY_POWER) {
@@ -202,7 +215,7 @@ static void open_device(int n, const char *why)
         if (g_nfds >= EVDEV_MAX) { close(fd); return; }
         slot = g_nfds++;
     }
-    if (g_grab) ioctl(fd, EVIOCGRAB, (void *)1);
+    if (g_grab && g_seat) ioctl(fd, EVIOCGRAB, (void *)1);
     g_num[slot] = n;
     /* Which of them also feed the guest (Devices ▶ PS/2 Configuration · Main ▶ Host
      * USB).  All of them stay this app's input (hotkeys, menus, Setup) — so no rule
@@ -253,7 +266,7 @@ static void *evdev_thread(void *arg)
     (void)arg;
     /* §evdev-late (2026-12-17) — the first scan is here, not on the main thread: opening a USB input device sleeps
      * 50 ms in the kernel (usbhid_open), one after the other, and the first picture waited for all of them. */
-    for (int i = 0; i < EVDEV_MAX; i++) open_device(i, "");
+    for (int i = 0; i < EVDEV_MAX; i++) { pthread_mutex_lock(&g_mx); open_device(i, ""); pthread_mutex_unlock(&g_mx); }
     int opened = 0;
     for (int i = 0; i < g_nfds; i++) if (g_fds[i] >= 0) opened++;
     /* ★serial_printf 다 (printf 가 아니다).  이 줄은 「입력이 앱으로 오나」의 유일한
@@ -275,6 +288,7 @@ static void *evdev_thread(void *arg)
         if (g_inotify >= 0) { ino = np; p[np].fd = g_inotify; p[np].events = POLLIN; slot_of[np++] = -1; }
         if (!np) return NULL;
         if (poll(p, (nfds_t)np, -1) <= 0) continue;
+        pthread_mutex_lock(&g_mx);
         reroute();
         for (int j = 0; j < np; j++) {
             if (j == ino) { if (p[j].revents & POLLIN) hotplug_read(); continue; }
@@ -294,8 +308,40 @@ static void *evdev_thread(void *arg)
                 g_fds[i] = -1;
             }
         }
+        pthread_mutex_unlock(&g_mx);
     }
     return NULL;
+}
+
+/* The kernel waits a grace period (10-20 ms) for each device let go of: one after another that was 170 ms of every switch
+ * on a PC with nine of them (2026-12-31).  At the same time they share one. */
+static void *ungrab(void *fd) { ioctl((int)(intptr_t)fd, EVIOCGRAB, (void *)0); return NULL; }
+void host_input_seat(BOOLEAN on)
+{
+    pthread_t th[32];
+    int nth = 0;
+    pthread_mutex_lock(&g_mx);
+    if (!on) {                                            /* what is held here is let go of here */
+        for (UINT32 c = 0; c < KEY_CNT; c++) {
+            const UINT16 k = g_down[c] ? lin2ps2((UINT16)c) : 0;
+            g_down[c] = 0;
+            if (k) kbd_dev_key_up(k);
+        }
+        if (g_btn) { g_btn = 0; mouse_report_gated(0, 0, 0, 0); }
+        acc_dx = acc_dy = 0; acc_dz = 0;
+    }
+    for (int i = 0; i < g_nfds; i++) {
+        if (g_fds[i] < 0) continue;
+        struct input_event ev;
+        if (on) while (read(g_fds[i], &ev, sizeof ev) == (ssize_t)sizeof ev) { }      /* what was typed at the other one */
+        if (!g_grab) continue;
+        if (on) ioctl(g_fds[i], EVIOCGRAB, (void *)1);
+        else if (nth < 32 && !pthread_create(&th[nth], NULL, ungrab, (void *)(intptr_t)g_fds[i])) nth++;
+        else ungrab((void *)(intptr_t)g_fds[i]);
+    }
+    while (nth) pthread_join(th[--nth], NULL);            /* the next one takes them at once: all are free first */
+    g_seat = on;
+    pthread_mutex_unlock(&g_mx);
 }
 
 
@@ -313,6 +359,7 @@ void host_input_register(void)
     const char *ng = getenv("EVDEV_NOGRAB");
     g_grab = (ng && *ng && *ng != '0') ? 0 : 1;
     g_only = getenv("EVDEV_ONLY");
+    g_seat = seat_mine();
     /* the watch first, then the scan: a device that appears in between is seen by
      * both, and open_device keeps one */
     g_inotify = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);

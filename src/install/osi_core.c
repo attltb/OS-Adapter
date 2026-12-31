@@ -885,3 +885,15 @@ static uint64_t sig_of(const char *dir, int top)            /* (the order of the
     return n;
 }
 uint64_t osi_folder_sig(const char *dir) { return sig_of(dir, 1); }
+
+/* osi.h: the security directory (data directory 4) of a PE file's head */
+int osi_pe_head_signed(const unsigned char *h, size_t n)
+{
+    if (n < 0x40) return 0;
+    const uint32_t pe = h[0x3c] | h[0x3d] << 8 | h[0x3e] << 16 | (uint32_t)h[0x3f] << 24;
+    if (pe >= n || pe + 24 + 2 > n || memcmp(h + pe, "PE\0\0", 4)) return 0;
+    const unsigned magic = h[pe + 24] | h[pe + 25] << 8;
+    const size_t dd = pe + 24 + (magic == 0x20b ? 112 : 96) + 4 * 8;
+    if (dd + 8 > n) return 0;
+    return (h[dd + 4] | h[dd + 5] | h[dd + 6] | h[dd + 7]) != 0;
+}

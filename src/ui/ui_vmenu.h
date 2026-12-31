@@ -37,7 +37,10 @@ BOOLEAN ui_vmenu_theme_init(ui_vmenu_theme_t *t, UINT32 w, UINT32 h, const char 
  * scale), not font glyphs: Unifont has no computer and its symbols differ in size. */
 enum { UI_VMENU_ICON_NONE, UI_VMENU_ICON_MACHINE, UI_VMENU_ICON_PLUS, UI_VMENU_ICON_GEAR,
        UI_VMENU_ICON_POWER, UI_VMENU_ICON_INSTALL,
-       UI_VMENU_ICON_FOLDER, UI_VMENU_ICON_DRIVE, UI_VMENU_ICON_FILE, UI_VMENU_ICON_UP, UI_VMENU_ICON_COUNT };
+       UI_VMENU_ICON_FOLDER, UI_VMENU_ICON_DRIVE, UI_VMENU_ICON_FILE, UI_VMENU_ICON_UP, UI_VMENU_ICON_WRENCH, UI_VMENU_ICON_COUNT };
+
+/* One icon at (x, y), 16 px × the text scale square. */
+void ui_vmenu_icon(const ui_vmenu_theme_t *t, surface_t *s, UINT8 icon, INT32 x, INT32 y, UINT32 rgb);
 
 typedef struct {
     const char *label;
@@ -46,6 +49,7 @@ typedef struct {
     BOOLEAN     gap_before;    /* an empty row above this one */
     BOOLEAN     rule_before;   /* … with a dividing line across it (a group of another kind starts) */
     UINT8       icon;          /* UI_VMENU_ICON_* in front of the label — what KIND of row (0 = none) */
+    BOOLEAN     beat;          /* §vm-beat — this machine runs: a heartbeat goes by on its icon's screen (UI_VMENU_ICON_MACHINE) */
     BOOLEAN     soft;          /* drawn dim (a secondary row) — full ink only under the selection bar */
     BOOLEAN     more;          /* a «>» at the right: this row opens a menu of its own */
     BOOLEAN     heading;       /* a subtitle over the rows that follow (title colour) — set off too */
@@ -54,6 +58,8 @@ typedef struct {
 typedef struct {
     const char           *title;
     const char           *note;        /* dim, under the title; '\n' splits lines; a blank row follows */
+    const char *const    *notes;       /* every note this page may show as the bar moves (NULL = only `note`): the box keeps room */
+    int                   nnotes;      /* … for the longest, so its size and rows stay put (2026-12-31 user) */
     const char *const    *lines;       /* body text, then a blank row */
     int                   max_rows;    /* §vm-sbar — at most this many rows on screen (0 = as many as fit) · the Manager's list: 10 */
     int                   nlines;
@@ -79,6 +85,10 @@ typedef struct {
 /* The whole screen onto s (every pixel).  *lay (may be NULL) gets the geometry. */
 void ui_vmenu_draw(const ui_vmenu_theme_t *t, surface_t *s, const ui_vmenu_screen_t *sc,
                    ui_vmenu_layout_t *lay);
+
+/* §vm-beat — the next picture of the heartbeats ui_vmenu_draw put on s (only the insides of those icons are drawn again).
+ * Call it at every tick while that page is on the screen; it does something 60 times a second at most, nothing without such rows. */
+void ui_vmenu_beat(surface_t *s);
 
 /* The row under (x, y), or -1.  *on_more (may be NULL) = on its «>» column. */
 int ui_vmenu_hit(const ui_vmenu_layout_t *lay, INT32 x, INT32 y, BOOLEAN *on_more);

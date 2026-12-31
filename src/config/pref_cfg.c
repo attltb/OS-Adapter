@@ -4,6 +4,7 @@
 
 #include "config/pref_cfg.h"
 #include "config/ini.h"
+#include "host/runreg.h"          /* runreg_prefs — «saved», told to the running machines */
 #include "tools/serial.h"
 #include <errno.h>
 #include <pthread.h>
@@ -13,7 +14,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static pref_cfg_t     g_pref;
+static pref_cfg_t     g_pref[2];                         /* a reader on another thread keeps a whole one */
+static int            g_at;
 static char           g_path[1024];
 static BOOLEAN        g_home;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
@@ -41,7 +43,7 @@ static EFI_STATUS load_cb(const char *sec, const char *key, const char *val, voi
             if (!hotkey_parse(val, &b) || hotkey_is_auto(&b))
                 serial_printf("[pref-cfg] hotkeys.%s: bad value '%s'\n", key, val);
             else if (!(legacy && !b.key)                      /* an old name's «none»: not a choice — the default stands */
-                     && !(i == HOTKEY_ACTION_OPEN_MENU && !b.key))   /* §11.14 — the menu always has one */
+                     && !(hotkey_never_none(i) && !b.key))                /* §11.14 — the menu and the switcher always have one */
                 c->hotkeys[i] = b;
             return EFI_SUCCESS;
         }
@@ -60,9 +62,11 @@ static EFI_STATUS load_cb(const char *sec, const char *key, const char *val, voi
     return EFI_SUCCESS;     /* an unknown line is skipped, not fatal — the file is ours */
 }
 
-static void load_once(void)
+static void load(pref_cfg_t *c);
+static void load_once(void) { load(&g_pref[0]); }
+static void load(pref_cfg_t *c)
 {
-    pref_cfg_set_defaults(&g_pref);
+    pref_cfg_set_defaults(c);
     const char *inst = getenv("OSA_INSTALL");
     if (!inst || !*inst) {
         serial_printf("[pref-cfg] no install folder: factory values\n");
@@ -79,12 +83,27 @@ static void load_once(void)
     size_t n = fread(buf, 1, sizeof buf - 1, f);
     fclose(f);
     buf[n] = 0;
-    (void)ini_parse(buf, n, load_cb, &g_pref);
+    (void)ini_parse(buf, n, load_cb, c);
     serial_printf("[pref-cfg] %s\n", g_path);
 }
 
-const pref_cfg_t *pref_cfg_get(void)      { pthread_once(&g_once, load_once); return &g_pref; }
+const pref_cfg_t *pref_cfg_get(void)      { pthread_once(&g_once, load_once); return &g_pref[__atomic_load_n(&g_at, __ATOMIC_ACQUIRE)]; }
 BOOLEAN           pref_cfg_has_home(void) { pthread_once(&g_once, load_once); return g_home; }
+
+BOOLEAN pref_cfg_poll(void)
+{
+    static UINT32 seen;
+    static BOOLEAN first = TRUE;
+    const UINT32 n = runreg_prefs(0);
+    if (first) { first = FALSE; seen = n; (void)pref_cfg_get(); return FALSE; }
+    if (n == seen) return FALSE;
+    seen = n;
+    if (!pref_cfg_has_home()) return FALSE;
+    const int at = !g_at;
+    load(&g_pref[at]);
+    __atomic_store_n(&g_at, at, __ATOMIC_RELEASE);
+    return TRUE;
+}
 
 EFI_STATUS pref_cfg_save(const pref_cfg_t *c)
 {
@@ -112,7 +131,10 @@ EFI_STATUS pref_cfg_save(const pref_cfg_t *c)
     BOOLEAN ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = (fclose(f) == 0) && ok && rename(tmp, g_path) == 0;
     if (!ok) { unlink(tmp); serial_printf("[pref-cfg] ★could not save %s\n", g_path); return EFI_ACCESS_DENIED; }
-    g_pref = *c;
+    const int at = !g_at;
+    g_pref[at] = *c;
+    __atomic_store_n(&g_at, at, __ATOMIC_RELEASE);
+    (void)runreg_prefs(1);
     serial_printf("[pref-cfg] saved %s\n", g_path);
     return EFI_SUCCESS;
 }

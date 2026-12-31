@@ -79,7 +79,7 @@ xorriso -as mkisofs -quiet -output "$W/seed.iso" -volid cidata -joliet -rock "$W
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$W/vars.fd"
 timeout 900 qemu-system-x86_64 -enable-kvm -cpu host -m 2500M -smp 4 \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive file="$W/disk.qcow2",if=virtio,format=qcow2 -drive file="$W/seed.iso",media=cdrom -drive file="$W/x.ext4",if=virtio,format=raw \
+    -drive file="$W/disk.qcow2",if=virtio,format=qcow2,cache=unsafe -drive file="$W/seed.iso",media=cdrom -drive file="$W/x.ext4",if=virtio,format=raw,cache=unsafe \
     -display none -no-reboot -serial file:"$W/serial.log" -nic user,model=virtio-net-pci > "$W/qemu.log" 2>&1 || true
 rm -f -- "$W/x.ext4" "$W/disk.qcow2"
 tr -d '\r' < "$W/serial.log" | grep -a '^PT' > "$W/pt.log" || true

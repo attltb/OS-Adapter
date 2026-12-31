@@ -6,6 +6,7 @@
  */
 
 #include "tools/evpoint.h"   /* video.mode (DESIGN-MACRO §5.3) */
+#include "tools/macro.h"     /* macro_frame_published */
 #include "render/render_ctx.h"
 #include "render/disp_t.h"
 #include "tools/serial.h"
@@ -309,6 +310,7 @@ void guest_present_publish(BOOLEAN drew)
         __atomic_store_n(&guest_pub_idx, guest_draw_slot, __ATOMIC_RELEASE);
         __atomic_store_n(&guest_pub_valid, 1, __ATOMIC_RELEASE);
         guest_need_rotate = TRUE;       /* 다음 렌더는 새 슬롯에서 */
+        macro_frame_published();
 
         guest_surface.dirty.x = 0;
         guest_surface.dirty.y = 0;
@@ -378,6 +380,7 @@ void guest_present_publish(BOOLEAN drew)
 
     __atomic_store_n(&guest_pub_idx, back, __ATOMIC_RELEASE);
     __atomic_store_n(&guest_pub_valid, 1, __ATOMIC_RELEASE);
+    macro_frame_published();
 }
 
 /* 게이트 전용 — 슬롯을 잡지 않고 "새 프레임이 있나" 만 묻는다.  presenter 는

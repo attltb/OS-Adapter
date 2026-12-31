@@ -52,6 +52,8 @@
 #include "ui/ui.h"               /* hypervisor UI state machine (UI-campaign incr 1) */
 #include "ui/ui_manager.h"       /* §manager — OS Adapter Manager (no machine) */
 #include "ui/manager_create.h"   /* mgr_machine_id — MACHINE.INI [machine] id */
+#include "host/runreg.h"
+#include "host/seat.h"
 #include "guest/disk/disk.h"     /* disk_lock_refused — §pool-lock */
 #include "guest/disk/disk_pool.h" /* disk_pool_set_identity — §pool-gen */
 #include "render/fb.h"           /* fb.width/height — the Manager draws at the output size */
@@ -437,7 +439,7 @@ static void machine_died(void)
 /* Which machine this run is, for appliance-init — it only sees the program end.  None = the Manager. */
 static void note_running_machine(void)
 {
-    if (!getenv("OSA_APPLIANCE")) return;
+    if (!getenv("OSA_APPLIANCE") || getenv("OSA_SEAT")) return;       /* (§multi: the supervisor writes it at the very end) */
     const char *m = getenv("OSA_MACHINE");
     unlink("/run/osa-machine");
     if (!m || !*m || getenv("OSA_MANAGER")) return;
@@ -445,9 +447,39 @@ static void note_running_machine(void)
     if (f) { fputs(m, f); fclose(f); }
 }
 
+/* §multi on bare metal — the folder that names this program in the table (one machine has one name, however it was started) */
+static void take_seat(void)
+{
+    const char *in = getenv("OSA_INSTALL"), *m = getenv("OSA_MACHINE"), *mm = getenv("META_MOUNT");
+    char d[700], s[700];
+    if (!in || !*in) in = "";
+    if (getenv("OSA_SETUP_ONLY") && getenv("OSA_FROM_MANAGER")) {              /* the Manager, showing a machine's Setup */
+        snprintf(d, sizeof d, "%s/manager", in);
+        snprintf(s, sizeof s, "%s/machines/%s", in, m ? m : "");
+        runreg_enter_manager(d);
+        runreg_note_setup(s);
+    } else if (getenv("OSA_MANAGER")) {
+        snprintf(d, sizeof d, "%s/manager", in);
+        runreg_enter_manager(d);
+        runreg_note_setup("");
+    } else {
+        if (m && *m) snprintf(d, sizeof d, "%s/machines/%s", in, m);
+        else         snprintf(d, sizeof d, "%s", mm && *mm ? mm : "/PC");
+        runreg_enter(d);
+    }
+    seat_start();
+}
+
 int main(void)
 {
+    seat_supervise();                /* §multi — bare metal: from here on a child of the supervisor */
     note_running_machine();
+    if (getenv("OSA_SEAT")) take_seat();
+    else
+    /* §multi — a machine in a window on a desktop OS takes its place in the table of running machines (not its Setup, not
+     * the Manager · bare metal: when it can hold more than one) */
+    if (getenv("OSA_REMOTE") && getenv("OSA_MACHINE") && getenv("META_MOUNT") && !getenv("OSA_MANAGER") && !getenv("OSA_SETUP_ONLY"))
+        runreg_enter(getenv("META_MOUNT"));
     host_huge_self();   /* §huge-text — 코드·.bss 를 2 MB 페이지에 (링 0 VM 을 세우기 전) */
     /* Set when the meta fallback already ran the host-disk enumeration, so the
      * POST phase does not repeat it. */

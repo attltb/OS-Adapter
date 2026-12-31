@@ -1125,6 +1125,16 @@ int osi_linux_luks_tpm_at_risk(int mok_new, int menu, char *out, size_t cap)
     return n;
 }
 
+int osi_pe_signed(const char *path)
+{
+    unsigned char h[1024];
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t n = fread(h, 1, sizeof h, f);
+    fclose(f);
+    return osi_pe_head_signed(h, n);
+}
+
 int osi_linux_sb_state(void)
 {
     if (!osi_secure_boot_on() && !sb_force()) return OSI_SB_OFF;
@@ -1149,7 +1159,7 @@ int osi_linux_sb_enroll(const char *kernel, const char *dest, const char *pw, ch
     snprintf(cmd, sizeof cmd, "command -v sbverify >/dev/null 2>&1 || exit 2; "
              "sbverify --cert '%s/project-sb.pem' '%s' >/dev/null 2>&1", d, kernel);
     int v = sh(cmd);
-    if (v == 1) { snprintf(err, errcap, "Secure Boot is on, but this build's kernel is not signed with the OS Adapter project key "
+    if (v == 1 || osi_pe_signed(kernel) == 0) { snprintf(err, errcap, "Secure Boot is on, but this build's kernel is not signed with the OS Adapter project key "
                                         "(a development build) — the firmware would refuse it"); goto out; }
     snprintf(cmd, sizeof cmd, "mokutil --test-key '%s/project-sb.der' 2>&1 | grep -q 'is already enrolled'", d);
     if (sh(cmd) == 0) {

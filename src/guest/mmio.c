@@ -148,7 +148,7 @@ static inline UINT32 region_read(const mmio_region_t *r, UINT32 gpa, UINT32 size
             g_mmio_n[k][0]++;
             v = r->read(r->ctx, gpa + r->delta, size);
             g_mmio_tsc[k][0] += tsc_rdtsc() - t0;
-        } else if ((g_dev_tap & DEV_TAP_HYB) && t_hyb_vcpu) {   /* §fx-share */
+        } else if (g_hyb_cb_time && t_hyb_vcpu) {   /* §fx-share */
             UINT64 t0 = tsc_rdtsc(); v = r->read(r->ctx, gpa + r->delta, size); hyb_meter_add_cb(tsc_rdtsc() - t0);
         } else
             v = r->read(r->ctx, gpa + r->delta, size);
@@ -170,7 +170,7 @@ static inline void region_write(const mmio_region_t *r, UINT32 gpa, UINT32 val, 
             g_mmio_n[k][1]++;
             r->write(r->ctx, gpa + r->delta, val, size);
             g_mmio_tsc[k][1] += tsc_rdtsc() - t0;
-        } else if ((g_dev_tap & DEV_TAP_HYB) && t_hyb_vcpu) {   /* §fx-share */
+        } else if (g_hyb_cb_time && t_hyb_vcpu) {   /* §fx-share */
             UINT64 t0 = tsc_rdtsc(); r->write(r->ctx, gpa + r->delta, val, size); hyb_meter_add_cb(tsc_rdtsc() - t0);
         } else
             r->write(r->ctx, gpa + r->delta, val, size);

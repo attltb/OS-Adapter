@@ -2795,6 +2795,9 @@ JIT_ABI BOOLEAN jit_helper_hlt(jit_cpu_t *c, UINT64 next, UINT32 w)
         /* §notify — 여기서 막히므로 초인종은 안 보인다: 알리는 쪽이 신호·eventfd 로 깨우게 한다.
          * 이 쓰기(+장벽) «뒤» 의 검사들이 그 전에 초인종만 남긴 사건을 본다. */
         bsp_doorbell_live(FALSE);
+#ifdef _WIN32
+        { extern void osa_wheel_unwatch(void); osa_wheel_unwatch(); }   /* §wheel-vcpu — asleep: the wheel times itself */
+#endif
         /* SUSTAINED idle, FULLY JIT-owned: block on the host event poll set
          * and wait HERE for the guest's own wake — no VM fallback.  Each wake:
          *  - intc_has_pending(): a grantable *guest* IRQ — the wake we want.

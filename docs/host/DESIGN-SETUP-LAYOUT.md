@@ -221,7 +221,7 @@ NIC 슬롯 + 연결 방식:
 - **IPX Tunnel** (`nic1_ipx_tunnel`): Off / Server (port 213) / Server on port… / Connect to… (host[:port]) — Bridge 면
   «(off - Bridge)» 이고 고르면 이유 모달 (net_demux 가 둘을 같이 안 띄움).
 - **MAC Address** (`nic1_mac`): (auto) / Enter… (xx:xx:xx:xx:xx:xx 검사) + 카드가 실제로 쓰는 주소 (읽기 전용).
-- 입력은 `ui_modal_input` (키 표에 `. , / ; :(Shift) _(Shift)` 포함).  저장 값은 백엔드가 읽는 문자열 그대로.
+- 입력은 `ui_modal_input` (US 배열 전부 · Shift 로 대문자와 기호 — 2026-12-30; 대문자로만 저장하는 이름은 `ui_modal_input_upper`).  저장 값은 백엔드가 읽는 문자열 그대로.
 
 ### 3.4 Display — 게스트 장치만
 Devices ▶ Display Configuration = 비디오 카드 (+ 옵션) · 3D 애드온 (Voodoo 1/2 + 옵션) · 출력 단자 (`Monitor` 행).  CRT · AA ·
@@ -240,7 +240,7 @@ Stretch 같은 화면 렌더는 게스트 장치가 아니라 호스트 쪽이�
 - **게스트 쪽: 이름 붙은 게스트 모니터 둘 — Monitor-1 · Monitor-2.**  Devices ▶ Display Configuration 의 비디오 카드 아래
   `Monitor [Monitor-1 / Monitor-2]` — 장치 이름이 아니라 정의된 이름으로 연결.  당시 카드에 출력이 여럿이면 궁극적으로 출력마다 이 행.
 - **호스트 쪽: 고정 지정이 아니라 «선호 + 폴백».**  Main ▶ Host Displays = 게스트 모니터마다 «이 컴퓨터의 어느 모니터인가»
-  (Guest Monitor-1 = (auto) / 모니터 목록 · Guest Monitor-2 = (none) / (auto) / 목록) + 그 아래 `▶ Settings` (Stretch · Scale Cap ·
+  (Guest Monitor-1 = (auto) / 모니터 목록 · Guest Monitor-2 = (none) / (auto) / 목록 · 기본 (auto) 12-31) + 그 아래 `▶ Settings` (Stretch · Scale Cap ·
   AA · CRT · Scanline · RGB Mask — 모니터마다 · (none) 이어도 — Switch Guest Monitor 핫키 · 데스크톱 창의 둘째 창이 쓴다) +
   **Policies** (읽기 전용 — 값은 Manager, §4.1 · §4.2): Log on Spare Monitors · GPU Rendering (`gpu_postfx` — 환경 `POSTFX_GL` 이 이김) · Pause Dimming.
   (auto) 의 풀이 = 컴퓨터 층의 선택 → 연결된 호스트 모니터를 안정된 순서로 1 번부터.  머신 폴더가 USB 로 다른 컴퓨터에 가도 화면은 늘 나온다.
@@ -250,7 +250,8 @@ Stretch 같은 화면 렌더는 게스트 장치가 아니라 호스트 쪽이�
   crt_mask) · `[display] video_monitor`.
 - **나머지 호스트 모니터** (2026-11-18 사용자 · `src/host/drm_spare.c`): GPU 장치에서 게스트 출력을 세운 직후, 게스트에
   주지 않은 출력마다 **Log on Spare Monitors** (기본 켬) 면 Host Log 콘솔 (`render/logcon.c` — Terminus 8x16 … 16x32 중 그 모니터에서
-  줄 높이가 5.5 mm 에 가장 가까운 크기 (EDID 의 가로 mm · 없으면 96 dpi) · 없는 글자는 Unifont · 회색 글씨 검은 바탕 · 위부터 채우고 차면 스크롤 · 긴 줄은 접음 · 초당 최대 20 번),
+  줄 높이가 5.5 mm 에 가장 가까운 크기 (EDID 의 가로 mm · 없으면 96 dpi) · 없는 글자는 Unifont · 검은 바탕에 회색, 로그 출처별 색은 Host Log 앱과 같음 · 위부터 채우고 차면 스크롤 · 긴 줄은 접음 · 초당 최대 20 번
+  · 맨 아래 줄 = 디버그 콘솔의 `>` 줄, 닫혀 있으면 흐리게 여는 키만 — 콘솔을 열면 주 화면도 이 화면이 된다 (2026-12-30 사용자 · DEBUG-INFRA §4)),
   끄면 그 CRTC 를 끈다 (신호 없음 → 모니터 절전).  다른 게스트 모니터의 host 선택이 가리키는 출력 · CRTC 가 모자란 출력도 끈다.
 - ★§mon-follow **모니터 대피** (2026-12-30 · 사용자 요청 · 베어메탈 전용 · `src/host/drm_follow.c` + `drm.c output_move`): 화면은 꽂혀 있는 모니터를 따라간다.
   | 일어난 일 | 화면 |
@@ -265,7 +266,7 @@ Stretch 같은 화면 렌더는 게스트 장치가 아니라 호스트 쪽이�
 
   저장된 설정은 안 바꾼다.  같은 그래픽 카드 안에서만 옮긴다.  Manager 도 같다.  노브 `MON_FOLLOW=0` = 끔 ·
   `MON_FOLLOW_TEST="20:Virtual-1=off,35:Virtual-1=on"` = 손 없이 뽑고 꽂기 (초:출력=on|off|detect).
-  확인 = QEMU virtio-gpu 출력 둘 (`QEMU_GPU=virtio2` 그림까지 · GPU 합성은 `virtio2gl` 로그와 첫 출력의 그림).  실물 (amdgpu) = 한 모니터 머신만 확인.
+  확인 = QEMU virtio-gpu 출력 둘 (`QEMU_GPU=virtio2` 그림까지 · GPU 합성은 `virtio2gl` 로그와 첫 출력의 그림).  실물 (amdgpu) = 한 모니터 머신에서 케이블을 뽑아 확인 (2026-12-30 사용자).
   게스트 모니터 둘 = `QEMU_OUTPUTS=3` 에서 비디오 카드 둘 머신으로 시작 · 빼기 · 꽂기 확인 (실물은 아직).
 - 열린 안 (구현 안 됨): **컴퓨터별 배치 기억** — 연결된 모니터들의 EDID 조합을 열쇠로 VM 안에 배치 표를 두면, 알던 컴퓨터로
   돌아왔을 때 그 배치가 돌아온다 (처음 보는 조합 = Auto).
@@ -323,7 +324,7 @@ Stretch 같은 화면 렌더는 게스트 장치가 아니라 호스트 쪽이�
 
 | 분류 (페이지 이름) | 동작 (INI 키) |
 |---|---|
-| General | Open Menu (`menu`, 기본 Ctrl+Alt+Pause) · Open Setup (`setup`, 기본 Ctrl+Alt+S) · Open Debug Console (`debug_console`, 기본 Ctrl+Alt+B) · Pause / Resume (`pause`) · Power Off (`power_off`, 기본 Ctrl+Alt+End — **디버그 빌드에만**) · 베어메탈에만: Volume Up / Down (`volume_up` · `volume_down`, 기본 Ctrl+Alt+↑ / ↓) · Mute On/Off (`volume_mute`) — Setup · Manager 화면에서도 듣는다 |
+| General | Open Menu (`menu`, 기본 Ctrl+Alt+Pause) · Open Setup (`setup`, 기본 Ctrl+Alt+S) · Open Debug Console (`debug_console`, 기본 Ctrl+Alt+B) · Pause / Resume (`pause`) · Power Off (`power_off`, 기본 Ctrl+Alt+End — **디버그 빌드에만**) · 베어메탈에만: Volume Up / Down (`volume_up` · `volume_down`, 기본 Ctrl+Alt+↑ / ↓) · Mute On/Off (`volume_mute`) · Switch Machine (`switch_machine`, 기본 Ctrl+Alt+Home — [DESIGN-MULTI-MACHINE.md](DESIGN-MULTI-MACHINE.md) §3 · Manager ▶ Settings 에만 · `(none)` 없음) — Setup · Manager 화면에서도 듣는다 |
 | Snapshot, Screenshot & Video | 소제목 셋 — Snapshot: `snapshot_mgr` · `quick_save` · `quick_load` / Screenshot: `take_shot` · `open_gallery` / Video Capture: `video_capture` · `open_video_folder` — Tools 의 Snapshots · Screenshots · Video Capture 페이지와 같은 묶음 (2026-11-22 사용자) |
 | Inspection Tools | `open_hostlog` · `open_exec` · `open_memview` |
 | Input & Output Macro | Open Macro Editor (`macro_app`, 기본 바인딩 없음) — 게스트에서 바로 매크로 앱 (§11) · Stop / Resume Macros (`macro_stop`, 기본 바인딩 없음) — 매크로 킬 스위치 ([DESIGN-MACRO.md](DESIGN-MACRO.md) §7) (입력 녹화는 매크로 편집기의 Insert ▶ Record Input — [DESIGN-MACRO.md](DESIGN-MACRO.md) §11.14) |
@@ -495,6 +496,11 @@ OS Adapter 전체 설정은 **OS Adapter Manager** ([DESIGN-INSTALL-LAYOUT.md](.
     옛 파일의 none 은 기본값 · DESIGN-MACRO §11.14 · 2026-12-28 사용자): 게스트에서 호스트로 돌아오는 길이자 녹화 모드를 끝내는 키다.  Manager 핫키 페이지는
     Ctrl/Alt + 키를 누르면 바로 저장 (다른 동작이 쓰던 키면 그 동작이 이 동작의 옛 키를 받는다 — Setup 과 같은 교환).
   - 동영상 녹화: 행마다 같은 규칙 (팝업 첫 줄 `(auto)` · Source Monitor 는 제외 — 그 행의 `auto` 는 값이다).
+- **켜진 머신에도 바로** (2026-12-31 사용자 · §multi — Manager 가 머신과 함께 켜져 있다): 저장하면 `runreg_prefs` 의 번호가 오르고, 다른 프로세스는
+  `pref_cfg_poll()` (UI 스레드) 로 그것을 보고 파일을 다시 읽는다.  핫키 · Pause Dimming 은 즉시, 녹화는 다음 녹화부터, 시간대 · 인터넷 시간은 다음 시작부터.
+  방금 정한 키는 한 번 뗀 뒤부터 듣는다 (정하려고 누른 것이 첫 사용이 되지 않게).
+- **머신 위의 핫키** (`hotkey_app_wide` — 지금은 Switch Machine 하나): 선호 층에만 있다.  머신이 같은 키를 다른 동작에 쓰고 있으면 전환이 이긴다 ·
+  머신 Setup 은 그 키를 거절한다.
 - **구현**: `src/config/pref_cfg.{h,c}` — `<install>/manager/settings.ini` (`OSA_INSTALL` 없으면 공장값).  머신 쪽 `(auto)` = 핫키
   `hotkey_auto()` (mods 0xFF · key 0) · 녹화 `VCAP_AUTO` (0xFF).  풀이 = `setup_cfg_hotkey()` · `setup_cfg_vcap()` (input_router ·
   vidcap · REC 표시가 쓴다).  SETUP.INI 두 절에 `layered = yes` 표식 — 없는 옛 파일은 코드 기본값과 같은 값을 `(auto)` 로 읽는다

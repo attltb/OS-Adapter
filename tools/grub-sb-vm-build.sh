@@ -95,8 +95,8 @@ echo "[grub-sb] VM: apt + autogen + configure + make (several minutes)"
 timeout 3600 qemu-system-x86_64 -enable-kvm -cpu host -m 4G -smp 8 \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -drive file="$W/disk.qcow2",if=virtio,format=qcow2 \
-    -drive file="$W/seed.iso",media=cdrom -drive file="$W/xfer.ext4",if=virtio,format=raw \
+    -drive file="$W/disk.qcow2",if=virtio,format=qcow2,cache=unsafe \
+    -drive file="$W/seed.iso",media=cdrom -drive file="$W/xfer.ext4",if=virtio,format=raw,cache=unsafe \
     -vga std -display none -no-reboot -serial file:"$W/serial.log" -nic user,model=virtio-net-pci >/dev/null 2>&1 || true
 tr -d '\r' < "$W/serial.log" | grep -a '^GRUBBUILD' || true
 debugfs -R "rdump /out $(realpath build/grub-osa)" "$W/xfer.ext4" >/dev/null 2>&1 || true

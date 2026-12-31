@@ -227,6 +227,9 @@ struct SDL_Window;
 int  osa_win_arranged(struct SDL_Window *w);   /* §win-snap — Windows has it snapped (Win+Left … · snap layouts) */
 void osa_win_ready(void);   /* the new process's window is up: the one before ends (host/win/compat.c execv) */
 void osa_win_signal_event(int sig, const char *name, void (*fn)(int));   /* a «signal» from outside = the named event Local\<name>-<pid> (dev harness: shot · key) */
+unsigned osa_win_start_machine(void);                     /* §multi (compat.c) */
+void osa_win_let_front(unsigned pid);                     /* §multi (runreg_win.c) */
+unsigned long long osa_win_free_ram_mb(void);
 /* §win-box (host/win/box_win.c — the Manager's box runner: ui_manager.c box_prepare) */
 const char *osa_win_tool(const char *name);               /* <this exe's folder>\<name>, if it is there · NULL */
 /* a helper that runs beside us (ui/mgr_install.c): its output as it comes (r > 0 bytes · 0 = it has ended · -1 = nothing now) ·

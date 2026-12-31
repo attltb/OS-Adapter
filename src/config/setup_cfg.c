@@ -102,8 +102,9 @@ void setup_cfg_set_defaults(setup_cfg_t *c)
     c->post_dwell_sec       = 1;
     for (UINT32 m = 0; m < GUEST_MONITORS; m++) {
         guest_monitor_cfg_t *g = &c->mon[m];
-        /* Monitor-1 on the first connected host monitor; Monitor-2 on none. */
-        str_set(g->host, sizeof g->host, m == 0 ? "" : "none");
+        /* (auto): Monitor-1 on the first connected host monitor, Monitor-2 on the next one (12-31 user: with (none), a second
+         * video card was found by the guest and its picture was nowhere). */
+        str_set(g->host, sizeof g->host, "");
         g->stretch_mode = STRETCH_MODE_FIT;   /* §fit-default (2026-12-20 user) — 1024x768 at a whole scale left most of a 1920x1080 screen black */
         g->scale_cap    = SCALE_CAP_AUTO;
         g->aa_enabled   = TRUE;
@@ -391,7 +392,11 @@ hotkey_binding_t setup_cfg_hotkey(const setup_cfg_t *c, hotkey_action_t a)
 {
     hotkey_binding_t none = { 0, 0 };
     if (!c || a >= HOTKEY_ACTION_COUNT) return none;
-    const hotkey_binding_t b = !hotkey_is_auto(&c->hotkeys[a]) ? c->hotkeys[a] : setup_cfg_hotkey_inherited(c, a);
+    const hotkey_binding_t sw = pref_cfg_get()->hotkeys[HOTKEY_ACTION_SWITCHER];
+    if (hotkey_app_wide(a)) return sw.key ? sw : hotkey_default_binding(a);
+    hotkey_binding_t b = !hotkey_is_auto(&c->hotkeys[a]) ? c->hotkeys[a] : setup_cfg_hotkey_inherited(c, a);
+    if (b.key && hotkey_same(&b, &sw) && hotkey_available(HOTKEY_ACTION_SWITCHER))      /* taken: a machine's own pick from before */
+        b = a == HOTKEY_ACTION_OPEN_MENU ? pref_cfg_get()->hotkeys[a] : none;
     if (a == HOTKEY_ACTION_OPEN_MENU && !b.key) return hotkey_default_binding(a);   /* §11.14 — never none (an old file) */
     return b;
 }
@@ -919,6 +924,7 @@ static EFI_STATUS cb(const char *section, const char *key,
             return EFI_SUCCESS;
         }
         hotkey_action_t act = (hotkey_action_t)ai;
+        if (hotkey_app_wide(act)) return EFI_SUCCESS;        /* (a file from the first day: Manager ▶ Settings has it) */
         hotkey_binding_t b;
         if (!hotkey_parse(value, &b)) {
             serial_printf("setup_cfg: hotkeys.%s: bad value '%s'\n", key, value);
@@ -1068,6 +1074,12 @@ EFI_STATUS setup_cfg_load(setup_cfg_t *c)
 {
     EFI_STATUS st = load_path(c, "/SETUP.INI");
     post_pictures(c);
+    /* A machine saved before Monitor-2's default became (auto) has «none» written out although nobody chose it.  Without a
+     * second card it says nothing, so it is dropped here and the card added later shows; with a card it stays the user's. */
+    if (!devcfg_video2_present(&c->devs)) {
+        guest_monitor_cfg_t *g = &c->mon[CARD_MON_IDX(*c, 1)];
+        if (ini_streq_ci(g->host, "none")) str_set(g->host, sizeof g->host, "");
+    }
     return st;
 }
 
@@ -1455,7 +1467,7 @@ static EFI_STATUS write_ini(const setup_cfg_t *c)
         char tmp[HOTKEY_STR_MAX];
         for (UINT32 i = 0; i < HOTKEY_ACTION_COUNT; i++) {
             const char *k = hotkey_action_ini_key((hotkey_action_t)i);
-            if (!k) continue;
+            if (!k || hotkey_app_wide((int)i)) continue;
             n = append_str(g_ini_buf, cap, n, k);
             n = append_str(g_ini_buf, cap, n, " = ");
             hotkey_format_ini(&c->hotkeys[i], tmp, sizeof(tmp));

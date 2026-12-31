@@ -1146,25 +1146,17 @@ int osi_win_shim_trusted(const char *cafile, char *ca, size_t cap)
     return 0;
 }
 
-/* a PE file with an Authenticode signature (its security directory is not empty) — the kernel make-release.sh
- * signs.  Which key signed it is not checked here (the firmware does, through shim). */
-static int pe_signed(const char *path)
+/* osi.h: the kernel's signature (its head only: osi_plat_read refuses a file bigger than its buffer) */
+int osi_pe_signed(const char *path)
 {
     unsigned char h[1024];
-    wchar_t *w = W8(path);                         /* the head only (osi_plat_read refuses a file bigger than its buffer) */
+    wchar_t *w = W8(path);
     FILE *f = _wfopen(w, L"rb");
     free(w);
-    if (!f) return 0;
+    if (!f) return -1;
     size_t n = fread(h, 1, sizeof h, f);
     fclose(f);
-    if (n < 0x40) return 0;
-    uint32_t pe = h[0x3c] | h[0x3d] << 8 | h[0x3e] << 16 | (uint32_t)h[0x3f] << 24;
-    if (pe + 24 + 2 > n || memcmp(h + pe, "PE\0\0", 4)) return 0;
-    unsigned magic = h[pe + 24] | h[pe + 25] << 8;
-    size_t dd = pe + 24 + (magic == 0x20b ? 112 : 96) + 4 * 8;             /* data directory 4 = security */
-    if (dd + 8 > n) return 0;
-    uint32_t sz = h[dd + 4] | h[dd + 5] << 8 | h[dd + 6] << 16 | (uint32_t)h[dd + 7] << 24;
-    return sz > 0;
+    return osi_pe_head_signed(h, n);
 }
 
 static int sha256(const void *a, size_t an, const void *b, size_t bn, unsigned char out[32])
@@ -1206,7 +1198,7 @@ int osi_win_sb_enroll(const char *kernel, const char *dest, const char *pw, char
 {
     if (msg && msgcap) msg[0] = 0;
     if (!osi_secure_boot_on() && !sb_force()) return 0;
-    if (!pe_signed(kernel)) {
+    if (osi_pe_signed(kernel) != 1) {
         snprintf(err, errcap, "Secure Boot is on, but this build's kernel is not signed with the OS Adapter project key "
                               "(a development build) — the firmware would refuse it");
         return -1;

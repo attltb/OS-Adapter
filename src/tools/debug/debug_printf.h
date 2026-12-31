@@ -60,7 +60,7 @@ typedef enum {
     DBG_CLS_KWEDGE,   /* i8042 입력 막힘 감시 (host/vmm_test.c) */
     DBG_CLS_IRQ0,     /* IRQ0 전달 요약 2 s 마다 (guest/pic/pic.c) — PIC 는 사건마다라 따로 */
     DBG_CLS_PITPHASE, /* CH0 control-word 쓰기가 OUT 의 어느 반주기에 떨어지나 (guest/pit/pit.c) — PIT 는 프로그래밍마다라 따로 */
-    DBG_CLS_KMSG,     /* 커널 로그 덤프의 drm/fb 필터를 끈다 (host/drm.c) */
+    DBG_CLS_KMSG,     /* 커널 로그를 거르지 않고 모두 (host/kmsg.c) */
     DBG_CLS_MSR,      /* 게스트 MSR 접근 (jit/handlers.c) */
     DBG_CLS_PGFLT,    /* JIT 페이지 폴트 (jit/mmu.c) */
     DBG_CLS_KIRQ,     /* KVM 백엔드 IRQ 주입 (kvm.c) */
