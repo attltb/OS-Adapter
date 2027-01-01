@@ -2021,6 +2021,9 @@ static BOOLEAN create_mouse_packet(BOOLEAN force_enq)
     if (send_dx < -256) send_dx = -256;
     if (send_dy > 255)  send_dy = 255;
     if (send_dy < -256) send_dy = -256;
+    /* §mouse-aa00: +170, 0 puts AA 00 on the wire — what a mouse says when it has just been plugged in.  Win98 takes it for that and drops the
+     * move (169 and 171 go through): send 169, and the 1 left over in the next packet. */
+    if (send_dx == 0xAA && !send_dy) send_dx = 0xA9;
 
     mouse_state.delayed_dx = dx - send_dx;
     mouse_state.delayed_dy = dy - send_dy;

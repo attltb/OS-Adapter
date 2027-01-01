@@ -86,9 +86,12 @@ void macro_rec_hotkey_taken(UINT16 key)
     add(&m);
 }
 
+static UINT8 g_btn_last;
 void macro_rec_mouse(INT16 dx, INT16 dy, INT8 dz, UINT8 buttons)
 {
     if (g_macro_rec_self || ui_consumes_input()) return;
+    if (!dx && !dy && !dz && buttons == g_btn_last) return;   /* a move the host mouse's dpi made less than one count */
+    g_btn_last = buttons;
     rev_t e = { .g = guest_now(), .mouse = 1, .dx = dx, .dy = dy, .dz = dz, .btn = buttons };
     add(&e);
 }
@@ -100,7 +103,7 @@ void macro_rec_start(void)
     macro_stop_actions();                                     /* nothing of the macros' own runs into it (§11.14) */
     pthread_mutex_lock(&g_mtx);
     nev = 0; g_start = guest_now(); g_end = 0;
-    g_btn0 = mouse_dev_buttons();                             /* (not the first report's: that can be the first press) */
+    g_btn0 = g_btn_last = mouse_dev_buttons();                             /* (not the first report's: that can be the first press) */
     memset(g_skip_up, 0, sizeof g_skip_up);
     g_macro_rec_on = TRUE;
     pthread_mutex_unlock(&g_mtx);

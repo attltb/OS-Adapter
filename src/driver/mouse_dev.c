@@ -292,11 +292,12 @@ void mouse_dev_report(INT16 dx, INT16 dy, INT8 dz, UINT8 buttons)
     { extern void mouse_ev_host(INT16, INT16); if (dx || dy) mouse_ev_host(dx, dy); }   /* §mouse-ev */
     UINT8 sink = ui_consumes_input() ? INPUT_SINK_PS2 : g_msink;   /* the UI cursor reads PS/2's */
     if (sink >= INPUT_SINKS) return;                                /* not the guest's mouse */
-    if (__builtin_expect(g_macro_rec_on, 0)) macro_rec_mouse(dx, dy, dz, buttons);
+    const UINT8 hand = buttons;
     if (__builtin_expect(g_macro_in_n, 0) && !g_macro_rec_self && !ui_consumes_input()) buttons = macro_in_mouse(buttons, &dz);   /* §11.19 */
     mlock();
     mouse_acc_t *m = &mouse_s[sink];
-    mouse_dpi_scale(&dx, &dy);
+    if (!g_macro_rec_self) mouse_dpi_scale(&dx, &dy);               /* a macro's moves are the guest's counts already — the host mouse's
+                                                                     *   dpi must not shrink them (100 came out as 7 with a fast mouse plugged in) */
     { extern void mouse_trace(char, INT32, INT32); if (dx || dy) mouse_trace('G', dx, dy); }   /* §mouse-trace */
     if (!g_first_tsc && (dx || dy || dz)) g_first_tsc = tsc_now();
     m->delayed_dx += dx;
@@ -310,6 +311,7 @@ void mouse_dev_report(INT16 dx, INT16 dy, INT8 dz, UINT8 buttons)
     if (m->delayed_dy > 2048)  m->delayed_dy = 2048;
     if (m->delayed_dy < -2048) m->delayed_dy = -2048;
     munlock();
+    if (__builtin_expect(g_macro_rec_on, 0)) macro_rec_mouse(dx, dy, dz, hand);   /* what the guest gets: played back as it is */
 
     if (notify_cb)
         notify_cb();

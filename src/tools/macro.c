@@ -1149,7 +1149,28 @@ static int f_ptr_pick(lua_State *s)
     lua_pushinteger(s, n);
     return 1;
 }
-static int f_ptr_lost(lua_State *s) { (void)s; g_ptr_n = 0; return 0; }
+/* the card's cursor, unless it is one that did not follow the mouse (a game draws its own and left the card's where it was): out until it moves */
+static BOOLEAN g_card_dead; static INT32 g_card_x, g_card_y;
+static BOOLEAN card_pointer(INT32 *x, INT32 *y)
+{
+    if (!vga_pointer(x, y)) return FALSE;
+    if (g_card_dead && *x == g_card_x && *y == g_card_y) return FALSE;
+    g_card_dead = FALSE;
+    return TRUE;
+}
+static int f_ptr_lost(lua_State *s) { (void)s; g_ptr_n = 0; if (vga_pointer(&g_card_x, &g_card_y)) g_card_dead = TRUE; return 0; }
+
+/* _ptr_agree() → do the places found in memory hold the same?  (the system's and the game's own: the game's comes later) */
+static int f_ptr_agree(lua_State *s)
+{
+    INT32 x = 0, y = 0, u, v; BOOLEAN ok = TRUE;
+    for (UINT32 i = 0; i < g_ptr_n; i++)
+        if (!pc_read(&g_ptr_at[i], &u, &v)) ok = FALSE;
+        else if (!i) { x = u; y = v; }
+        else ok = ok && u == x && v == y;
+    lua_pushboolean(s, ok);
+    return 1;
+}
 
 /* _picture() → w, h of the guest's graphics picture · nil in a text mode */
 static int f_picture(lua_State *s)
@@ -1168,7 +1189,7 @@ static int f_pointer(lua_State *s)
     INT32 x, y;
     const surface_t f = guest_present_peek(NULL);
     const INT32 w = (INT32)f.used.w, h = (INT32)f.used.h;
-    if (!f.pixels || ((!vga_pointer(&x, &y) || x >= w || y >= h || x <= -32 || y <= -32) && !pc_vote(g_ptr_at, g_ptr_n, w, h, &x, &y))) { lua_pushnil(s); return 1; }
+    if (!f.pixels || ((!card_pointer(&x, &y) || x >= w || y >= h || x <= -32 || y <= -32) && !pc_vote(g_ptr_at, g_ptr_n, w, h, &x, &y))) { lua_pushnil(s); return 1; }
     lua_pushinteger(s, x); lua_pushinteger(s, y); lua_pushinteger(s, f.used.w); lua_pushinteger(s, f.used.h);
     return 4;
 }
@@ -1725,42 +1746,58 @@ static const char prelude[] =
     "  mouse_path(p) end\n"
     /* mouse_to(x, y [, timeout]) → true · false, why.  The guest scales what the mouse sends (speed · acceleration), so it goes
      * there by looking: send some of what is left, wait for the pointer to come to rest, look again. */
-    "function _find_pointer()\n"                                             /* §mac-ptr2: into the corners and back, twice */
+    "_ptr_seen = false\n"
+    "_ptr_lag = nil\n"                                                       /* the longest the pointer took to show a move (s) · nil: not seen yet */
+    "function _find_pointer(rest)\n"                                             /* §mac-ptr2: into the corners and back, twice */
     "  local w, h = _picture(); if not w then return false, 'text mode' end\n"
     "  local n = math.ceil(math.max(w, h) / 1000)\n"
-    "  local function push(d) for i = 1, n do mouse_move(d, d) end; sleep(0.12) end\n"
+    "  local function push(d) for i = 1, n do mouse_move(d, d) end; sleep(rest) end\n"
     "  push(2000); if _ptr_scan(w - 1, h - 1, true) == 0 then return false end\n"
     "  push(-2000); _ptr_scan(0, 0); push(2000); _ptr_scan(w - 1, h - 1); push(-2000)\n"
     "  if _ptr_scan(0, 0) == 0 then return false end\n"
-    "  for k = 1, 6 do for i = 1, 6 do mouse_move(4 + k, 9 - k); sleep(0.01) end; sleep(0.12)\n"
+    "  for k = 1, 6 do for i = 1, 6 do mouse_move(4 + k, 9 - k); sleep(0.01) end; sleep(rest)\n"
     "    if _ptr_pick(w, h, k == 6) == 0 then return false end end\n"
     "  return true end\n"
     "function _mouse_to(x, y, t)\n"
     "  local t1, looked = guest_time() + (t or 3), 0\n"
     "  local function look()\n"                                              /* its time is not the caller's */
     "    if looked >= 2 then return nil end; looked = looked + 1\n"
-    "    local a = guest_time(); local ok = _find_pointer(); t1 = t1 + guest_time() - a\n"
+    "    local a = guest_time(); local ok = _find_pointer(looked == 1 and 0.3 or 0.7); t1 = t1 + guest_time() - a\n"
     "    if ok then return pointer() end end\n"
     "  local px, py, w, h = pointer(); if not px then _ptr_lost(); px, py, w, h = look() end\n"
     "  if not px then return false, 'the guest\\'s pointer was not found' end\n"
     "  if x < 0 or y < 0 or x >= w or y >= h then return false, 'outside the picture' end\n"
     "  local still, close = 0, 0\n"
+    /* A game may take in the mouse once a frame, and late: wait for the move to show, then until nothing has changed for longer than
+     * the longest wait seen — what is still on its way would be sent twice. */
+    "  local function quiet() return math.min(0.5, math.max(0.02, (_ptr_lag or 0.1) * 1.5)) end\n"
+    "  local function rest(wait)\n"                                         /* → x, y, moved, gone */
+    "    local nx, ny, moved, seen, a = px, py, false, false, guest_time(); local last = a\n"
+    "    while true do sleep(0.005); local now, ax, ay = guest_time(), pointer()\n"
+    "      if ax then seen = true\n"                                          /* (nil: Win 3.1 drivers turn it off for a moment as they move it) */
+    "        if ax ~= nx or ay ~= ny then\n"
+    "          _ptr_lag = math.max(now - last, moved and _ptr_lag or (_ptr_lag or 0) * 0.7)\n"
+    "          nx, ny, moved, last = ax, ay, true, now end end\n"
+    "      if now - last >= (moved and quiet() or wait) then return nx, ny, moved, not seen end end end\n"
     "  local function part(e) if math.abs(e) <= 4 then return e end\n"
     "    return e > 0 and math.min(e // 2, 200) or -math.min(-e // 2, 200) end\n"
     "  while guest_time() < t1 do\n"
     "    local ex, ey = x - px, y - py\n"
-    "    if ex == 0 and ey == 0 then return true end\n"
-    "    if math.abs(ex) <= 1 and math.abs(ey) <= 1 then close = close + 1; if close > 4 then return true end end\n"
+    "    if (ex == 0 and ey == 0 and _ptr_seen) or close > 4 then\n"          /* there — and it stays, in every place that holds it */
+    "      local nx, ny, moved = rest(math.max(0.03, quiet()))\n"
+    "      if not moved then for i = 1, 60 do if _ptr_agree() then break end; sleep(0.005) end; return true end\n"
+    "      px, py = nx, ny; ex, ey = x - px, y - py end\n"
+    "    if math.abs(ex) <= 1 and math.abs(ey) <= 1 then close = close + 1 end\n"
+    "    if ex == 0 and ey == 0 and not _ptr_seen then ex, ey = x > 9 and -4 or 4, y > 9 and -4 or 4 end\n"   /* there already, says a pointer never seen to move: see it move */
+    "    if ex ~= 0 or ey ~= 0 then\n"
     "    mouse_move(part(ex), part(ey))\n"
-    "    local nx, ny, same, moved, gone = px, py, 0, false, 0\n"
-    "    for i = 1, 25 do sleep(0.005); local ax, ay = pointer()\n"
-    "      if not ax then gone = gone + 1\n"                                   /* Win 3.1 drivers turn it off for a moment as they move it */
-    "      elseif ax ~= nx or ay ~= ny then nx, ny, same, moved = ax, ay, 0, true else same = same + 1 end\n"
-    "      if moved and same >= 4 then break end end\n"
-    "    still = moved and 0 or still + 1\n"
-    "    if gone >= 25 or still >= 4 then _ptr_lost(); nx, ny = look(); still = 0\n"
+    "    local small = math.abs(ex) <= 4 and math.abs(ey) <= 4\n"             /* the guest may make nothing of so little */
+    "    local nx, ny, moved, gone = rest(small and _ptr_lag and math.max(0.125, _ptr_lag * 3) or 0.5)\n"
+    "    if not t then t1 = t1 + math.max(0, (_ptr_lag or 0) - 0.03) * 2.5 end\n"   /* a slow guest gets the time it takes */
+    "    still = moved and 0 or still + 1; _ptr_seen = _ptr_seen or moved\n"
+    "    if gone or still >= 4 then _ptr_lost(); _ptr_lag = nil; nx, ny = look(); still = 0\n"
     "      if not nx then return false, 'the pointer does not follow' end end\n"
-    "    px, py = nx, ny end\n"
+    "    px, py = nx, ny end end\n"
     "  return false, 'timeout' end\n"
     "function mouse_to(x, y, t)\n"                                           /* a macro that clicks next: why it is not there goes in the Log */
     "  local ok, why = _mouse_to(x, y, t); if not ok then log('mouse_to(' .. x .. ', ' .. y .. '): ' .. why) end\n"
@@ -1789,6 +1826,7 @@ static const luaL_Reg api[] = {
     { "play", f_play }, { "screenshot", f_screenshot }, { "guest_time", f_guest_time },
     { "press", f_press }, { "type_text", f_type_text }, { "key_down", f_key_down }, { "key_up", f_key_up },
     { "mouse_move", f_mouse_move }, { "pointer", f_pointer }, { "_ptr_scan", f_ptr_scan }, { "_ptr_pick", f_ptr_pick }, { "_ptr_lost", f_ptr_lost }, { "_picture", f_picture }, { "mouse_button", f_mouse_button },
+    { "_ptr_agree", f_ptr_agree },
     { "sleep", f_sleep }, { "host_sleep", f_host_sleep }, { "wait_text", f_wait_text }, { "wait_event", f_wait_event },
     { "screen_size", f_screen_size }, { "screen_text", f_screen_text },
     { "image", f_image }, { "wait_appears", f_wait_appears }, { "wait_changes", f_wait_changes }, { "matches", f_matches }, { "find", f_find },

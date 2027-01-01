@@ -2296,18 +2296,20 @@ void vga_geom_dump(const char *when)
  * virtio's are).  It is read off the shape: the corner pixel is drawn = an arrow, its tip · the same upside down = I-beam,
  * hourglass, sizing arrows, cross: the middle · else a hand: the middle of the topmost row.  (An I-beam taken by its corner sent
  * a macro ~10 px beside the text field — and out of a low one, where the arrow comes back, and in again.) */
-static void ptr_hot(const UINT64 *r, INT32 *hx, INT32 *hy)
+static BOOLEAN ptr_hot(const UINT64 *r, INT32 *hx, INT32 *hy)      /* FALSE: nothing is drawn */
 {
     int t = -1, b = -1; UINT64 all = 0;
     for (int i = 0; i < 64; i++) if (r[i]) { if (t < 0) t = i; b = i; all |= r[i]; }
     *hx = *hy = 0;
-    if (t < 0 || (r[0] >> 63) || ((r[0] | r[1]) >> 62)) return;
+    if (t < 0) return FALSE;
+    if ((r[0] >> 63) || ((r[0] | r[1]) >> 62)) return TRUE;
     int on = 0, off = 0;
     for (int i = t; i <= b; i++) { on += __builtin_popcountll(r[i]); off += __builtin_popcountll(r[i] ^ r[t + b - i]); }
     const BOOLEAN mid = off * 5 <= on;
     const UINT64 span = mid ? all : r[t];
     *hx = (__builtin_clzll(span) + 63 - __builtin_ctzll(span)) / 2;
     *hy = mid ? (t + b) / 2 : t;
+    return TRUE;
 }
 
 /* Where the pointer is, as the driver last wrote it (not as the last frame drew it).  FALSE = no hardware cursor is on — text,
@@ -2351,7 +2353,7 @@ BOOLEAN vga_pointer(INT32 *x, INT32 *y)
             for (UINT32 k = 0; k < n / 8u; k++)
                 r[i] |= (UINT64)(UINT8)(vs.memory[(a0 + i * pitch + k) & mask] | vs.memory[(a0 + i * pitch + k + p1) & mask]) << (56u - 8u * k);
     } else return FALSE;
-    ptr_hot(r, &hx, &hy);
+    if (!ptr_hot(r, &hx, &hy)) return FALSE;     /* an empty shape: a game hid the pointer and draws its own — the place is where it was left */
     *x += hx; *y += hy;
     return TRUE;
 }
