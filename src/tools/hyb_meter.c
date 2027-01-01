@@ -64,6 +64,7 @@ typedef struct {
     UINT64 n_dq, n_dqpg, n_dfound;      /* §dl-split — 준비 안의 WHPX 조회 호출 · 조회 범위 쪽 · 찾은 쪽 */
     UINT64 pf_all, pf_guest;            /* perf — 이 스레드의 전체 사이클 · 게스트 모드 사이클 (틱마다 읽는다) */
     UINT64 i0_m;                        /* §irq-keepup — 그중 앞 IRQ0 이 아직 걸려 있던 엣지 (잃음 · 늦게 몰아 배달) */
+    UINT64 i0_cut;                      /* §kpit-floor — KVM 의 주기 하한이 이 틱의 게스트 타이머를 잘랐으면 게스트가 건 빈도 (/s) */
     UINT64 i0_r, i0_l;                  /* §time-fidelity — IRQ0 엣지 올림 · 끝내 잃음 (pic_irq0_fidelity 의 틱 차분) */
     UINT64 n_swd[2], t_swp[2][4];       /* §hyb-swcost — 방향별 (0 = → JIT · 1 = → HV) 전환 수 · 단계별 TSC (SMM 검사 · SMBASE · 캐시 · 엔진 세우기) */
 } hyb_acc_t;
@@ -560,6 +561,14 @@ static void dec_step(int eng, const hyb_acc_t *a, UINT64 xs, UINT64 busy_us, UIN
         } else if (eng == VCPU_CPU_JIT_ONLY && fail_rate) {
             if (g_dec_now_ms - fail_ms > g_hold_max_ms) fail_rate = 0;
             else if (a->i0_r * 1000u / g_tick_ms * 4u >= fail_rate * 3u) want = FALSE;
+        }
+        /* §kpit-floor — not a guess: KVM runs the timer slower than the guest asked, so the guest's own clock is slow.  One tick
+         *   is enough — a Hybrid that visits JIT for a few ms every 100 ms never gets 3 ticks of one stint (Sango: 8 visits/s). */
+        if (eng == VCPU_CPU_HV_ONLY && a->i0_cut && !keep_fired) {
+            static UINT32 said;
+            if (said++ < 4u) serial_printf("[hybrid] %lu.%lus KVM 커널 타이머의 주기 하한에 걸림 — 게스트가 건 IRQ0 %lu/s → JIT (§kpit-floor)\n",
+                                           g_dec_now_ms / 1000, (g_dec_now_ms % 1000) / 100, a->i0_cut);
+            want = TRUE; keep_fired = TRUE; fail_rate = a->i0_cut; fail_ms = g_dec_now_ms; g_keep_hold = TRUE;
         }
         if (eng == VCPU_CPU_JIT_ONLY) g_keep_hold = fail_rate && g_dec_now_ms - fail_ms <= g_hold_max_ms
                                                    && a->i0_r * 1000u / g_tick_ms * 4u >= fail_rate * 3u;   /* §hyb-fast 도 따른다 */
@@ -1326,6 +1335,23 @@ static void hyb_meter_tick(void *arg, UINT64 sched)
         lapic_tick_fidelity(&ar, &am, &al);
         if (!lapic_pic_path_live()) { a.i0_r = 0; a.i0_l = 0; a.i0_m = 0; }
         a.i0_r += ar - ar0; a.i0_m += am - am0; a.i0_l += al - al0; ar0 = ar; am0 = am; al0 = al; }
+#ifndef _WIN32
+    {   /* §kpit-floor (2027-01-01 Sango) — HV with the 8254 in the kernel: pic.c counts none of its edges, so §irq-keepup saw 0
+         *   and could not fire.  Due = this tick's HV time ÷ the guest's period; short = what KVM's period floor cuts off, or due − injections (that statistic counts every vector
+         *   and repeats, so it only errs towards «kept up»). */
+        extern BOOLEAN pit_kirq_rate(UINT64 *asked_ns, UINT64 *run_ns); extern UINT64 kvm_backend_kstat(int which);
+        static UINT64 j0; const UINT64 j = kvm_backend_kstat(2), inj = j - j0; j0 = j;
+        UINT64 want_ns, run_ns;
+        if (eng == VCPU_CPU_HV_ONLY && pit_kirq_rate(&want_ns, &run_ns)) {
+            const UINT64 due = us(a.t_run + a.t_hdl) * 1000u / want_ns;
+            const UINT64 got = us(a.t_run + a.t_hdl) * 1000u / run_ns;
+            const UINT64 in = j && inj < got ? inj : got;
+            a.i0_r += due; a.i0_l += due - in;
+            a.i0_m += due - in;
+            if (run_ns > want_ns && due >= 20u) a.i0_cut = 1000000000ull / want_ns;
+        }
+    }
+#endif
     UINT64 busy = wall > a.t_halt ? wall - a.t_halt : 0;
 #ifdef _WIN32
     {   /* §hyb-meter on Windows — the HV engine's guest computation, measured (perf's job on Linux): VP 0's own time this

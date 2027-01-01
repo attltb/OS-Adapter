@@ -1728,6 +1728,19 @@ static void pit_kirq_gate(UINT8 before, UINT8 after)
     if (kvm_backend_kpit_set(&k) && k.ch[0].mode == g_kexp_mode && k.ch[0].count == g_kexp_count) g_kexp_t = kvm_backend_kclock_ns();   /* counter 0 restarted too */
 }
 
+/* §kpit-floor — while the kernel has the 8254 our IRQ0 counts stand still; the Hybrid's keep-up rule reads this instead.
+ *   FALSE = ours, not periodic, or IRQ0 masked. */
+BOOLEAN pit_kirq_rate(UINT64 *asked_ns, UINT64 *run_ns)
+{
+    kirq_pit_t k; kirq_pic_t m;
+    if (!g_pit_kern || !kvm_backend_kpit_get(&k) || (k.ch[0].mode != 2 && k.ch[0].mode != 3)) return FALSE;
+    if (!kvm_backend_kpic_get(0, &m) || (m.imr & 1u)) return FALSE;
+    const UINT64 per = (k.ch[0].count ? k.ch[0].count : 0x10000u) * 1000000000ull / PIT_FREQ, fl = kvm_backend_kpit_floor_ns();
+    if (!per) return FALSE;
+    *asked_ns = per; *run_ns = per > fl ? per : fl;
+    return TRUE;
+}
+
 static void pit_snap_save(void *buf)
 {
     if (g_pit_kern && kpit_to_snap((pit_snap_v3_t *)buf)) return;   /* §kirq — the kernel's is the live chip */

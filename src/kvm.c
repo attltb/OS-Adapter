@@ -1157,6 +1157,7 @@ static void kpit_rate_tick(void *arg, UINT64 sched)
     cur = want; kpit_reinject_set(want != 0);
     if (n++ < 8) serial_printf("[kirq] §dmx-nest — 카운터 0 주기 %u us: 밀린 틱 다시 넣기 %a\n", (UINT64)us, want ? "켬" : "끔");
 }
+static void kpit_floor_lower(void);
 static void kvm_kpit_reinject_knob(void)
 {
     {   const char *w = getenv("KPIT_WATCH"); static int started;
@@ -1197,13 +1198,37 @@ static void kvm_kirq_setup(void)
         serial_printf("[kirq] ★PIT2 실패 — irqchip 은 이미 커널에 있다 (되돌릴 수 없음) · 중단\n");
         abort();
     }
-    if (g_kpit) kvm_kpit_reinject_knob();
+    if (g_kpit) { kvm_kpit_reinject_knob(); kpit_floor_lower(); }
     g_kirq = TRUE;
     serial_printf(g_kpit ? (g_kosa ? "[kirq] 켬 — 8259 쌍 · 8254 = KVM 커널 (HV 엔진 · 번들 커널의 GATE · 위상) · 61h 는 우리\n"
                                    : "[kirq] 켬 — 8259 쌍 · 8254 = KVM 커널 (HV 엔진 · ★정품 커널 PIT — GATE 무시) · 61h 는 우리\n")
                          : g_kpit_win ? "[kirq] 켬 — 8259 쌍 = KVM 커널 (HV 엔진) · 8254 는 우리 → 보호 모드 OS 가 뜨거나 HV_ONLY 로 바뀌면 KVM 커널 (§kpit-win · KPIT_WIN=0 = 부트 섹터에서)\n"
                          : g_kpit_late ? "[kirq] 켬 — 8259 쌍 = KVM 커널 (HV 엔진) · 8254 는 POST 동안 우리 → 부트 섹터에서 KVM 커널 (§kpit-late · 정품 커널 PIT 는 GATE 를 모른다)\n"
                          : "[kirq] 켬 — 8259 쌍 = KVM 커널 (HV 엔진) · 8254 는 우리 (KIRQ_PIT=1 = 강제)\n");
+}
+/* ★§kpit-floor (2027-01-01 사용자: 삼국지 무장쟁패 — HV · Hybrid 에서 소리가 느리고 뭉개짐) — KVM 의 8254 는 주기 타이머를
+ *   min_timer_period_us (기본 200 µs = 5000 Hz) 아래로 못 가게 자른다 (i8254.c create_pit_timer).  IRQ0 처리기에서 소리를 한 점씩
+ *   내는 도스 게임은 8 kHz 넘게 걸므로 (이 게임 8008 Hz) 소리도, 그 틱을 세어 만드는 게임의 시계도 그만큼 느려졌다.
+ *   우리 번들 커널이면 20 µs (50 kHz) 로 낮춘다.  남의 커널 (리눅스 박스) 의 설정은 root 여도 안 건드린다 — 거기선 읽기만 하고,
+ *   걸리면 Hybrid 가 JIT 으로 간다 (hyb_meter.c §irq-keepup). */
+#define KPIT_FLOOR_PATH "/sys/module/kvm/parameters/min_timer_period_us"
+static void kpit_floor_lower(void)
+{
+    if (!g_kosa) return;
+    const int fd = open(KPIT_FLOOR_PATH, O_WRONLY | O_CLOEXEC);
+    const BOOLEAN ok = fd >= 0 && write(fd, "20", 2) == 2;
+    if (fd >= 0) close(fd);
+    serial_printf("[kirq] §kpit-floor — KVM 타이머 주기 하한 %u µs%a\n", kvm_backend_kpit_floor_ns() / 1000u, ok ? "" : " (★못 낮춤)");
+}
+UINT64 kvm_backend_kpit_floor_ns(void)
+{
+    static UINT64 ns; static BOOLEAN got;
+    if (!got) {
+        char b[16] = ""; const int fd = open(KPIT_FLOOR_PATH, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) { if (read(fd, b, sizeof b - 1) < 0) b[0] = 0; close(fd); }
+        ns = strtoull(b, NULL, 10) * 1000u; got = TRUE;          /* 못 읽으면 0 = 하한 모름 */
+    }
+    return ns;
 }
 void kvm_backend_irq_line(UINT8 irq, BOOLEAN level)
 {
@@ -1876,7 +1901,9 @@ static void rs_note(vcpu_t *v)
 {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     if (!KV(v)->sync_ok) return;
-    const UINT32 ip = (UINT32)KV(v)->run->s.regs.regs.rip, sp = (UINT32)KV(v)->run->s.regs.regs.rsp;
+    /* linear: a 16-bit guest's CS / SS bases are not 0 */
+    struct kvm_sregs sr; if (ioctl(KV(v)->vcpufd, KVM_GET_SREGS, &sr) < 0) return;      /* (sync-regs carries the GPRs only) */
+    const UINT32 ip = (UINT32)(sr.cs.base + KV(v)->run->s.regs.regs.rip), sp = (UINT32)(sr.ss.base + KV(v)->run->s.regs.regs.rsp);
     UINT8 c[16]; UINT32 st[48];
     fprintf(g_rs_f, "%lld %08x %08x ", (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, ip, sp);
     if (!kvm_watch_read_lin(KV(v), ip, c, sizeof c)) memset(c, 0, sizeof c);
@@ -3766,7 +3793,7 @@ void kvm_backend_reset_perms(void *hva)
 /* §kexit-stat (12-05) — HV vCPU 의 KVM 통계 (KVM_GET_STATS_FD): 커널 안에서 끝나는 exit 까지 센 «exits» 와 «pf_taken» (NPT 폴트 등).
  *   우리 계수 (사용자 공간 exit) 에 안 잡히는 커널 안 일이 KVM_RUN 시간을 먹는 구간을 가려내려고 (hyb_meter.c §cexit-meas). */
 static int g_kst_fd = -1;
-static UINT64 g_kst_data, g_kst_off[2] = { ~0ull, ~0ull };
+static UINT64 g_kst_data, g_kst_off[3] = { ~0ull, ~0ull, ~0ull };
 
 /* §kstat-dump (12-10) — 노브 `KSTAT_PERIOD=<초>`: vCPU 의 누적 KVM 통계 (단일 값 전부 · exits · io_exits · mmio_exits ·
  *   irq_window_exits · halt_exits · pf_taken …) 를 그 주기로 `[kstat] t=<호스트 단조 s> 이름=값 …` 한 줄로 찍는다.
@@ -3879,6 +3906,7 @@ static void kst_init(int vcpufd)
         const struct kvm_stats_desc *s = (const struct kvm_stats_desc *)(d + i * dsz);
         if (!strcmp(s->name, "exits"))    g_kst_off[0] = s->offset;
         if (!strcmp(s->name, "pf_taken")) g_kst_off[1] = s->offset;
+        if (!strcmp(s->name, "irq_injections")) g_kst_off[2] = s->offset;       /* §kpit-floor */
         if (!strcmp(s->name, "halt_wait_ns"))          g_kst_halt_off[0] = s->offset;   /* §split-irqchip */
         if (!strcmp(s->name, "halt_poll_success_ns"))  g_kst_halt_off[1] = s->offset;
         if (!strcmp(s->name, "halt_poll_fail_ns"))     g_kst_halt_off[2] = s->offset;
@@ -3887,11 +3915,11 @@ static void kst_init(int vcpufd)
     kst_dump_start(&h, d, dsz);
     free(d);
 }
-/* 0 = exits (커널 안 포함 전부) · 1 = pf_taken.  못 읽으면 0. */
+/* 0 = exits (커널 안 포함 전부) · 1 = pf_taken · 2 = irq_injections (벡터 전부 · 다시 넣은 것도 셈 = 배달 수의 위쪽 한계).  못 읽으면 0. */
 UINT64 kvm_backend_kstat(int which)
 {
     UINT64 v = 0;
-    if (g_kst_fd < 0 || which < 0 || which > 1 || g_kst_off[which] == ~0ull) return 0;
+    if (g_kst_fd < 0 || which < 0 || which > 2 || g_kst_off[which] == ~0ull) return 0;
     if (pread(g_kst_fd, &v, sizeof v, (off_t)(g_kst_data + g_kst_off[which])) != (ssize_t)sizeof v) return 0;
     return v;
 }

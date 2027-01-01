@@ -3239,4 +3239,5 @@ BOOLEAN kvm_backend_kpic_get(int slave, kirq_pic_t *s) { (void)slave; (void)s; r
 BOOLEAN kvm_backend_kpic_set(int slave, const kirq_pic_t *s) { (void)slave; (void)s; return FALSE; }
 BOOLEAN kvm_backend_kpit_get(kirq_pit_t *s) { (void)s; return FALSE; }
 BOOLEAN kvm_backend_kpit_set(const kirq_pit_t *s) { (void)s; return FALSE; }
+UINT64  kvm_backend_kpit_floor_ns(void) { return 0; }
 INT64   kvm_backend_kclock_ns(void) { return 0; }

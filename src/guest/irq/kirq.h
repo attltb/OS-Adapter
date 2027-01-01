@@ -48,6 +48,8 @@ BOOLEAN kvm_backend_kpic_get(int slave, kirq_pic_t *s);
 BOOLEAN kvm_backend_kpic_set(int slave, const kirq_pic_t *s);
 BOOLEAN kvm_backend_kpit_get(kirq_pit_t *s);
 BOOLEAN kvm_backend_kpit_set(const kirq_pit_t *s);
+UINT64  kvm_backend_kpit_floor_ns(void);                               /* §kpit-floor — the shortest period KVM's timer runs (0 = unknown) */
+BOOLEAN pit_kirq_rate(UINT64 *asked_ns, UINT64 *run_ns);               /* §kpit-floor — counter 0 in the kernel: the guest's period · the one KVM runs */
 INT64   kvm_backend_kclock_ns(void);                     /* the clock count_load_time is on */
 
 /* Owner switch — vcpu.c (vcpu_cpu_set) and kvm.c (first HV entry).  TRUE = hand pic.c + pit.c state to the kernel. */
