@@ -154,6 +154,8 @@ UX + Linux API를 호출하는 얇은 백엔드.  그 아래(Linux): 드라이�
   (≤ 한 주기 — 8254 최대 54.9 ms · 상한 두 주기 + 1 ms 뒤엔 그냥 넘김 · 주기 모드가 아니면 안 기다림).  반대 방향은 넘긴 시각으로 위상을 센다.
   Win98 HYBRID 메모장 9–10 ms (kirq 끔 11–14) · 시계 0.997 · DOS TopBench HYBRID BIOS 틱 = 대조군 (67.28 ↔ 67.01 s).
 
+**§kirq-pulse (2027-01-01)** — 커널이 IRQ0 (제 8254) · IRQ2 (연결선) 을 «올림 → 내림» 으로 움직이는 사이에 `KVM_GET_IRQCHIP` 이 읽으면 `last_irr` 가 1 로 나온다.  그것을 다음 JIT → HV 넘김에 되돌려 주면 첫 틱이 엣지로 안 잡히고, KVM 의 reinject 는 그 EOI 를 기다리며 틱을 영영 안 보낸다 (Super Tetris 가 멈추고 메뉴를 드나들면 풀림).  이 두 선의 상태는 어느 쪽으로도 옮기지 않는다.  실측: 5 kHz 에서 읽기 ~1400 번에 한 번 · 그 순간을 만난 왕복 4823 번 중 4821 번 끊김 → 고친 뒤 4777 번 중 0.
+
 예전 길 — LAPIC 없는 머신 · `SPLIT_IRQCHIP=0`: **in-kernel irqchip을 쓰지 않는다** (2026-11-29 사용자: 06-13 KVM 백엔드 1 증분 때 기존 PIC/PIT 를
 그대로 이으려고 정한 구현 사정이지 따져 정한 원칙이 아님). PIC/PIT/APIC를 게스트-측에서 우리가 소유(정밀 에뮬·
 스냅샷 직렬화·검증 라벨)하므로 게스트 IRQ 주입은 userspace(`KVM_INTERRUPT` / IRQ window)로

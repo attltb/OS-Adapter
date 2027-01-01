@@ -741,10 +741,16 @@ static BOOLEAN pic_kfwd(UINT8 irq, int how)
     lock_release(&lk);
     return TRUE;
 }
+/* ★§kirq-pulse (2027-01-01) — master lines only KVM itself drives: IRQ0 (its 8254) and IRQ2 (the cascade).  KVM moves them as a
+ *   pulse, 1 then 0, and KVM_GET_IRQCHIP can land in between — last_irr then says «high», and that is never a held line.  Carried back
+ *   at the next JIT → HV handoff it swallowed the first tick: no 0→1 edge, no IRR, no EOI, and KVM's reinject waits for that EOI
+ *   before it sends another — IRQ0 dead until the next handoff (Super Tetris froze; opening the menu revived it).  With the 8254
+ *   at 5 kHz one read in ~1400 lands there.  So these levels do not travel, either way. */
+static UINT8 kpic_pulse_lines(void) { return (UINT8)((1u << 2) | (kvm_backend_kpit() ? 1u : 0u)); }
 static void kpic_from_chip(const pic_chip_t *c, kirq_pic_t *k, BOOLEAN slave)
 {
     memset(k, 0, sizeof *k);
-    k->last_irr = c->line_level; k->irr = c->irr; k->imr = c->imr; k->isr = c->isr;
+    k->last_irr = slave ? c->line_level : (UINT8)(c->line_level & ~kpic_pulse_lines()); k->irr = c->irr; k->imr = c->imr; k->isr = c->isr;
     k->priority_add = (UINT8)((c->lowest_priority + 1u) & 7u);
     k->irq_base = c->vector_base; k->read_reg_select = c->read_isr ? 1 : 0;
     k->special_mask = c->special_mask ? 1 : 0;
@@ -767,7 +773,7 @@ static void chip_from_kpic(pic_chip_t *c, const kirq_pic_t *k)
 static void pic_kpull_locked(void)
 {
     kirq_pic_t m, sl;
-    if (kvm_backend_kpic_get(0, &m) && kvm_backend_kpic_get(1, &sl)) { chip_from_kpic(&pic.master, &m); chip_from_kpic(&pic.slave, &sl); }
+    if (kvm_backend_kpic_get(0, &m) && kvm_backend_kpic_get(1, &sl)) { m.last_irr &= (UINT8)~kpic_pulse_lines(); chip_from_kpic(&pic.master, &m); chip_from_kpic(&pic.slave, &sl); }
 }
 /* our struct → kernel — export · snapshot load.  Caller holds the lock.  The kernel keeps each line's level outside the
  *   chip block (irq_states — KVM_SET_IRQCHIP does not touch it): restate every line first (that may latch edges), then
