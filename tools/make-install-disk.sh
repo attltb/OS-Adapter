@@ -60,10 +60,10 @@ if [ "$FS" = ext4 ]; then
     UUID=$(cat /proc/sys/kernel/random/uuid)
     tools/make-install-dir.sh "$INST" --loader-only --vol-uuid "$UUID" --vol-dir "$VDIR" >/dev/null
     if [ "$VDIR" = / ]; then
-        cp -al "$INST" "$W/root" 2>/dev/null || cp -a "$INST" "$W/root"
+        cp -al "$INST" "$W/root" 2>/dev/null || { rm -rf "$W/root"; cp -a "$INST" "$W/root"; }      # (another file system: links fail half-way)
     else
         mkdir -p "$W/root$(dirname "$VDIR")"
-        cp -al "$INST" "$W/root$VDIR" 2>/dev/null || cp -a "$INST" "$W/root$VDIR"
+        cp -al "$INST" "$W/root$VDIR" 2>/dev/null || { rm -rf "$W/root$VDIR"; cp -a "$INST" "$W/root$VDIR"; }
     fi
     mkfs.ext4 -q -F -L OSHOST -U "$UUID" -d "$W/root" "$VOL"
 else
