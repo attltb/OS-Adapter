@@ -29,6 +29,8 @@
  * early_del_set); set/was_pressed/clear below are the functional latch, read by
  * vmm_main during boot to open pre-VM Setup before the guest launches.
  */
+#include <stdio.h>
+#include "boot.h"
 #include "ui/ui_snapshot.h"
 #include "ui/ui_screenshot.h"
 #include "ui/ui_hostlog.h"
@@ -41,11 +43,28 @@
 /* File picker (ui_picker.c) now links REAL — over fs/volume.c (KEEP) + the
  * fs_posix kernel-mount FS backend (host_disk enumeration + fs_volume picker). */
 
-/* host_ram_cap_mb: the guest-RAM popup's upper bound.  Stubbed to the configured
- * guest RAM (g_guest_ram_mb is set by host_kvm_mem_init); real host-RAM probing
- * was an EFI-era boot.c concern, not needed on the pivot. */
-extern UINT32 g_guest_ram_mb;
-UINT32 host_ram_cap_mb(void) { return g_guest_ram_mb ? g_guest_ram_mb : 1024u; }
+/* §ram-cap — the guest-RAM popup's upper bound: what this computer has free plus the RAM this machine holds already
+ * (a restart gives it back).  It used to be the machine's own size, so Setup opened from a running machine never
+ * offered more than it had (user 2027-01-02: «64 MB is the most this class takes?»). */
+extern UINT32 g_guest_ram_mb;                               /* 0 in the Manager: no machine */
+UINT64 host_free_ram_mb(void)
+{
+#ifdef _WIN32
+    return osa_win_free_ram_mb();
+#else
+    char l[128];
+    unsigned long long kb = 0;
+    FILE *f = fopen("/proc/meminfo", "r");
+    while (f && fgets(l, sizeof l, f)) if (sscanf(l, "MemAvailable: %llu", &kb) == 1) break;
+    if (f) fclose(f);
+    return kb >> 10;
+#endif
+}
+UINT32 host_ram_cap_mb(void)
+{
+    UINT64 mb = host_free_ram_mb();
+    return mb ? (UINT32)(mb + g_guest_ram_mb) : 0;
+}
 
 /* host_reset_cold now links REAL from src/host/reset.c (power-management reset). */
 

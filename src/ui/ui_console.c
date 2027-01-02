@@ -8,6 +8,7 @@
  * mem·regs·poke·bp(게스트 접근)·중단점 HIT 진입은 후속 증분.
  */
 
+#include "tools/hist.h"
 #include "tools/hyb_meter.h"           /* §hyb-live — engine hybrid */
 #include <string.h>
 #include <stdlib.h>          /* realloc — shot 명령 프레임 복사 */
@@ -33,6 +34,7 @@
 #include "guest/debug/irqev.h" /* irqev_dump_file (i8042 명령이 함께 덤프) */
 #include "config/setup_cfg.h"  /* ff_rate — ff 명령 */
 #include <stdio.h>             /* snprintf */
+#include <time.h>              /* hist save — the file name */
 #include "fs/meta.h"          /* meta_open/write/close — shot 명령 PPM 덤프 */
 #include "guest/debug/blkring.h" /* blkring_dump_file (blkdump 명령) */
 #include "guest/cpu/x86/cpu_mode.h"   /* §engine-live — engine 명령 */
@@ -129,6 +131,35 @@ static void cmd_rec(UINT32 n, char *tok[])
     con_putline(line);
 }
 
+/* hist — what is recorded all the time but kept out of the log (tools/hyb_meter.c §hist) */
+static void cmd_hist(UINT32 n, char *tok[])
+{
+    const char *w = n >= 2 ? tok[1] : "", *a = n >= 3 ? tok[2] : "";
+    const int k = atoi(a);
+    const UINT32 max = k > 0 ? (UINT32)k : 30u;
+    const int kind = hist_kind_by_name(a);
+    if (s_ieq(w, "events") && s_ieq(a, "sum")) hist_events_sum(con_putline);
+    else if (s_ieq(w, "events") && kind >= 0) { const int m = n >= 4 ? atoi(tok[3]) : 0; hist_events(con_putline, kind, m > 0 ? (UINT32)m : 30u); }
+    else if (s_ieq(w, "events") && (n < 3 || k > 0)) hist_events(con_putline, -1, max);
+    else if (s_ieq(w, "engine") && s_ieq(a, "sum")) hyb_hist_sum(con_putline);
+    else if (s_ieq(w, "engine") && (n < 3 || k > 0)) hyb_hist_engine(con_putline, max);
+    else if (s_ieq(w, "load") && (n < 3 || k > 0)) hyb_hist_load(con_putline, max);
+    else if (s_ieq(w, "save")) {
+        char p[48], line[96];
+        time_t t = time(NULL); struct tm tm = *localtime(&t);
+        strftime(p, sizeof p, "/HIST-%Y%m%d-%H%M%S.TXT", &tm);
+        if (hyb_hist_save(p)) snprintf(line, sizeof line, "hist: wrote %s in the machine's folder", p + 1);
+        else snprintf(line, sizeof line, "hist: could not write %s", p + 1);
+        con_putline(line);
+    } else {
+        con_putline("usage: hist events [n]   the last n events of every kind (30), in order");
+        con_putline("       hist events <video|sound|timer|disk|late|state|fault> [n]   one kind only;  hist events sum   how many");
+        con_putline("       hist engine [n]   the last n engine switches (30), and why each happened");
+        con_putline("       hist engine sum   how often for each reason, and the time on each engine");
+        con_putline("       hist load [n]     the last n tenths of a second (30, up to 100): busy, exits, device accesses");
+        con_putline("       hist save         all of it to a file in the machine's folder");
+    }
+}
 /* engine [jit|hv] — 실행 엔진을 라이브로 (§engine-live) · 인자 없으면 지금 엔진 */
 static void cmd_engine(UINT32 n, char *tok[])
 {
@@ -157,6 +188,7 @@ static void cmd_help(void)
     con_putline("          out <port> <hex>  inb <port> [n]   (guest I/O bus; '--' = not decoded)");
     con_putline("          log [name [on|off]]|all  snap  load <slot>  keysnap <key>  i8042  blkdump  shot");
     con_putline("          autoflush [on|off]  echo <text>  ff [2|4|8|off]  engine [jit|hv|hybrid]  rec [start|stop]  cont");
+    con_putline("          hist [events|engine|load|save]   (recorded all the time: what happened, why the engine switched)");
     con_putline("          mg [fast|off]  drag [amp step|off]  ('log' lists classes; 'log <name>' toggles)");
 }
 
@@ -759,6 +791,7 @@ static void con_execute(void)
     else if (s_ieq(tok[0], "i8042")|| s_ieq(tok[0], "k"))             cmd_i8042(n, tok);
     else if (s_ieq(tok[0], "ff") || s_ieq(tok[0], "fastforward"))     cmd_ff(n, tok);
     else if (s_ieq(tok[0], "engine"))                                  cmd_engine(n, tok);
+    else if (s_ieq(tok[0], "hist"))                                    cmd_hist(n, tok);
     else if (s_ieq(tok[0], "rec"))                                     cmd_rec(n, tok);
     else if (s_ieq(tok[0], "mg"))                                      cmd_mg(n, tok);
     else if (s_ieq(tok[0], "drag"))                                    cmd_drag(n, tok);

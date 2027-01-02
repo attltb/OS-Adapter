@@ -10,6 +10,7 @@
  *   - docs/ref/opl3-dosbox-reference.md
  */
 
+#include "tools/hist.h"
 #include "tools/selfcheck.h"
 #include "tools/tsc.h"
 #include "guest/sound/sb16.h"
@@ -1970,6 +1971,7 @@ static void dsp_start_dma(UINT8 command, UINT8 mode, UINT16 length)
     /* If no sample rate set yet, use default */
     if (sb16.dma.sample_rate == 0)
         sb16.dma.sample_rate = 11025;
+    if (!continues) hist_ev(HIST_SOUND, 1, (UINT32)sb16.dma.sample_rate | (UINT32)new_bits << 20 | (sb16.dma.channels == 2 ? 1u << 26 : 0u) | (new_out ? 0u : 1u << 27), 0, 0);
     sb16_blkend_arm();                    /* §blk-end */
     sb16_stream_arm();                    /* §g-clock */
 

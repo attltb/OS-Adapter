@@ -15,6 +15,7 @@
  * classified fault and lets the handler/run layer perform the walk.
  */
 #define _GNU_SOURCE
+#include "tools/hist.h"
 #include <stdlib.h>                            /* getenv — JIT_NOTLB */
 #include <string.h>                            /* §win0 — memset */
 #include <signal.h>                            /* §win0 — 창 폴트 처리기 */
@@ -162,10 +163,43 @@ BOOLEAN        g_pgflt_set;
  *   가 HEAD 에서 이미 붉었고 Y2 의 넷(lgdt lidt mov-CR hlt)이 거기 합류해 드러났다.
  *   ∴ 규칙을 한 함수로 뽑고 두 입구가 같은 것을 부른다
  *   ([[copy_the_rule_not_its_paraphrase]]). */
+/* §hist — faults that mean a program went wrong: #DE · #UD in real mode and ring 3, #SS · #GP in ring 3.  Not what an OS lives on:
+ *   anything in V86 (Windows' own breakpoints are an invalid instruction there), #NP (Win16 loads its segments by it), #NM, #PF (but
+ *   see pg_deliver_fault: below 64 KB), and a #GP of an instruction ring 3 may not run — the monitor does those for the program. */
+static BOOLEAN gp_is_service(const jit_cpu_t *c, UINT32 err)
+{
+    if (err & 2u) return TRUE;                                   /* INT n through a gate that is not for ring 3 */
+    UINT32 lin = (UINT32)(c->seg[VM_SEG_CS].base + (UINT32)c->rip);
+    for (int i = 0; i < 4; i++, lin++) {                         /* prefixes, then the opcode */
+        UINT32 pa = lin;
+        if (c->cr0 & 0x80000000u) {
+            if (c->cr4 & 0x20u) return FALSE;                    /* PAE: not looked at */
+            const UINT32 pde = mem_read32((UINT32)(c->cr3 & 0xFFFFF000u) + (lin >> 22) * 4u);
+            if (!(pde & 1u)) return FALSE;
+            if ((pde & 0x80u) && (c->cr4 & 0x10u)) pa = (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
+            else { const UINT32 pte = mem_read32((pde & 0xFFFFF000u) + ((lin >> 12) & 0x3FFu) * 4u); if (!(pte & 1u)) return FALSE; pa = (pte & 0xFFFFF000u) | (lin & 0xFFFu); }
+        }
+        if (!gpa_in_ram(pa, 1)) return FALSE;
+        const UINT8 op = mem_read8(pa);
+        if (op == 0x66u || op == 0x67u || op == 0xF2u || op == 0xF3u || op == 0x26u || op == 0x2Eu || op == 0x36u || op == 0x3Eu || op == 0x64u || op == 0x65u) continue;
+        return (op >= 0x6Cu && op <= 0x6Fu) || (op >= 0xE4u && op <= 0xE7u) || (op >= 0xECu && op <= 0xEFu)      /* IN · OUT */
+            || op == 0xFAu || op == 0xFBu || op == 0xF4u || op == 0xCDu || op == 0xCCu;                          /* CLI · STI · HLT · INT */
+    }
+    return FALSE;
+}
+static void hist_fault(const jit_cpu_t *c, UINT8 vec, UINT32 d)
+{
+    const UINT32 mode = (c->cr0 & 1u) ? 1u : 0u;
+    if (mode && ((c->rflags & RFLAGS_VM) || (c->seg[VM_SEG_CS].selector & 3u) != 3u)) return;
+    if (!(vec == 0u || vec == 6u || (mode && vec >= 12u && vec <= 14u))) return;
+    if (vec == 13u && gp_is_service(c, d)) return;
+    hist_ev(HIST_FAULT, vec | mode << 8, (UINT32)c->rip, c->seg[VM_SEG_CS].selector, d);
+}
 BOOLEAN fault_deliver_rf(vcpu_t *v, jit_cpu_t *c, UINT8 vec, INT32 err)
 {
     /* §seg-real — 리얼 모드 폴트(한계 밖 #GP/#SS)도 정본 깔때기가 낸다: IVT 로 (오류 코드 없음 · RF 없음).
      *   전에는 PM/V86 게이트만 불러 전달에 실패했고, 그 명령이 VM 폴백(= 갭)이 됐다. */
+    hist_fault(c, vec, (UINT32)err);
     if (!(c->cr0 & 1u)) { (void)err; jit_deliver_irq(c, vec); return TRUE; }
     UINT64 old_rf = c->rflags & (1ull << 16);
     if (vec != 1u) c->rflags |= (1ull << 16);          /* #DB 만 예외 (Bochs) */
@@ -223,6 +257,7 @@ step_res_t pg_deliver_fault(vcpu_t *v, jit_cpu_t *c)
      *   b7c95688 err 3 — 30 million identical faults, no shell after 20 min (HV: 45 s).  INVLPG's own invalidation
      *   (soft TLB slot · victims · this context's window · a 4 MB entry holding it). */
     tlb_invlpg_page(cr2, (BOOLEAN)(((c->cr4 >> 4) | (c->cr4 >> 5)) & 1u));   /* large pages: PSE · PAE (§pae-jit) */
+    if (cr2 < 0x10000u && !(c->rflags & RFLAGS_VM)) hist_fault(c, 14, cr2);
     UINT64 saved_cr2 = c->cr2;
     c->cr2 = cr2;                                   /* CR2 written before vectoring */
     UINT64 old_rf = c->rflags & (1ull << 16);

@@ -312,8 +312,9 @@ Stretch 같은 화면 렌더는 게스트 장치가 아니라 호스트 쪽이�
   **게스트 TSC 는 그대로** — CPU 는 벽시계로 제 속도이므로 게스트 시간 1 초당 TSC 는 1/N, 곧 장부 판과 같은 «게스트에겐
   CPU 가 1/N» 이다.  같은 길이 페이서 없는 JIT (`JIT_PACE` 0 · 1) 에도 걸린다.  측정 (msdoskr trio64 bench · `CPU=HV_ONLY` ·
   CHOICE 20 s): 끔 19.79 · ×2 10.20 · ×4 4.78 · ×8 2.50 s.
-- CPU Speed 는 HV 에서 의미가 없다 (페이서가 없다) — 값 «n/a».  `JIT_PACE` 2 · 3 (옛 페이서 · 검사만) 판은 CPU Speed · Fast
-  Forward 둘 다 «n/a» · 고르면 이유 모달.
+- CPU Speed 는 HV 에서 의미가 없다 (페이서가 없다) — 행은 «고른» 엔진이 JIT 일 때만 보인다.  지금 도는 엔진이 아직 HV · Hybrid 여도
+  (다음 시작에 쓸 머신 클래스를 바꾼 경우) 값을 고를 수 있고 저장된다 (§next-start · 2027-01-02 사용자).  MHz 도 고른 CPU 기준.  엔진도 이
+  판에서 못 바꾸면 까닭을 알리되 저장은 한다.  `JIT_PACE` 2 · 3 (옛 페이서 · 검사만) 판은 CPU Speed · Fast Forward 둘 다 «n/a» · 고르면 이유 모달.
 
 ### 3.7 Tools ▶ Hotkey Bindings — 분류별 하위 페이지 (2026-11-16 · 11-18 사용자)
 

@@ -10,6 +10,7 @@
  * a virtual TSC that freezes during checkpoint pauses.
  */
 
+#include "tools/hist.h"
 #include "tools/tsc.h"
 #include "tools/serial.h"
 #include "lock.h"
@@ -80,7 +81,9 @@ void tsc_pause_end(void)
          * clear the flag so tsc_now() resumes following rdtsc. */
         tsc_paused = FALSE;
         __asm__ volatile("" ::: "memory");
-        tsc_pause_offset += tsc_rdtsc() - tsc_pause_start;
+        const UINT64 held = tsc_rdtsc() - tsc_pause_start;
+        tsc_pause_offset += held;
+        if (tsc_per_us && held > 20000u * tsc_per_us) hist_ev(HIST_STATE, HIST_ST_PAUSE, 0, (UINT32)(tsc_to_us(held) / 1000u), 0);
     }
     lock_release(&saved);
 }

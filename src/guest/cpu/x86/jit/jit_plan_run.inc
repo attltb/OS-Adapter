@@ -174,8 +174,9 @@ UINT32 jit_ff_get(void) { return gt_live_ok() ? g_ff_req : gtime_ff_rate(); }
 int jit_ff_available(void) { return gt_live_ok() || ff_on_clock(); }
 void jit_speed_set(UINT8 speed)      /* CPU Speed — (auto) 를 푼 값 · 못 바꾸는 판이면 아무것도 안 한다 */
 {
-    if (gt_live_ok()) g_speed_req = speed;
+    if (g_pace_on == 4u) g_speed_req = speed;   /* §next-start — HV · Hybrid 구간이면 페이서가 다시 돌 때 받는다 */
 }
+BOOLEAN jit_speed_pacer(void) { return g_pace_on == 4u; }   /* 이 판의 JIT 에 CPU Speed 를 받을 페이서가 있나 (엔진과 무관) */
 BOOLEAN jit_speed_available(void) { return gt_live_ok(); }
 static inline void gt_publish(UINT64 g)
 {
@@ -311,9 +312,11 @@ static void gt_ff_apply(jit_cpu_t *c, UINT64 g)
             }
             serial_printf("[cpu-speed] %a — %u MHz\n", (UINT64)(UINTN)(mx ? "max (클럭 = 호스트 처리량)" : slow ? "느리게 (§cpu-slow)" : "실시간 (모델 클럭)"),
                           (UINT64)cpu_pace_mhz());
+            hist_ev(HIST_STATE, HIST_ST_SPEED, cpu_pace_mhz(), 0, 0);
         }
     }
     if (n == g_ff_n) return;
+    hist_ev(HIST_STATE, HIST_ST_FF, n, 0, 0);
     {   UINT64 t = tsc_now(), w = gt_wall();            /* 옛 배율의 지금 — W 를 연속으로 */
         UINT32 old = g_ff_n;
         if (n > 1u) { g_w_base = w; g_w_t0 = t; }

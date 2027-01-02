@@ -2,6 +2,7 @@
  * §hyb-meter — HYBRID 0 단계 계측.  설명은 hyb_meter.h · docs/cpu/DESIGN-HYBRID.md §5.
  */
 #define _GNU_SOURCE
+#include "tools/hist.h"
 #include "tools/hyb_meter.h"
 #include "guest/pic/pic.h"     /* pic_irq0_fidelity — §time-fidelity */
 #include "guest/irq/lapic.h"   /* lapic_tick_fidelity — A4 */
@@ -275,10 +276,58 @@ void hyb_meter_note_dirty(UINT64 pages, UINT64 tsc)
     g_acc.n_dirty += pages; g_acc.t_dirty += tsc; g_acc.t_dcol += tsc;
     if (g_sw_note_dirty && pages) { g_sw_note_dirty = FALSE; serial_printf("[hybrid]   HV 더티 페이지 %lu 개 알림 %lu µs\n", pages, tsc_to_us(tsc)); }
 }
+/* ══ §hist — engine switch record (2027-01-02 user: what is too much for the log, but needed to see why, is kept all the same) ══
+ *   Every switch that took effect, the last HS_N: when · why · the numbers the decision used · how long the engine left had run.
+ *   The decision leaves its numbers (hs_note), the one place where an engine changes (hyb_meter_engine_changed) writes the record —
+ *   so a switch by hand (Setup · console · hotkey) is in it too, and nothing is added to the paths the guest runs on.
+ *   Read: console `hist` · HIST-*.TXT (`hist save`) · FZnn_HIST.TXT · the log at the end of a run (hyb_rec_dump). */
+enum { HS_STORM = 0, HS_CALC, HS_QUIET, HS_IRQLATE, HS_PITFLOOR, HS_TICK, HS_FORCED, HS_HAND, HS_WHY_N };
+static const char *const g_hs_name[HS_WHY_N] = { "device storm", "calculating", "no storm", "timer late", "timer limit", "0.1 s check", "forced", "by hand" };
+#define HS_N 4096u
+typedef struct {
+    UINT64 t_us;                                   /* since the machine started, paused time left out */
+    UINT32 stay_us, wait_us, cost_us;              /* in the engine left · decision → applied · the switch itself (~0 = not measured) */
+    UINT32 win_us, now_us, oth_us, ev, calc_us;    /* the decision's window: this engine · the other one · device accesses · guest code */
+    UINT32 top_addr, top_n;                        /* the device place used most in this 0.1 s */
+    UINT8  to, why, top_kind;
+} hs_rec_t;
+static hs_rec_t g_hs[HS_N];
+static volatile UINT32 g_hs_n;
+static hs_rec_t g_hs_pend; static BOOLEAN g_hs_pend_on; static UINT64 g_hs_pend_t;
+static UINT64   g_hs_last_t, g_hs_cnt[HS_WHY_N], g_hs_us[2];       /* g_hs_us = [0] HV · [1] JIT, up to the last switch */
+static UINT32   hs32(UINT64 v) { return v > 0xFFFFFFFEull ? 0xFFFFFFFEu : (UINT32)v; }
+static void hs_note(int to, int why, UINT64 win, UINT64 now_, UINT64 oth, UINT64 ev, UINT64 calc)
+{
+    memset(&g_hs_pend, 0, sizeof g_hs_pend);
+    g_hs_pend.to = (UINT8)to; g_hs_pend.why = (UINT8)why;
+    g_hs_pend.win_us = hs32(win); g_hs_pend.now_us = hs32(now_); g_hs_pend.oth_us = hs32(oth); g_hs_pend.ev = hs32(ev); g_hs_pend.calc_us = hs32(calc);
+    g_hs_pend_t = tsc_now(); g_hs_pend_on = TRUE;
+}
+static void hs_switch(int to)                      /* vCPU thread, just before the engine changes */
+{
+    const UINT64 t = tsc_now();
+    hs_rec_t *r = &g_hs[g_hs_n % HS_N];
+    if (!g_hs_last_t) g_hs_last_t = t;
+    if (g_hs_pend_on && g_hs_pend.to == to) { *r = g_hs_pend; r->wait_us = hs32(tsc_to_us(t - g_hs_pend_t)); }
+    else { memset(r, 0, sizeof *r); r->to = (UINT8)to; r->why = HS_HAND; }
+    g_hs_pend_on = FALSE;
+    const UINT64 stay = tsc_to_us(t - g_hs_last_t);
+    r->t_us = hist_us(); r->stay_us = hs32(stay); r->cost_us = ~0u;
+    if (g_hyb_meter) {
+        int b = -1;
+        for (int i = 0; i < HYB_PT; i++) if (g_tk_n[i] && (b < 0 || g_tk_n[i] > g_tk_n[b])) b = i;
+        if (b >= 0) { r->top_addr = g_tk_addr[b]; r->top_n = g_tk_n[b]; r->top_kind = g_tk_kind[b]; }
+    }
+    g_hs_cnt[r->why]++; g_hs_us[to == VCPU_CPU_JIT_ONLY ? 0 : 1] += stay;
+    g_hs_last_t = t;
+    __atomic_store_n(&g_hs_n, g_hs_n + 1u, __ATOMIC_RELEASE);
+}
+
 static UINT64 g_force_us;                /* HYB_FORCE_MS / HYB_FORCE_US — 측정 전용 강제 전환 간격 (0 = 끔) */
 void hyb_meter_note_switch(int to, UINT64 tsc, const UINT64 parts[4])
 {
     rt_switch(to, tsc);
+    if (g_hs_n) g_hs[(g_hs_n - 1u) % HS_N].cost_us = hs32(tsc_to_us(tsc));   /* §hist */
     if (!g_hyb_meter) return;
     g_acc.n_sw++; g_acc.t_sw += tsc;
     {   int d = to == VCPU_CPU_JIT_ONLY ? 0 : 1;
@@ -546,6 +595,7 @@ static void dec_step(int eng, const hyb_acc_t *a, UINT64 xs, UINT64 busy_us, UIN
      *   · JIT: do not go back while the guest's IRQ0 rate is ≥ 3/4 of that rate (the scene has not changed) — forgotten after
      *     HYB_HOLD_MAX_MS, so it is tried again. */
     BOOLEAN keep_fired = FALSE;
+    int hw = HS_TICK; UINT64 h1 = sc, h2 = so;      /* §hist */
     {   static UINT64 rr[3], mr[3]; static UINT64 fail_rate, fail_ms;
         UINT32 k3 = (UINT32)(g_dec_n % 3u);
         rr[k3] = a->i0_r; mr[k3] = a->i0_m;
@@ -557,6 +607,7 @@ static void dec_step(int eng, const hyb_acc_t *a, UINT64 xs, UINT64 busy_us, UIN
                                   g_dec_now_ms / 1000, (g_dec_now_ms % 1000) / 100, r3 * 1000u / (3u * g_tick_ms), m3 * 100u / r3);
                 want = TRUE; keep_fired = TRUE; fail_rate = r3 * 1000u / (3u * g_tick_ms); fail_ms = g_dec_now_ms;
                 g_keep_hold = TRUE;
+                hw = HS_IRQLATE; h1 = fail_rate; h2 = m3 * 100u / r3;
             }
         } else if (eng == VCPU_CPU_JIT_ONLY && fail_rate) {
             if (g_dec_now_ms - fail_ms > g_hold_max_ms) fail_rate = 0;
@@ -569,6 +620,7 @@ static void dec_step(int eng, const hyb_acc_t *a, UINT64 xs, UINT64 busy_us, UIN
             if (said++ < 4u) serial_printf("[hybrid] %lu.%lus KVM 커널 타이머의 주기 하한에 걸림 — 게스트가 건 IRQ0 %lu/s → JIT (§kpit-floor)\n",
                                            g_dec_now_ms / 1000, (g_dec_now_ms % 1000) / 100, a->i0_cut);
             want = TRUE; keep_fired = TRUE; fail_rate = a->i0_cut; fail_ms = g_dec_now_ms; g_keep_hold = TRUE;
+            hw = HS_PITFLOOR; h1 = a->i0_cut; h2 = 0;
         }
         if (eng == VCPU_CPU_JIT_ONLY) g_keep_hold = fail_rate && g_dec_now_ms - fail_ms <= g_hold_max_ms
                                                    && a->i0_r * 1000u / g_tick_ms * 4u >= fail_rate * 3u;   /* §hyb-fast 도 따른다 */
@@ -596,6 +648,7 @@ static void dec_step(int eng, const hyb_acc_t *a, UINT64 xs, UINT64 busy_us, UIN
                       to == VCPU_CPU_JIT_ONLY ? "" : "", g_hybrid_on ? "" : " — 시범판");
         if (bounced)
             serial_printf("[hybrid]   복귀 창 %lu ms 로 늘림 (bounce — HV 로 돌아온 지 %lu ms 만에 다시)\n", g_jit_win * g_tick_ms, g_dec_now_ms - g_dec_since_ms);
+        if (g_hybrid_on) hs_note(to, hw, win * g_tick_ms * 1000u, h1, h2, 0, 0);
         if (g_hybrid_on && vcpu_cpu_request((vcpu_cpu_t)to) != 0)
             serial_printf("[hybrid]   전환 막힘 (vcpu_cpu_switch_block)\n");
     }
@@ -998,6 +1051,7 @@ static void fx_hv_exit(void)
         static UINT32 lg = (UINT32)-1; if (lg == (UINT32)-1) lg = (UINT32)knob("HYB_FX_LOG", 0);
         if (lg) { lg--; serial_printf("[hyb-fx] HV→JIT 창 mmc %lu ioc %lu wall %lu halt %lu busy %lu run %lu hdl %lu g %lu (perf %lu/%lu) xs %lu kx %lu pf %lu 진입 뒤 %lu us → 지금 %lu · JIT 였다면 %lu\n",
                                       g_fxS.mmc - g_fxS_mmc, g_fxS.ioc - g_fxS_ioc, wall, halt, busy, run_us, hdl_us, g, dpg, dpa, xs, c.kx - g_fxS_kx, dpf, us(now - g_fx_open_t), cur, oth); }
+        hs_note(VCPU_CPU_JIT_ONLY, HS_STORM, wall, cur, oth, c.kx - g_fxS_kx > xs ? c.kx - g_fxS_kx : xs, g);
         fx_switch(VCPU_CPU_JIT_ONLY, 0);
         g_fb_from_fast = TRUE; g_fb_gain = 0;   /* §fx-futile */
     } else {
@@ -1094,16 +1148,19 @@ static void fx_jit_tick(void *arg, UINT64 sched)
         {   static UINT32 lj = (UINT32)-1; if (lj == (UINT32)-1) lj = (UINT32)knob("HYB_FX_LOG", 0);
             if (lj) { lj--; serial_printf("[hyb-fx] JIT→HV 창 busy %lu dev %lu coal %lu → 지금 %lu · HV 였다면 %lu\n",
                                           bs, c.dev - g_fxP.dev, c.coal - g_fxP.coal, g_rj_cur, g_rj_hv); } }
+        hs_note(VCPU_CPU_HV_ONLY, HS_CALC, us(c.t - g_fxP.t), g_rj_cur, g_rj_hv, c.dev - g_fxP.dev + c.coal - g_fxP.coal, bs);
         g_fc_calc = TRUE; fx_switch(VCPU_CPU_HV_ONLY, 1); return;
     }
     if (now - g_fxL.t < g_fx_long_tsc) return;
     UINT64 rl = fx_rjit(&g_fxL, &c, &bl);
+    const UINT64 lw = us(now - g_fxL.t), ld = c.dev - g_fxL.dev + c.coal - g_fxL.coal;
     g_fxL = c;
     if (rl >= g_fx_storm) { g_fx_n[3]++; return; }
     if (rj_hold) { g_rt_hold++; return; }
     if (need && (g_rj_cur <= g_rj_hv || g_rj_cur - g_rj_hv < need)) { g_fc_hold++; return; }   /* §fx-futile-calc — 긴 창의 이득 */
     if (now - g_fx_open_t < g_fx_long_tsc * hf_mult(now)) { g_hf_hold++; return; }   /* §fx-futile-hv */
     g_hf_probe = TRUE; g_hf_gain = 0;
+    hs_note(VCPU_CPU_HV_ONLY, HS_QUIET, lw, g_rj_cur, g_rj_hv, ld, bl);
     fx_switch(VCPU_CPU_HV_ONLY, 2);
 }
 static void fx_init(void)
@@ -1169,7 +1226,7 @@ static void fx_print(void)
  *   돌아가기 때 hyb_rec_dump 가 로그에 [hyb-rec] 줄로 쓴다.  기록 비용 = 틱 (100 ms) 마다 칸 하나 + 장치 접근마다 작은 표 한 번. */
 #define REC_N 100u
 typedef struct {
-    UINT32 t_ms;
+    UINT32 t_ms, h_ms;                             /* the [hybrid] lines' clock · the switch record's (§hist) */
     UINT8  eng, mixed, want, _p;
     UINT32 busy_us, halt_us, hdl_us, g_us;         /* g = HV 게스트 시간 (못 재면 ~0) */
     UINT32 x[HYB_X_N];
@@ -1186,7 +1243,7 @@ static void rec_tick(int eng, const hyb_acc_t *a, UINT64 busy_us, UINT64 halt_us
 {
     hyb_rec_t *r = &g_rec[g_rec_n % REC_N];
     memset(r, 0, sizeof *r);
-    r->t_ms = c32(g_dec_now_ms); r->eng = (UINT8)eng; r->mixed = g_mixed; r->want = g_dec_want;
+    r->t_ms = c32(g_dec_now_ms); r->h_ms = c32(hist_us() / 1000u); r->eng = (UINT8)eng; r->mixed = g_mixed; r->want = g_dec_want;
     r->busy_us = c32(busy_us); r->halt_us = c32(halt_us); r->hdl_us = c32(us(a->t_hdl));
     r->g_us = a->pf_all ? c32(busy_us * a->pf_guest / a->pf_all) : 0xFFFFFFFFu;
     for (int i = 0; i < HYB_X_N; i++) r->x[i] = c32(a->x[i]);
@@ -1205,12 +1262,92 @@ static void rec_tick(int eng, const hyb_acc_t *a, UINT64 busy_us, UINT64 halt_us
     memset(g_tk_n, 0, sizeof g_tk_n);
     __atomic_store_n(&g_rec_n, g_rec_n + 1u, __ATOMIC_RELEASE);
 }
+/* ---- §hist — reading the records.  Any thread; the guest is stopped (console) or ending.  Lines are for people: ASCII. */
+static void hs_line(const hs_rec_t *r, char *o, size_t cap)
+{
+    char w[160] = "", d[48] = "", c[48] = "";
+    const char *en = r->to == VCPU_CPU_JIT_ONLY ? "JIT" : "HV";
+    if (r->why <= HS_QUIET || r->why == HS_TICK)
+        snprintf(w, sizeof w, " | %u.%u ms: %u us here, %u us on %s", r->win_us / 1000, r->win_us % 1000 / 100, r->now_us, r->oth_us, en);
+    else if (r->why == HS_IRQLATE)  snprintf(w, sizeof w, " | timer %u/s, %u %% came late", r->now_us, r->oth_us);
+    else if (r->why == HS_PITFLOOR) snprintf(w, sizeof w, " | the guest asks for timer %u/s", r->now_us);
+    if (r->why <= HS_QUIET) { size_t k = strlen(w); snprintf(w + k, sizeof w - k, " (%u device, %u us code)", r->ev, r->calc_us); }
+    if (r->top_n) snprintf(d, sizeof d, " | busiest %s %X x%u", r->top_kind ? "page" : "port", r->top_addr, r->top_n);
+    if (r->cost_us != ~0u) snprintf(c, sizeof c, r->wait_us >= 1000u ? " | took %u us, waited %u ms" : " | took %u us", r->cost_us, r->wait_us / 1000u);
+    snprintf(o, cap, "%6u.%03u s %s -> %-3s %-12s after %u.%03u ms%s%s%s", (unsigned)(r->t_us / 1000000u), (unsigned)(r->t_us / 1000u % 1000u),
+             r->to == VCPU_CPU_JIT_ONLY ? "HV " : "JIT", en, r->why < HS_WHY_N ? g_hs_name[r->why] : "?", r->stay_us / 1000u, r->stay_us % 1000u, w, d, c);
+}
+void hyb_hist_engine(void (*put)(const char *), UINT32 max)
+{
+    char l[420];
+    const UINT32 n = __atomic_load_n(&g_hs_n, __ATOMIC_ACQUIRE), have = n < HS_N ? n : HS_N, cnt = have < max ? have : max;
+    if (!n) { put("no engine switch so far"); return; }
+    snprintf(l, sizeof l, "engine switches: %u so far, the last %u (kept: %u).  time = the machine's run time, pauses left out", n, cnt, have); put(l);
+    for (UINT32 i = n - cnt; i != n; i++) { hs_line(&g_hs[i % HS_N], l, sizeof l); put(l); }
+}
+void hyb_hist_sum(void (*put)(const char *))
+{
+    static const char *const what[HS_WHY_N] = {
+        "HV -> JIT: device accesses cost more than JIT would take", "JIT -> HV: almost only guest code", "JIT -> HV: few enough device accesses",
+        "HV -> JIT: the guest's timer interrupts came too late", "HV -> JIT: the guest's timer is faster than KVM's limit",
+        "either way: the 0.1 s estimate (HYB_FAST=0)", "either way: HYB_FORCE_MS / _US", "Setup, the menu, a hotkey or the console" };
+    char l[200];
+    const BOOLEAN jit = (int)vcpu_cpu() == VCPU_CPU_JIT_ONLY;
+    UINT64 t[2] = { g_hs_us[0], g_hs_us[1] }; if (g_hs_last_t) t[jit] += us(tsc_now() - g_hs_last_t);
+    const UINT64 all = t[0] + t[1] ? t[0] + t[1] : 1;
+    snprintf(l, sizeof l, "engine now: %s%s.  time on HV %u.%u s (%u %%), on JIT %u.%u s (%u %%)", jit ? "JIT" : "HV", g_hybrid_on ? " (Hybrid)" : "",
+             (unsigned)(t[0] / 1000000u), (unsigned)(t[0] / 100000u % 10u), (unsigned)(t[0] * 100u / all),
+             (unsigned)(t[1] / 1000000u), (unsigned)(t[1] / 100000u % 10u), (unsigned)(t[1] * 100u / all)); put(l);
+    for (int i = 0; i < HS_WHY_N; i++) if (g_hs_cnt[i]) { snprintf(l, sizeof l, "%8u  %-12s  %s", (unsigned)g_hs_cnt[i], g_hs_name[i], what[i]); put(l); }
+}
+void hyb_hist_load(void (*put)(const char *), UINT32 max)
+{
+    char l[300];
+    const UINT32 n = __atomic_load_n(&g_rec_n, __ATOMIC_ACQUIRE), have = n < REC_N ? n : REC_N, cnt = have < max ? have : max;
+    if (!n) { put("no load record: it is kept while the engine is Hybrid"); return; }
+    snprintf(l, sizeof l, "load, every %u ms: the last %u.  ms of busy / halted; exits and device accesses are counts", (unsigned)g_tick_ms, cnt); put(l);
+    for (UINT32 i = n - cnt; i != n; i++) {
+        const hyb_rec_t *r = &g_rec[i % REC_N];
+        UINT32 xs = 0; for (int j = 0; j < HYB_X_N; j++) xs += r->x[j];
+        int o = snprintf(l, sizeof l, "%6u.%u s %s busy %u halted %u | exits %u | io %u string %u mmio r %u w %u ram %u | irq0 %u lost %u",
+                         r->h_ms / 1000u, r->h_ms % 1000u / 100u, r->mixed ? "both" : r->eng == VCPU_CPU_JIT_ONLY ? "JIT " : "HV  ", r->busy_us / 1000u, r->halt_us / 1000u,
+                         xs, r->io1, r->ios, r->mmr, r->mmw + r->mmb, r->mmx, r->i0_r, r->i0_l);
+        for (int k = 0; k < 2 && o > 0 && o < (int)sizeof l; k++) if (r->top_n[k])
+            o += snprintf(l + o, sizeof l - (size_t)o, "%s %s %X x%u", k ? "," : " |", r->top_kind[k] ? "page" : "port", r->top_addr[k], r->top_n[k]);
+        put(l);
+    }
+}
+/* everything kept, as a text file in the machine's folder */
+static char *g_hsf; static size_t g_hsf_n, g_hsf_cap;
+static void hsf_put(const char *s)
+{
+    size_t k = strlen(s);
+    if (g_hsf_n + k + 2u > g_hsf_cap) return;
+    memcpy(g_hsf + g_hsf_n, s, k); g_hsf_n += k; g_hsf[g_hsf_n++] = '\n';
+}
+BOOLEAN hyb_hist_save(const char *path)
+{
+    extern EFI_STATUS meta_write_file(const char *path, const void *buf, UINTN size);
+    g_hsf_cap = (HS_N + REC_N + 4096u) * 300u; g_hsf_n = 0; g_hsf = malloc(g_hsf_cap);
+    if (!g_hsf) return FALSE;
+    hist_events_sum(hsf_put); hsf_put(""); hist_events(hsf_put, -1, ~0u); hsf_put("");
+    hyb_hist_sum(hsf_put); hsf_put(""); hyb_hist_engine(hsf_put, HS_N); hsf_put(""); hyb_hist_load(hsf_put, REC_N);
+    const BOOLEAN ok = !EFI_ERROR(meta_write_file(path, g_hsf, g_hsf_n));
+    free(g_hsf); g_hsf = NULL;
+    return ok;
+}
+static void hs_log_put(const char *s) { serial_printf("[hist] %a\n", s); }
+static UINT32 g_hs_tail = 64;                      /* switches in the log at the end of a run */
+void hyb_rec_dump_died(const char *why) { g_hs_tail = 256; hyb_rec_dump(why); }   /* the machine or the program broke */
 /* 어느 스레드든 (창 닫기 = SDL 스레드) — 기록 중인 칸 하나가 찢겨 보일 수는 있다 (판이 끝나는 자리라 잠그지 않는다). */
 void hyb_rec_dump(const char *why)
 {
     static volatile int done;
     UINT32 n = __atomic_load_n(&g_rec_n, __ATOMIC_ACQUIRE);
-    if (!n || __atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL)) return;
+    if (__atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL)) return;
+    hist_events(hs_log_put, -1, g_hs_tail);
+    if (g_hs_n) { hyb_hist_sum(hs_log_put); hyb_hist_engine(hs_log_put, g_hs_tail); }   /* §hist */
+    if (!n) return;
     UINT32 cnt = n < REC_N ? n : REC_N;
     if (g_fb_n || g_fb_ok) serial_printf("[hyb-rec] §fx-futile 헛걸음 %lu 번 · 이득 낸 왕복 %lu 번 · 문턱 최대 ×%lu (누적)\n", g_fb_n, g_fb_ok, g_fb_max);
     serial_printf("[hyb-rec] 판정 기록 — 마지막 %lu 틱 (%lu ms 마다 · %a) · 시간 = [hybrid] 줄과 같은 축 · 단위 µs\n",
@@ -1346,6 +1483,7 @@ static void hyb_meter_tick(void *arg, UINT64 sched)
             const UINT64 due = us(a.t_run + a.t_hdl) * 1000u / want_ns;
             const UINT64 got = us(a.t_run + a.t_hdl) * 1000u / run_ns;
             const UINT64 in = j && inj < got ? inj : got;
+            hist_timer_rate((1000000000ull + want_ns / 2u) / want_ns);      /* §hist — the kernel has the 8254: its writes do not pass pit.c */
             a.i0_r += due; a.i0_l += due - in;
             a.i0_m += due - in;
             if (run_ns > want_ns && due >= 20u) a.i0_cut = 1000000000ull / want_ns;
@@ -1509,6 +1647,7 @@ void hyb_meter_init(void)
     static BOOLEAN done;
     if (done) return;
     done = TRUE;
+    g_hs_last_t = tsc_now();              /* §hist — the machine starts */
     const char *e = getenv("HYB_METER");
     int ms = (e && *e) ? atoi(e) : 0;
     if (ms <= 0 && vcpu_hybrid_boot()) ms = 1000;   /* HYBRID 는 계측 위에서 판정한다 */
@@ -1524,6 +1663,7 @@ static void force_tick(void *arg, UINT64 sched)
     if (!g_hybrid_on || !g_force_us) return;
     int to = (vcpu_cpu() == VCPU_CPU_HV_ONLY) ? VCPU_CPU_JIT_ONLY : VCPU_CPU_HV_ONLY;
     if (to == VCPU_CPU_JIT_ONLY) g_n_hv2jit++; else g_n_jit2hv++;
+    hs_note(to, HS_FORCED, 0, 0, 0, 0, 0);
     vcpu_cpu_request((vcpu_cpu_t)to);
 }
 static BOOLEAN g_pf_tried;
@@ -1586,7 +1726,10 @@ static void hyb_meter_stop(void)
 }
 
 /* 엔진이 구간 중간에 바뀌면 그 줄에 * 를 단다 — vcpu_cpu_set 이 부른다 */
-void hyb_meter_engine_changed(void) { if (g_hyb_meter) g_mixed = TRUE; g_fx_eng = -1;
+void hyb_meter_engine_changed(void) {
+    hs_switch((int)vcpu_cpu() == VCPU_CPU_JIT_ONLY ? VCPU_CPU_HV_ONLY : VCPU_CPU_JIT_ONLY);   /* §hist — called before the new engine is set */
+    if (g_hyb_meter) g_mixed = TRUE;
+    g_fx_eng = -1;
     if ((int)vcpu_cpu() != VCPU_CPU_JIT_ONLY) {
         fx_tmr_lazy(FALSE);                                          /* §fx-lazy — 지금 엔진을 떠나 JIT 로 간다 */
         fc_left_hv(tsc_rdtsc()); hf_left_hv(tsc_rdtsc());                                     /* §fx-futile-hv */

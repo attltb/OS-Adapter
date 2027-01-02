@@ -5,6 +5,7 @@
  * HDA controller.  See audio.h for the design overview.
  */
 
+#include "tools/hist.h"
 #include "config/setup_cfg.h"
 #include <string.h>
 #include <unistd.h>
@@ -203,6 +204,7 @@ static UINT32 speaker_out(UINT32 frames, BOOLEAN alarm)
     UINT32 bytes = frames * AUDIO_FRAME_SIZE;
     UINT32 written = host_audio_write(out_buf, bytes);
     if (!written && host_audio_consume_xrun_reset()) {   /* it had run dry: the stream is empty now, and takes this very batch */
+        hist_ev(HIST_SOUND, 0, 0, 0, 0);
         write_pos = 0;
         written = host_audio_write(out_buf, bytes);
     }
@@ -313,8 +315,10 @@ static void audio_tick(void *arg, UINT64 sched)
      * get_play_pos() synthesizes play_pos from it — so on a reset we must zero
      * write_pos too, or `buffered` below is computed against a stale lead and we
      * mis-steer the cushion permanently (the lag-induced cut+repeat). */
-    if (host_audio_consume_xrun_reset())
+    if (host_audio_consume_xrun_reset()) {
+        hist_ev(HIST_SOUND, 0, 0, 0, 0);
         write_pos = 0;
+    }
 
     UINT32 buf_size = host_audio_get_buf_size();
     UINT32 play_pos = host_audio_get_play_pos();

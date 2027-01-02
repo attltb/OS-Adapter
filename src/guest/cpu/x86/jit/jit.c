@@ -12,6 +12,7 @@
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE   /* REG_RIP/REG_RBP/REG_EFL in <ucontext.h> — §x87-silicon-trap 의 SIGFPE 핸들러 */
+#include "tools/hist.h"
 #include "tools/hyb_meter.h"           /* §hyb-meter */
 #include "guest/cpu/x86/cpu_mode.h"   /* §hybrid — vcpu_hybrid_boot */
 #include <stdio.h>    /* snprintf */

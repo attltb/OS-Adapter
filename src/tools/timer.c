@@ -29,6 +29,7 @@
  */
 
 #define _GNU_SOURCE          /* PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP */
+#include "tools/hist.h"
 #include "tools/selfcheck.h"
 #include "tools/gtime.h"   /* G — guest-visible time (DESIGN-PACER §9) */
 #include "tools/timer.h"
@@ -486,6 +487,7 @@ static void timer_tick(void)
                 if (g_tlat > 0 && e->bsp_only) tlat_bin(g_tlat_w, late);
                 if (late > 200)  g_tsc_late_200us++;
                 if (late > 1000) g_tsc_late_1ms++;
+                if (late > HIST_LATE_MS * 1000u) hist_ev(HIST_LATE, 0, 0, (UINT32)(late / 1000u), 0);
                 if (late > g_tsc_worst_us) { g_tsc_worst_us = late; g_tsc_worst_idx = i; }
             }
 
@@ -957,6 +959,7 @@ UINT64 timer_vcpu_fire_due(UINT64 g)
         if (!g_tv_late_skip) {
             g_tv_late_sum += g - sched;
             if (g - sched > g_tv_late_max) g_tv_late_max = g - sched;
+            if (!g_turbo && g - sched > HIST_LATE_MS * 1000u * tsc_per_us) hist_ev(HIST_LATE, 1, 0, (UINT32)(tsc_to_us(g - sched) / 1000u), 0);
         }
         TIMER_UNLOCK();
         if (edge) edge(arg);

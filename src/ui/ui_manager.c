@@ -17,6 +17,7 @@
 
 #include <time.h>
 #include "host/selfupdate.h"   /* §self-update (DESIGN-SELF-UPDATE.md §5) */
+#include "boot.h"   /* host_free_ram_mb */
 #include "ui/ui_manager.h"
 #include "ui/ui_vmenu.h"
 #include "ui/ui_term.h"         /* §mgr-term */
@@ -570,19 +571,6 @@ static void run_show(const char *name)                      /* its window to the
     runreg_request(d, RUN_REQ_SHOW);
 }
 
-static UINT64 free_ram_mb(void)                             /* 0 = unknown */
-{
-#ifdef _WIN32
-    return osa_win_free_ram_mb();
-#else
-    char l[128];
-    unsigned long long kb = 0;
-    FILE *f = fopen("/proc/meminfo", "r");
-    while (f && fgets(l, sizeof l, f)) if (sscanf(l, "MemAvailable: %llu", &kb) == 1) break;
-    if (f) fclose(f);
-    return kb >> 10;
-#endif
-}
 /* a pool disk of this machine that a running machine writes to (one of its own runs, or shares it) */
 static BOOLEAN disk_in_use(const char *name, char *disk, size_t dcap, char *who, size_t wcap)
 {
@@ -617,7 +605,7 @@ static BOOLEAN run_fits(const mgr_machine_t *m)
                  m->name, disk, who[0] ? "\"" : "", who[0] ? who : "another machine", who[0] ? "\"" : "");
         return FALSE;
     }
-    UINT64 mb = free_ram_mb();
+    UINT64 mb = host_free_ram_mb();
     if (mb && runreg_any(0) && mb < (UINT64)m->ram_mb + 256) {
         snprintf(mg.status, sizeof mg.status, "\"%.60s\" was not started: it needs %u MB of memory and this computer has %u MB free.  Turn off a running machine first.",
                  m->name, (unsigned)m->ram_mb, (unsigned)mb);

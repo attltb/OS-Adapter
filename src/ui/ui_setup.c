@@ -1626,11 +1626,14 @@ extern void    jit_speed_set(UINT8 speed);
 extern BOOLEAN jit_speed_available(void);
 extern int    jit_ff_available(void);
 
-static const char *exec_na_why(void)
+/* §next-start (2027-01-02 user) — the CPU Speed row shows while the chosen engine is JIT; the running one may still be another
+ * (a machine class picked for the next start).  Then the choice is stored for that start, never refused.  n/a = only a JIT run
+ * without the pacer (JIT_PACE knob). */
+extern BOOLEAN jit_speed_pacer(void);
+static BOOLEAN no_machine(void);
+static BOOLEAN speed_no_pacer(void)
 {
-    return vcpu_cpu() != VCPU_CPU_JIT_ONLY
-         ? "The guest runs on the Host CPU (Direct) engine - the CPU runs at the host's own speed, so CPU Speed has no meaning there."
-         : "This boot's JIT runs without the pacer (JIT_PACE knob) - CPU Speed and Fast Forward need it.";
+    return !no_machine() && vcpu_cpu() == VCPU_CPU_JIT_ONLY && !jit_speed_pacer();
 }
 
 /* CPU Speed → the pacer ((auto) per machine: 486 boards Real-time, else Max). */
@@ -1640,7 +1643,7 @@ static const char *exec_na_why(void)
  *   반환 = 토스트 · 대화상자 글.  *note = 사용자가 꼭 읽어야 하는 결과 (못 바꿈 · 다음 부팅부터). */
 static void pending_touched(void);              /* 아래 */
 static void pending_reload_from_singleton(void);
-static BOOLEAN no_machine(void);
+static void exec_apply_speed(void);
 /* Execution Engine (auto) for this machine (DESIGN-HYBRID §4 — P4 = Hybrid · the other classes JIT) */
 static const char *engine_auto_label(void)
 {
@@ -1664,21 +1667,24 @@ static const char *engine_apply(UINT8 cookie, BOOLEAN *note)
         pending_setup_cfg.exec_engine = cookie;
         pending_touched();
         if (vcpu_cpu_switch_block()) {
-            snprintf(msg, sizeof msg, "The engine cannot be switched in this run: %s.", vcpu_cpu_switch_block());
+            snprintf(msg, sizeof msg, "The engine cannot be switched in this run: %s.  The choice is kept for the next start.", vcpu_cpu_switch_block());
             *note = TRUE;
             return msg;
         }
         hyb_hybrid_set(TRUE);                    /* 라이브 — vCPU 가 루프 머리에서 (§hyb-live) */
         return cookie ? "Engine: Hybrid (Host CPU + JIT)" : "Engine: (auto) - Hybrid (Host CPU + JIT)";
     }
+    pending_setup_cfg.exec_engine = cookie;      /* §next-start — stored whether or not this run can switch */
+    pending_touched();
     if (vcpu_cpu_request(eff == 2 ? VCPU_CPU_HV_ONLY : VCPU_CPU_JIT_ONLY) < 0) {
-        snprintf(msg, sizeof msg, "The engine cannot be switched in this run: %s.", vcpu_cpu_switch_block());
+        if (eff != 2 && vcpu_cpu() == VCPU_CPU_JIT_ONLY)   /* JIT already: nothing to switch */
+            return "Engine: JIT (Translated)";
+        snprintf(msg, sizeof msg, "The engine cannot be switched in this run: %s.  The choice is kept for the next start.", vcpu_cpu_switch_block());
         *note = TRUE;
         return msg;
     }
     hyb_hybrid_set(FALSE);                       /* 고른 엔진에 머문다 */
-    pending_setup_cfg.exec_engine = cookie;
-    pending_touched();
+    if (eff != 2) exec_apply_speed();            /* the pacer takes it when the JIT runs */
     return cookie == 2 ? "Engine: Host CPU (Direct)" : "Engine: JIT (Translated)";
 }
 static void exec_apply_speed(void)
@@ -1755,17 +1761,22 @@ static UINT32 str_copy(char *dst, UINT32 cap, const char *src);        /* define
 static UINT32 str_append_u32(char *dst, UINT32 cap, UINT32 v);
 
 const UINT8 cpu_speed_ladder[CPU_SPEED_LADDER_N] = { CPU_SPEED_MAX, CPU_SPEED_REALTIME, 3, 4, 5, 6, 7, 8 };
-void ui_setup_cpu_speed_name(UINT8 v, char *out, UINT32 cap)
+static void speed_name(UINT8 v, UINT32 mhz, char *out, UINT32 cap)
 {
     const UINT32 sh = cpu_speed_shift(v);
     if (!sh) { str_copy(out, cap, v == CPU_SPEED_REALTIME ? "Real-time" : "Max"); return; }
-    const UINT32 mhz = !no_machine() ? cpu_clock()->mhz
-                     : pending_setup_cfg.cpu_mhz ? pending_setup_cfg.cpu_mhz : cpu_clock_default_mhz(pending_setup_cfg.cpu_model);
     str_copy(out, cap, "1/");
     str_append_u32(out, cap, 1u << sh);
     str_append(out, cap, " (");
     str_append_u32(out, cap, cpu_clock_slowed(mhz, sh));
     str_append(out, cap, " MHz)");
+}
+/* the performance menu's: the CPU that runs */
+void ui_setup_cpu_speed_name(UINT8 v, char *out, UINT32 cap) { speed_name(v, cpu_clock()->mhz, out, cap); }
+/* Setup's: the CPU chosen here (it may be for the next start) */
+static UINT32 pend_cpu_mhz(void)
+{
+    return pending_setup_cfg.cpu_mhz ? pending_setup_cfg.cpu_mhz : cpu_clock_default_mhz(pending_setup_cfg.cpu_model);
 }
 static void cpu_speed_auto_name(char *out, UINT32 cap)
 {
@@ -5014,8 +5025,8 @@ static void resolve_dynamic_value_raw(UINT16 dyn, char *out, UINT32 out_sz)
         break;
     case DV_HOST_VOLUME: host_vol_text(out, out_sz); break;
     case DV_CPU_SPEED: {
-        if (!jit_speed_available() && !no_machine()) { str_copy(out, out_sz, "n/a"); break; }
-        if (pending_setup_cfg.cpu_speed) ui_setup_cpu_speed_name(pending_setup_cfg.cpu_speed, out, (UINT32)out_sz);
+        if (speed_no_pacer()) { str_copy(out, out_sz, "n/a"); break; }
+        if (pending_setup_cfg.cpu_speed) speed_name(pending_setup_cfg.cpu_speed, pend_cpu_mhz(), out, (UINT32)out_sz);
         else                             cpu_speed_auto_name(out, (UINT32)out_sz);
         break;
     }
@@ -5757,7 +5768,7 @@ static void popup_build_for_dyn(UINT16 dyn)
         cpu_speed_auto_name(setup.popup_opts[0].label, POPUP_LABEL_MAX); setup.popup_opts[0].cookie = 0;
         setup.popup_selected = 0;
         for (UINT32 k = 0; k < CPU_SPEED_LADDER_N; k++) {
-            ui_setup_cpu_speed_name(cpu_speed_ladder[k], setup.popup_opts[k + 1].label, POPUP_LABEL_MAX);
+            speed_name(cpu_speed_ladder[k], pend_cpu_mhz(), setup.popup_opts[k + 1].label, POPUP_LABEL_MAX);
             setup.popup_opts[k + 1].cookie = cpu_speed_ladder[k];
             if (cpu_speed_ladder[k] == pending_setup_cfg.cpu_speed) setup.popup_selected = k + 1;
         }
@@ -7071,10 +7082,13 @@ static void popup_commit(void)
             pending_touched();
             break;
         }
-        if (!jit_speed_available()) { modal_wrapped("CPU Speed", exec_na_why()); break; }
+        if (speed_no_pacer()) {
+            modal_wrapped("CPU Speed", "This boot's JIT runs without the pacer (JIT_PACE knob) - CPU Speed needs it.");
+            break;
+        }
         pending_setup_cfg.cpu_speed = cookie;
         pending_touched();
-        exec_apply_speed();
+        exec_apply_speed();                      /* now, or when the JIT next runs */
         break;
     case DV_FF:
         if (!jit_ff_available()) {

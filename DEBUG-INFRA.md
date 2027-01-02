@@ -194,6 +194,10 @@ bare-metal 불가라 보편성에서 탈락, 키는 전 환경(베어메탈/make
 | 명령 | 동작 |
 |---|---|
 | `help` | 명령 목록 |
+| `hist events [n]` · `hist events <종류> [n]` · `hist events sum` | **사건 기록** (§hist · 늘 켜짐 · 종류마다 최근 512 · `src/tools/hist.h`) — `video` 화면 크기 · `sound` 소리 끊김 · SB 재생 형식 · `timer` 게스트 IRQ0 속도 · `disk` 50 ms 넘거나 실패한 요청 · `late` 호스트가 20 ms 넘게 늦게 돌려줌 · `state` 일시정지 · 스냅샷 · 디스크 교체 · 속도 · `fault` 게스트 프로그램 오류 (★JIT 엔진이 돌 때만 · OS 가 평소에 쓰는 폴트는 뺌).  2 초 안에 되풀이된 같은 일은 한 줄에 횟수로 |
+| `hist engine [n]` · `hist engine sum` | **엔진 전환 기록** (§hist · 늘 켜짐 · 최근 4096 번 · 로그에는 안 나감) — 언제 · 어느 쪽으로 · 까닭 · 판정에 쓴 수치 · 직전 엔진에 머문 시간 · 그 0.1 초에 가장 많이 쓴 장치 자리.  손으로 바꾼 것도 든다 (`by hand`).  `sum` = 까닭별 횟수 · 엔진별 시간 |
+| `hist load [n]` | Hybrid 의 0.1 초 기록 (최근 100) — 바쁨 · HLT · exit · 장치 접근 |
+| `hist save` | 남아 있는 것 전부를 머신 폴더의 `HIST-<날짜>-<시각>.TXT` 로 |
 | `regs` | 게스트 레지스터 (AX/BX/.. + 세그먼트 + EIP/EFLAGS) |
 | `mem <gpa> [len]` | 게스트 물리 메모리 덤프 (hex) |
 | `poke <gpa> <hex>` | 게스트 메모리 쓰기 |

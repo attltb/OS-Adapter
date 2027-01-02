@@ -85,3 +85,12 @@ static inline void hyb_meter_exit(int cls, UINT64 handler_tsc)
     if (__builtin_expect(g_hyb_meter != 0, 0))
         hyb_meter_exit_slow(cls, handler_tsc);
 }
+
+/* §hist — engine switches (why · numbers) and the 0.1 s load record, kept all the time.  put = one line (ASCII, no newline).
+ *   The guest is stopped or ending.  Console `hist` · the freeze bundle · the log at the end of a run. */
+void    hyb_hist_engine(void (*put)(const char *), UINT32 max);
+void    hyb_hist_sum(void (*put)(const char *));
+void    hyb_hist_load(void (*put)(const char *), UINT32 max);
+BOOLEAN hyb_hist_save(const char *path);       /* everything kept, a text file under META */
+void    hyb_rec_dump(const char *why);         /* to the log, once: the end of a run */
+void    hyb_rec_dump_died(const char *why);    /* … that broke: a longer tail */

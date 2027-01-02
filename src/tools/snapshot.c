@@ -32,6 +32,7 @@
  * collapses to a few MB since most pages are still zero-fill.
  */
 
+#include "tools/hist.h"
 #include <stdio.h>            /* printf — 진단 덤프 */
 #include <string.h>           /* memcpy */
 #include "tools/snapshot.h"
@@ -1677,6 +1678,7 @@ static EFI_STATUS snapshot_write_stream(meta_file_t *f, UINT8 slot_id,
     serial_printf("[SNAP] Save complete (%d KB, %d ms)\n",
                   (INT64)((hdr.file_size + 1023U) / 1024U),
                   (INT64)((save_dt_us + 500U) / 1000U));
+    hist_ev(HIST_STATE, HIST_ST_SAVE, (UINT32)(hdr.file_size / 1024U), (UINT32)(save_dt_us / 1000U), 0);
     return EFI_SUCCESS;
 
 fail:
@@ -2300,6 +2302,7 @@ static EFI_STATUS snapshot_read_stream(meta_file_t *f, UINT8 expect_slot)
 
     g_load_occurred = TRUE;
     serial_print("[SNAP] Load complete\n");
+    hist_ev(HIST_STATE, HIST_ST_LOAD, 0, 0, 0);
     return EFI_SUCCESS;
 
 fail:

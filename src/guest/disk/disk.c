@@ -1,3 +1,4 @@
+#include "tools/hist.h"
 #include "host/runreg.h"
 #include "tools/evpoint.h"   /* disk.read · disk.write (DESIGN-MACRO §5.3) */
 #include "guest/usb/usb_auto.h"
@@ -559,11 +560,21 @@ static UINT32          cdq_head, cdq_tail;
 static BOOLEAN         cdq_started;
 static BOOLEAN cd_is_real(const disk_io_req_t *r) { return r->cd && ((cd_backend_t *)r->cd)->real; }
 
+/* §hist — a request the guest had to wait for, or that failed */
+static EFI_STATUS disk_hist(EFI_STATUS st, UINT32 drive, UINT64 t0, UINT64 lba, UINTN count, BOOLEAN wr)
+{
+    const UINT64 ms = tsc_per_us ? (tsc_rdtsc() - t0) / tsc_per_us / 1000u : 0;
+    if (ms >= HIST_DISK_MS || EFI_ERROR(st))
+        hist_ev(HIST_DISK, drive | (wr ? 1u << 12 : 0u) | (EFI_ERROR(st) ? 1u << 13 : 0u), (UINT32)lba, (UINT32)ms, (UINT32)count);
+    return st;
+}
 static EFI_STATUS cd_io_do(const disk_io_req_t *r)
 {
     cd_backend_t *cd = (cd_backend_t *)r->cd;
-    return !r->cd_raw ? cd->read_sectors(cd, r->lba, r->count, r->buf)
-         : cd->read_raw ? cd->read_raw(cd, r->lba, r->count, r->buf) : EFI_UNSUPPORTED;
+    const UINT64 t0 = tsc_rdtsc();
+    if (r->cd_raw && !cd->read_raw) return EFI_UNSUPPORTED;
+    return disk_hist(!r->cd_raw ? cd->read_sectors(cd, r->lba, r->count, r->buf) : cd->read_raw(cd, r->lba, r->count, r->buf),
+                     0x100u, t0, r->lba, r->count, FALSE);
 }
 
 static void *cd_io_main(void *arg)
@@ -606,7 +617,9 @@ static EFI_STATUS disk_io_do(emu_disk_t *disk, UINT64 lba, UINTN count, void *bu
     disk_backend_t *be = select_backend(disk);
     if (!be) return EFI_NOT_READY;
     disk_ev(disk, lba, count, wr);
-    return wr ? be->write_sectors(be, lba, count, buf) : be->read_sectors(be, lba, count, buf);
+    const UINT64 t0 = tsc_rdtsc();
+    return disk_hist(wr ? be->write_sectors(be, lba, count, buf) : be->read_sectors(be, lba, count, buf),
+                     (UINT8)disk_drive_bios_id(disk), t0, lba, count, wr);
 }
 
 static void *disk_io_main(void *arg)
@@ -744,7 +757,7 @@ EFI_STATUS disk_read_sectors(emu_disk_t *disk, UINT64 lba,
     if (!be) return EFI_NOT_READY;
     disk_ev(disk, lba, count, FALSE);
     UINT64 t0 = tsc_rdtsc();
-    EFI_STATUS st = be->read_sectors(be, lba, count, buffer);
+    EFI_STATUS st = disk_hist(be->read_sectors(be, lba, count, buffer), (UINT8)disk_drive_bios_id(disk), t0, lba, count, FALSE);
     diskio_note(t0, count);
     return st;
 }
@@ -761,7 +774,7 @@ EFI_STATUS disk_write_sectors(emu_disk_t *disk, UINT64 lba,
     if (!be) return EFI_NOT_READY;
     disk_ev(disk, lba, count, TRUE);
     UINT64 t0 = tsc_rdtsc();
-    EFI_STATUS st = be->write_sectors(be, lba, count, buffer);
+    EFI_STATUS st = disk_hist(be->write_sectors(be, lba, count, buffer), (UINT8)disk_drive_bios_id(disk), t0, lba, count, TRUE);
     diskio_note(t0, count);
     return st;
 }
@@ -1410,6 +1423,7 @@ static BOOLEAN optical_swap(const topology_t *t, emu_disk_t *d, BOOLEAN disc)
     }
     if (on_ata) ata_dev_attach(channel, drive, d);
     else if (TOPO_POS_IS_VSCSI(ide)) virtio_scsi_media_changed(TOPO_POS_VSCSI_INDEX(ide));
+    hist_ev(HIST_STATE, HIST_ST_CD, (UINT32)d->topo_index * 2u + (in ? 1u : 0u), 0, 0);
     return in;
 }
 
@@ -2371,6 +2385,7 @@ EFI_STATUS disk_media_insert_floppy_live(UINT8 slot, char *ref_text)
     d->image_drive = im;
     d->param       = newp;
     fdc_dev_attach(slot, d);            /* insert step */
+    hist_ev(HIST_STATE, HIST_ST_FLOPPY, slot * 2u + 1u, 0, 0);
     return EFI_SUCCESS;
 }
 
@@ -2389,6 +2404,7 @@ void disk_media_eject_floppy_live(UINT8 slot)
         d->image_drive = NULL;
     }
     d->host = NULL;
+    hist_ev(HIST_STATE, HIST_ST_FLOPPY, slot * 2u, 0, 0);
 }
 
 BOOLEAN disk_cd_live_at(UINT8 slot, UINT8 pos)
@@ -2441,6 +2457,7 @@ EFI_STATUS disk_media_insert_cd_live(UINT8 slot, char *ref_text)
     d->host = NULL;
     if (t) ata_dev_attach(channel, drive, d);
     if (TOPO_POS_IS_VSCSI(ide_pos)) virtio_scsi_media_changed(TOPO_POS_VSCSI_INDEX(ide_pos));
+    hist_ev(HIST_STATE, HIST_ST_CD, slot * 2u + 1u, 0, 0);
     return EFI_SUCCESS;
 }
 
@@ -2490,6 +2507,7 @@ void disk_media_eject_cd_live(UINT8 slot)
     d->cd_backend = cd_backend_create_empty();
     if (old) cd_backend_destroy(old);
     d->host = NULL;
+    hist_ev(HIST_STATE, HIST_ST_CD, slot * 2u, 0, 0);
     if (t) ata_dev_attach(channel, drive, d);
     if (TOPO_POS_IS_VSCSI(ide_pos)) virtio_scsi_media_changed(TOPO_POS_VSCSI_INDEX(ide_pos));
 }

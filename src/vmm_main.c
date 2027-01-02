@@ -23,6 +23,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE   /* REG_RIP/REG_RSP in <ucontext.h> for the crash handler */
 #endif
+#include "tools/hist.h"
 #include "host/usbdev.h"
 #include "config/host_clock.h"
 #include "host/hugepage.h"
@@ -146,6 +147,7 @@ static void host_calibrate_tsc(void)
     UINT64 ticks = tsc_rdtsc() - t0;
     tsc_per_us = ticks * 1000ULL / ns;           /* host TSC ticks per microsecond */
     if (tsc_per_us == 0) tsc_per_us = 1;
+    hist_start();
 }
 
 /* Award-style POST upper layout — chipset / CPU / Memory Test rows, between the
@@ -280,6 +282,9 @@ void vmm_crash_handler(int sig, siginfo_t *si, void *uc_v)
     backtrace_symbols_fd(bt, n, 2);
     log_ring_drain_sync();                                       /* jit_crash_dump 의 serial 줄 */
     if (getenv("OSA_APPLIANCE")) { fsync(2); meta_log_flush(); }  /* §vmm-died — the run's log too */
+    { extern void hyb_rec_dump_died(const char *why); hyb_rec_dump_died("crash"); }   /* §hist — after the rest is safe: a fault in here ends us */
+    log_ring_drain_sync();
+    if (getenv("OSA_APPLIANCE")) meta_log_flush();
     signal(sig, SIG_DFL);
     raise(sig);
 }
@@ -421,6 +426,7 @@ static int setup_novm_main(void)
 static void machine_died(void)
 {
     const char *m = getenv("OSA_MACHINE");
+    { extern void hyb_rec_dump_died(const char *why); hyb_rec_dump_died("the machine stopped"); }   /* §hist */
     if (getenv("OSA_FROM_MANAGER")) {
         char n[300];
         snprintf(n, sizeof n, "\"%.60s\" stopped because of an error in OS Adapter.  HOSTLOG.TXT in its folder has the details.",

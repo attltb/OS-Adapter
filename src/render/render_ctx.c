@@ -5,6 +5,7 @@
  * — the VGA model (vga_device.c) pre-renders into guest_surface in its init.
  */
 
+#include "tools/hist.h"
 #include "tools/evpoint.h"   /* video.mode (DESIGN-MACRO §5.3) */
 #include "tools/macro.h"     /* macro_frame_published */
 #include "render/render_ctx.h"
@@ -295,6 +296,7 @@ void guest_present_publish(BOOLEAN drew)
         if ((w != lw || h != lh) && w && h) {
             const BOOLEAN first = !lw;
             lw = w; lh = h;
+            hist_ev(HIST_VIDEO, w, h, 0, 0);
             if (!first && evp_on(EVP_VIDEO_MODE)) evp_fire(EVP_VIDEO_MODE, w, h, 0, NULL);
         }
     }

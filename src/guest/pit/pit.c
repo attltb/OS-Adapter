@@ -61,6 +61,7 @@
  * Reference: Intel 82C54 datasheet, Bochs iodev/pit82c54.cc.
  */
 
+#include "tools/hist.h"
 #include <stdlib.h>          /* getenv — 노브 */
 #include "tools/gtime.h"   /* G — guest-visible time (DESIGN-PACER §9) */
 #include "guest/pit/pit.h"
@@ -919,6 +920,7 @@ static void ch0_data_write(UINT8 val)
                  (UINT64)vcpu_seg_sel(vcpu, VM_SEG_CS),
                  (UINT64)(vcpu_rip(vcpu) & 0xFFFF),
                  (UINT64)tsc_to_us(guest_now()));
+    if (ch0_is_periodic()) hist_timer_rate(PIT_FREQ / ch0_period());
     ch0_reschedule();
 }
 

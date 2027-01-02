@@ -134,6 +134,7 @@ void debug_freeze_service(const char *reason, BOOLEAN freeze)
     audio_diag_capture();                   /* AUDIODBG/AUDIORING/WAV + irqdbg */
 #endif
     blkring_dump_file_path(fz_path(pb, "/FZ", "_BLK.BIN"));   /* JIT block trail (꺼져 있으면 그렇다고 말한다) */
+    { extern BOOLEAN hyb_hist_save(const char *path); (void)hyb_hist_save(fz_path(pb, "/FZ", "_HIST.TXT")); }   /* §hist — engine switches · load */
     jit_sync_live_for_dump();            /* capture the jit's LIVE regs */
     EFI_STATUS ss = snapshot_save_debug_path(fz_path(pb, "/SNAPSHOT/FZ", ".BIN"));
 
