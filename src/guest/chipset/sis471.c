@@ -25,6 +25,7 @@
  */
 #include "guest/chipset/sis471.h"
 #include "guest/chipset/shadow.h"
+#include "tools/hyb_meter.h"
 #include "guest/a20.h"
 #include "guest/ioport.h"
 #include "tools/serial.h"
@@ -89,6 +90,7 @@ static void sis_write(UINT8 rel, UINT8 val)
         }
         break;
     case 0x09:
+        hyb_post_begin(FALSE);            /* §post-jit — DRAM set-up: the board's BIOS is starting (again) */
         if ((val & 0x3F) != g_bank_code)
             serial_printf("[SIS471] DRAM bank config %x written (installed %x) — bank "
                           "scramble not modelled (DESIGN-486-CLASS §3)\n",

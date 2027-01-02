@@ -161,6 +161,20 @@ vga_post(struct bregs *regs)
     dprintf(1, "VGABUILD: %s\n", BUILDINFO);
     debug_enter(regs, DEBUG_VGA_POST);
 
+    /* ★OS Adapter (§vga-repost) — a system BIOS that POSTs again on a warm start (the period Award ROMs: Ctrl+Alt+Del)
+     * has cleared the IVT and the BDA and calls this entry once more.  A card's own ROM cannot know it ran before and
+     * POSTs in full; returning early left INT 10h at the BIOS's stub and the screen black.  Only SeaBIOS's S3 resume
+     * (s3_resume_vga marks it in ECX) must not touch the IVT and the BDA: the OS's memory is live.
+     * ★Decided from a local, not from HaveRunInit alone: on the warm start the ROM's shadow may be write-protected, and
+     * clearing the variable does nothing then (486 Award board, a 32 KB ROM).  The other variables keep the first POST's
+     * values, which are the same. */
+    int again = GET_GLOBAL(HaveRunInit);
+    int resume = again && regs->ecx == VGA_POST_S3_RESUME;
+    if (again && !resume) {
+        SET_VGA(HaveRunInit, 0);
+        SET_VGA(ExtraStackSeg, 0);
+    }
+
     if (CONFIG_VGA_PCI && !GET_GLOBAL(HaveRunInit)) {
         u16 bdf = regs->ax;
         if ((pci_config_readw(bdf, PCI_VENDOR_ID)
@@ -176,7 +190,7 @@ vga_post(struct bregs *regs)
         return;
     }
 
-    if (GET_GLOBAL(HaveRunInit)) {
+    if (resume) {
         /* ★OS Adapter (§s3-carry) — the S3 resume's re-run (SeaBIOS s3_resume_vga): the card is at power-on, and the
          * real Voodoo3 ROM's POST leaves it in mode 3 (all of the CRTC programmed).  XP's 3dfx driver re-sets its mode
          * on top of that, rewriting only part of the CRTC: left at power-on (CR06 = 0 …) the woken screen was 720x1. */
@@ -205,4 +219,8 @@ vga_post(struct bregs *regs)
     u8 sum = -checksum_far(get_global_seg(), 0,
                            GET_GLOBAL(_rom_header_size) * 512);
     SET_VGA(_rom_header_checksum, sum);
+
+    /* The card is where the OS left it (a graphics mode, perhaps), not at power-on: mode 3, as a card's ROM leaves it. */
+    if (again)
+        vga_set_mode(0x03, 0);
 }

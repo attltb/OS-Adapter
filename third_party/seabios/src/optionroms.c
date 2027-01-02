@@ -32,7 +32,7 @@ static int EnforceChecksum, S3ResumeVga, RunPCIroms;
 
 // Execute a given option rom.
 static void
-__callrom(struct rom_header *rom, u16 offset, u16 bdf)
+__callrom_ecx(struct rom_header *rom, u16 offset, u16 bdf, u32 ecx)
 {
     u16 seg = FLATPTR_TO_SEG(rom);
     dprintf(1, "Running option rom at %04x:%04x\n", seg, offset);
@@ -42,6 +42,7 @@ __callrom(struct rom_header *rom, u16 offset, u16 bdf)
     br.flags = F_IF;
     br.ax = bdf;
     br.bx = 0xffff;
+    br.ecx = ecx;
     br.dx = 0xffff;
     br.es = SEG_BIOS;
     br.di = get_pnp_offset();
@@ -49,6 +50,12 @@ __callrom(struct rom_header *rom, u16 offset, u16 bdf)
     start_preempt();
     farcall16big(&br);
     finish_preempt();
+}
+
+static void
+__callrom(struct rom_header *rom, u16 offset, u16 bdf)
+{
+    __callrom_ecx(rom, offset, bdf, 0);
 }
 
 // Execute a given option rom at the standard entry vector.
@@ -495,5 +502,6 @@ s3_resume_vga(void)
         return;
     if (!VgaROM || ! is_valid_rom(VgaROM))
         return;
-    callrom(VgaROM, 0);
+    /* ★OS Adapter (§vga-repost): tell our VGA BIOS this is the S3 resume, not a POST */
+    __callrom_ecx(VgaROM, OPTION_ROM_INITVECTOR, 0, VGA_POST_S3_RESUME);
 }

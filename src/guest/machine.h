@@ -177,6 +177,9 @@ typedef struct {
      * we are protecting (DESIGN-MACHINE D5 — the firmware stays as it is and
      * the chipset differs per machine). */
     BOOLEAN             drb_mirrors_installed_rows;
+    /* §post-jit — the BIOS's speed test overflows when the host CPU runs it (#DE for ever): HV_ONLY cannot start this
+     * board, and Hybrid runs its POST on the JIT (hyb_meter.c hyb_post_begin). */
+    BOOLEAN             post_needs_jit;
     /* Does the PIIX3 IDE bus-master BAR (00:01.1 0x20) decode only 16 bits,
      * i.e. do bytes 2-3 read 0 so the all-ones size probe answers 0x0000FFF1?
      *

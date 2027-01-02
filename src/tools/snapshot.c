@@ -49,6 +49,7 @@ void jit_request_exit(int reason);
 #define JIT_EXIT_REQUESTED_EXT  15
 #include <stdlib.h>             /* getenv — 진단 노브 */
 #include <unistd.h>              /* usleep — deferral wait */
+void hyb_post_end(const char *why);   /* hyb_meter.c §post-jit */
 void jit_flush_all(void);   /* jit/jit.c — invalidate every cached translation */
 void tlb_flush_all(void);   /* jit/mmu.c — invalidate every cached linear->phys */
 void dcache_flush(void);    /* jit/run.c  — invalidate every decoded instruction */
@@ -2508,6 +2509,7 @@ static EFI_STATUS snapshot_load_from_path_inner(const char *path, UINT8 expect_s
      * at fault.  (The 86Box design note already flagged the mirror-image concern
      * for its dynarec block cache — same hazard, other axis.) */
     if (!EFI_ERROR(st)) {
+        hyb_post_end("스냅샷 로드");      /* §post-jit — the guest is past that POST */
         jit_flush_all();
         /* ★Same hazard, second cache.  The TLB caches guest linear->physical
          * translations, whose entire basis — CR0.PG, CR3 and the page tables in

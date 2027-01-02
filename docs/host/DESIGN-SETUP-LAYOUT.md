@@ -38,7 +38,7 @@ Main | Machine | Devices | Boot | Tools | Save & Exit
   - 보드 (클래스 아래): Generic 486 VLB (SeaBIOS) · ASUS VL/I-486SV2GX4 (Award) · Generic i440FX (SeaBIOS) · ASUS P/I-P65UP5
     (Award) · Generic i845 (SeaBIOS).  Board & BIOS = Board [선택] + Chipset · Super I/O · System BIOS (보드가 정함, 읽기 전용) +
     Award 보드면 `ROM File` (Picker · `[roms] system_bios` · 128 KB 는 아래에 0xFF 를 깔아 256 KB — 빌드가 내장 롬에 하는 것과
-    같음).  롬 파일이 없으면 Generic 보드로 부팅하고 로그 · 도움말이 그렇게 말한다 (기계가 아예 안 뜨는 것보다 낫다).
+    같음).  보드를 고를 때 롬 파일도 고른다 (§3.3.1 §rom-ask); 그래도 부팅 때 파일이 없으면 Generic 보드로 부팅하고 로그가 그렇게 말한다.
   - 그 아래 노란 소제목 **Paravirtual Devices** (12-02 사용자) = VM 생태계 장치를 «버스에 둘지» 의 스위치들 — `VirtIO` · `IVSHMEM`
     (`Enabled / Disabled` · PCI 없는 보드는 `None (no PCI)`).  자세한 설정은 Devices 쪽 (VirtIO → Storage · Network · Display ·
     IVSHMEM → §3.8.2 Host Connection).  나중의 CPU 반가상 (Hyper-V enlightenment · kvmclock) 도 이 묶음 자리.
@@ -208,12 +208,20 @@ Board
 
 ### 3.3.1 ROM File (2026-11-18 사용자)
 롬은 앱에 동봉할 수 없으므로 롬이 필요한 장치는 사용자가 Picker 로 고른다.  카탈로그 폼에서 그런 장치 아래에
-`ROM File [파일 이름 | (not set)]` 행 (`DV_ROM_FIRST + 슬롯`): MT-32 · CM-32L 계열 · SC-55 계열 · AWE32/64 는 늘, 비디오
-카드 (GD5446 · Trio64 · ViRGE) 는 Video BIOS = Card ROM 일 때만.  Enter = Picker (`PICKER_FILTER_ROM` = .rom .bin .raw .vbi ·
-버튼 «Clear ROM File» 은 지움) — 결과 볼륨 참조는 SETUP.INI `[roms] <장치 이름> = <ref>` (장치별 — 카드를 바꾸면 그 카드의
+`ROM File [파일 이름]` 행 (`DV_ROM_FIRST + 슬롯`): MT-32 · CM-32L 계열 · SC-55 계열 · AWE32/64 는 늘, 비디오
+카드는 슬롯마다 Video BIOS = Card ROM 일 때만.  Enter = Picker (`PICKER_FILTER_ROM` = .rom .bin .raw .vbi
+.awd .ami .bio · `0402.001` 꼴) — 결과 볼륨 참조는 SETUP.INI `[roms] <장치 이름> = <ref>` (장치별 — 카드를 바꾸면 그 카드의
 것).  로더는 `setup_rom_host_path` → `fs_ref_host_path` (커널 마운트를 런 내내 잡아 둠) 로 호스트 경로를 얻어 읽는다:
 MT-32 · SC-55 = 고른 파일의 폴더에서 세트 · AWE = 그 파일 · 비디오 = 그 파일 (55 AA 확인 · 64 KB 로 0 채움).  고른
 것이 먼저이고 그다음 환경 변수 · 자산 폴더 `MIDI/ROMS` · 개발 트리.  시스템 BIOS 롬 = Machine ▶ Board & BIOS (§1).
+
+**§rom-ask — 롬 없이 넘어가지 않는다 (2027-01-02 사용자).**
+- 롬이 필요해지는 선택 (Award 보드 · Machine Class · 카드 · Video BIOS ▶ Card ROM) 은 그 자리에서 Picker 를 연다 (둘 이상이면 차례로).
+  취소하면 그 선택 전체가 고르기 전으로 돌아간다.  지우는 단추는 없다.  다음 롬은 방금 고른 폴더에서 연다.
+- 틀린 파일은 말하고 Picker 를 그대로 둔다: 시스템 BIOS = 64 · 128 · 256 KB, 비디오 = 55 AA, AWE = 1 MB.
+- 이미 롬이 없는 설정 (옛 것 · 손으로 쓴 SETUP.INI) 은 `(missing)` 으로 보이고, Save 가 보드 · 비디오 롬을 묻는다 — 취소하면 저장하지 않는다.
+  소리 롬은 `(auto)` (자산 폴더에서 찾음) 라 저장을 막지 않는다.
+- 롬이 든 빌드 (개발 PC · 시험 USB) 에만 «Use Built-in ROM» 단추와 `(built in)` 값이 나온다 — 배포판에는 없다.
 
 ### 3.3.2 Network Configuration (2026-11-18 사용자)
 NIC 슬롯 + 연결 방식:

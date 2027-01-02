@@ -2679,7 +2679,7 @@ static void jit_mem_b_init(void)
     win_init();                                   /* §win0 — 링 0 VM 이 서면 창 */
     {   const char *pc_ = getenv("JIT_PACE");     /* §pacer — 1 사이클 장부 · 2 페이서 (값은 번역이 명령마다 적은 레코드에서 — §one-pass) */
         const char *pq_ = getenv("JIT_PACE_QUANT_US"), *pd_ = getenv("JIT_PACE_DEBT_US");
-        if (vcpu_hybrid_boot()) jit_pace_set_hybrid(TRUE);   /* §mode-g — HYBRID 부팅도 같은 JIT · G 만 시계 (D2) */
+        if (vcpu_hybrid_boot() && !hyb_post_jit()) jit_pace_set_hybrid(TRUE);   /* §mode-g — HYBRID 부팅도 같은 JIT · G 만 시계 (D2) */
         if (!pc_ || !*pc_) {                      /* §pace-default — 기본 = max (DESIGN-PACER §11 · 사용자 11-12) · 끄려면 JIT_PACE=0 */
             const UINT8 sp_ = setup_cfg_speed(setup_cfg_get());
             g_pace_slow = cpu_speed_shift(sp_);
@@ -6133,7 +6133,7 @@ static jit_fn jit_translate(vcpu_t *v, jit_cpu_t *c, jit_block_t *b, UINT32 dc_g
                             UINT8 *out_end, UINT32 *out_fetch_bad)
 {
     g_je_no_bmi2 = (UINT8)!g_mem_b; g_je_bmi2_bad = 0u;
-    if (__builtin_expect(dc_gpa == 0x7C00u, 0)) { extern void kvm_boot_sector_seen(void), vmm_boot_code_ran(void); kvm_boot_sector_seen(); vmm_boot_code_ran(); }   /* §kpit-late (kvm.c) — JIT 에서 돈 부트 섹터 */
+    if (__builtin_expect(dc_gpa == 0x7C00u, 0)) { extern void kvm_boot_sector_seen(void), vmm_boot_code_ran(void); kvm_boot_sector_seen(); vmm_boot_code_ran(); hyb_post_end("부트 섹터"); }   /* §kpit-late (kvm.c) — JIT 에서 돈 부트 섹터 */
     jit_fn fn = jit_translate_body(v, c, b, dc_gpa, dc_mode, is32, out_ninsn, out_nbytes, out_end, out_fetch_bad);
     g_je_no_bmi2 = 0u;
     if (g_je_bmi2_bad) jit_strict_die("§win-a", "A 판 번역이 BMI2 를 냈다 (이 호스트 밖에서는 #UD)");

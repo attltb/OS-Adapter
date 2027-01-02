@@ -6,6 +6,7 @@
  * cycling vmrun → handle_exit until something fatal happens.
  */
 
+#include "guest/machine.h"             /* §post-jit — post_needs_jit */
 #include "tools/hyb_meter.h"           /* §hyb-meter */
 #include "config/setup_cfg.h"   /* Execution Engine — exec_engine */
 #include <stdlib.h>          /* getenv — must be declared (implicit int truncates the char*) */
@@ -1454,6 +1455,9 @@ static void vcpu_cpu_select(void)
     jit_set_sustained(cpu == VCPU_CPU_JIT_ONLY);
     serial_printf("[exec-mode] guest runs on: %a (%a)%a\n", hyb_cpu_hybrid ? "HYBRID" : vcpu_cpu_name(cpu), src,
                   getenv("JIT_BUDGET") ? " — JIT_BUDGET 소진 뒤 HV_ONLY" : "");
+    if (hyb_cpu_hybrid) hyb_post_begin(TRUE);        /* §post-jit */
+    else if (cpu == VCPU_CPU_HV_ONLY && machine_get()->post_needs_jit)
+        serial_printf("[exec-mode] ★이 보드의 BIOS 는 HV_ONLY 로 시작하지 못한다 (속도 측정이 넘침 — DESIGN-486-CLASS §5)\n");
 }
 
 EFI_STATUS vcpu_session(void)

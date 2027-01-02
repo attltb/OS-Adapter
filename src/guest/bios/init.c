@@ -105,6 +105,12 @@ BOOLEAN bios_period_rom_available(UINT8 machine_id)
     return sysrom_file_loaded() || len == SYSROM_IMAGE_SIZE;
 }
 
+BOOLEAN bios_period_rom_builtin(UINT8 machine_id)      /* without a picked file */
+{
+    unsigned int len;
+    return period_blob(machine_id, &len) && len == SYSROM_IMAGE_SIZE;
+}
+
 BOOLEAN bios_period_rom_name(char *out, UINTN cap)
 {
     if (!out || cap < 2 || machine_get()->system_rom != MACHINE_ROM_PERIOD_AWARD) return FALSE;

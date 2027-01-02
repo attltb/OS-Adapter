@@ -25,7 +25,7 @@ typedef enum {
     PICKER_FILTER_FLOPPY,        /* *.ima;*.img;*.vfd;*.flp — Floppy 컨텍스트 */
     PICKER_FILTER_DISK,          /* *.img — 하드 디스크 이미지 (raw, DESIGN-GUEST-DISK.md) */
     PICKER_FILTER_ALL,           /* * */
-    PICKER_FILTER_ROM,           /* *.rom;*.bin;*.raw;*.vbi — a device ROM file (Devices ▶ … ▶ ROM File) */
+    PICKER_FILTER_ROM,           /* *.rom;*.bin;*.raw;*.vbi;*.awd;*.ami;*.bio;*.001 … — a device ROM file (Devices ▶ … ▶ ROM File) */
     PICKER_FILTER_IMAGE,         /* *.bmp — a POST screen image (Boot ▶ POST Screen ▶ Settings) */
     PICKER_FILTER_EDID,          /* *.bin;*.edid;*.dat;*.raw — a monitor's EDID (Devices ▶ Display ▶ Monitor Model) */
     PICKER_FILTER_COUNT,
@@ -54,6 +54,7 @@ void    ui_picker_open(const char *title,
 /* §save-picker — the Picker as «where to make a new file»: OK (or Enter on any row of
  * the file list) returns the folder shown, as result.path ending in '/'.  The caller
  * asks for the file name.  Same keys and volumes otherwise. */
+void    ui_picker_set_has_media(BOOLEAN on);   /* right after ui_picker_open: show the third button or not (§rom-ask) */
 void    ui_picker_has_media(void);      /* right after ui_picker_open: the drive has something in, whatever folder it opened at — [Eject] */
 void    ui_picker_open_save(const char *title, ui_picker_filter_t filter, UINT16 trigger,
                             const char *initial_ref);

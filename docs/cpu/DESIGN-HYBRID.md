@@ -278,6 +278,13 @@ VM 없는 Manager/Setup 은 /dev/kvm · WHPX 탐지).
   WHPX WHvX64RegisterTsc) 에서 JIT 쪽을 잇고 (`gtsc_continue_from`) · JIT → HV 는 HV 쪽이 뒤면 문턱 없이 맞춘다.  (뒤로 간 TSC 가 XP
   블루스크린 0x8E 를 냈다.)
 
+### 6.3 POST 동안은 JIT — §post-jit (2027-01-02 사용자)
+
+`machine_def_t.post_needs_jit` 보드 (지금 vli486sv2g) 는 BIOS 가 CPU 속도를 재다가 호스트 속도에서 나눗셈 오류로 멈춘다
+(DESIGN-486-CLASS §5).  HYBRID 면 전원 투입과 게스트 재시작의 POST 를 JIT_ONLY (장부 시계) 로 돌리고 부트 섹터 (0x7C00) 에서 Hybrid 를 켠다.
+시작 = `hyb_post_begin` (`vcpu_cpu_select` · SiS 471 의 DRAM 설정 쓰기 = CPU 리셋 없는 웜 POST) · 끝 = `hyb_post_end` (부트 섹터 번역 ·
+스냅샷 로드 · 180 초).  그동안 Setup 은 Hybrid 로 보이고, 다른 엔진을 고르면 보류를 거둔다.  hist 사유 = «BIOS start».
+
 ## 7. 짐별 결과 — 지금 수
 
 리눅스 KVM · Ryzen 3 2200G · 한 판씩 (따로 적지 않으면).  DOS = `msdoskr/trio64/bench.ini` · SeaBIOS.  JIT 은 페이서 없음 (`JIT_PACE=0`)

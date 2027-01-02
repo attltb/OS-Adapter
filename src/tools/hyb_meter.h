@@ -29,6 +29,9 @@ void    hyb_hybrid_set(BOOLEAN on);     /* 판정대로 전환 켬 · 끔 — �
 int     hyb_live_pending(void);         /* −1 = 없음 */
 void    hyb_live_apply(void);
 BOOLEAN hyb_hybrid_on(void);
+void    hyb_post_begin(BOOLEAN power_on); /* §post-jit — a Hybrid machine whose BIOS must start on the JIT */
+void    hyb_post_end(const char *why);
+BOOLEAN hyb_post_jit(void);
 void hyb_meter_dev_slow(UINT8 kind, UINT32 addr, UINT8 size, BOOLEAN is_read, UINT32 val, BOOLEAN is_str);
 void hyb_meter_exit_slow(int cls, UINT64 handler_tsc);
 void hyb_meter_bulk(UINT32 elems);

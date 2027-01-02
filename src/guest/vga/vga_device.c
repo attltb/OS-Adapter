@@ -134,6 +134,22 @@ static void bdisp_bar2_changed(void);
 
 #define SEAVGABIOS_ROM_SIZE  65536
 
+#if VGA_CARD_IDX == 0
+BOOLEAN vga_card_rom_builtin(UINT8 dev)
+{
+    switch (dev) {
+    case DEV_CIRRUS_GD5446:     return cirrusreal_blob_len == SEAVGABIOS_ROM_SIZE;
+    case DEV_S3_TRIO64:
+    case DEV_S3_TRIO64_VLB:     return trio64real_blob_len == SEAVGABIOS_ROM_SIZE;
+    case DEV_S3_VIRGE_DX:       return virgereal_blob_len == SEAVGABIOS_ROM_SIZE;
+    case DEV_VOODOO3_2K_PCI:    return v3real_blob_len == SEAVGABIOS_ROM_SIZE;
+    case DEV_VGA:               return isavgareal_blob_len != 0;
+    case DEV_CIRRUS_GD5428_VLB: return cl5428real_blob_len != 0;
+    default:                    return FALSE;
+    }
+}
+#endif
+
 /* ~60 Hz refresh → ~16667 us per frame */
 #define REFRESH_INTERVAL_US  16667ULL
 

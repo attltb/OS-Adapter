@@ -5,6 +5,9 @@
 
 #define OPTION_ROM_SIGNATURE 0xaa55
 
+/* ★OS Adapter (§vga-repost): ECX at the VGA ROM's entry when SeaBIOS re-runs it on S3 resume ("S3RS") */
+#define VGA_POST_S3_RESUME 0x53335253
+
 struct rom_header {
     u16 signature;
     u8 size;

@@ -74,6 +74,8 @@
 #include "config/pref_cfg.h"     /* §4.2 — the user layer (hotkeys · video capture · pause dim) */
 #include "guest/vc.h"
 #include "guest/machine.h"
+#include "guest/bios/init.h"            /* §rom-ask — bios_period_rom_builtin */
+#include "guest/vga/vga_card.h"         /* vga_card_rom_builtin */
 #include "host/display_pref.h"
 #include "guest/cpu/x86/cpu_clock.h"
 #include "driver/acpi_pm.h"
@@ -889,8 +891,8 @@ static const setup_item_t mach_board_items[] = {
     { SETUP_ITEM_ONEOF, "Board", NULL,
       /* measured 2026-12-27: P65UP5 stops at «Detecting HDD» from 65,536 cylinders (31.5 GB; 86Box too),
        * 486SV2G counts cylinders modulo 4096 (2 GB) */
-      "Generic: built-in BIOS.  A period board needs its own BIOS ROM "
-      "file below and takes only small disks: P65UP5 up to 31 GB (it "
+      "Generic: built-in BIOS.  A period board asks for its own BIOS "
+      "ROM file and takes only small disks: P65UP5 up to 31 GB (it "
       "stops at power-on with a larger one), 486SV2G under 2 GB.  "
       "Applies after Save & Reset.", 0, DV_MACHINE },
     { SETUP_ITEM_TEXT, "  Chipset", NULL,
@@ -902,8 +904,8 @@ static const setup_item_t mach_board_items[] = {
     { SETUP_ITEM_TEXT, "  System BIOS", NULL,
       "Set by the board.", 0, DV_SYSROM },
     { SETUP_ITEM_TEXT, "    ROM File", NULL,
-      "The board's BIOS ROM file.  Enter picks the file.  Without one the "
-      "machine boots as Generic.  Applies after Save & Reset.",
+      "The board's BIOS ROM file.  Enter picks another file.  Applies after "
+      "Save & Reset.",
       0, DV_SYSROM_FILE, TRUE },
     /* §virtio-opt (DESIGN-PARAVIRT-DEVICES §3 · user 12-02) — the chipset-level switches the paravirtual devices
      * hang on; their details are on the Devices tab. */
@@ -1936,25 +1938,35 @@ static char opt_help[DV_OPT_MAX][260];
 /* Does the device in slot si need a ROM file the user points at?  The MT-32 /
  * SC-55 sets and the AWE's sample ROM always; a video card only when its Video
  * BIOS is the card's own (2026-11-18: ROMs cannot ship with the app). */
-static BOOLEAN slot_needs_rom(UINTN si)
+static BOOLEAN dev_has_video_bios(UINT8 d)      /* a card with the «Video BIOS» option */
 {
-    UINT8 d = pending_setup_cfg.devs.slot[si].dev;
-    switch (d) {
-    case DEV_MT32: case DEV_MT32_NEW: case DEV_CM32L: case DEV_CM32LN:
-    case DEV_SC55_100: case DEV_SC55_110: case DEV_SC55_120: case DEV_SC55_121:
-    case DEV_SC55_200: case DEV_SC55MK2:
-    case DEV_SBAWE32: case DEV_SBAWE64:
-        return TRUE;
-    case DEV_CIRRUS_GD5446: case DEV_S3_TRIO64: case DEV_S3_VIRGE_DX:
-    case DEV_VGA: case DEV_S3_TRIO64_VLB: case DEV_CIRRUS_GD5428_VLB:
-        return devcfg_video_bios_real(&pending_setup_cfg.devs);
-    default:
-        return FALSE;
-    }
+    return devspec_devs[d].cls == DEVCLS_VIDEO && devcfg_opt_pos(d, DEVOPT_VIDEO_BIOS) >= 0;
+}
+static BOOLEAN dev_has_sound_rom(UINT8 d)
+{
+    return d == DEV_MT32 || d == DEV_MT32_NEW || d == DEV_CM32L || d == DEV_CM32LN ||
+           (d >= DEV_SC55_100 && d <= DEV_SC55MK2) || d == DEV_SBAWE32 || d == DEV_SBAWE64;
+}
+static BOOLEAN cfg_slot_needs_rom(const setup_cfg_t *c, UINTN si)
+{
+    const UINT8 d = c->devs.slot[si].dev;
+    return dev_has_sound_rom(d) || (dev_has_video_bios(d) && devcfg_opt(&c->devs, (INT32)si, DEVOPT_VIDEO_BIOS) != 0);
+}
+static BOOLEAN slot_needs_rom(UINTN si) { return cfg_slot_needs_rom(&pending_setup_cfg, si); }
+static BOOLEAN cfg_needs_sysrom(const setup_cfg_t *c)
+{
+    const machine_def_t *md = machine_def(c->machine);
+    return md && md->system_rom == MACHINE_ROM_PERIOD_AWARD;
+}
+/* §rom-ask — a ROM this build carries (the dev box's; a build that ships has none). */
+static BOOLEAN rom_builtin(UINT16 dyn)
+{
+    if (dyn == DV_SYSROM_FILE) return bios_period_rom_builtin((UINT8)pending_setup_cfg.machine);
+    return vga_card_rom_builtin(pending_setup_cfg.devs.slot[dyn - DV_ROM_FIRST].dev);
 }
 
 static const char k_rom_help[] =
-    "The ROM file this device needs.  Enter picks the file.  "
+    "The ROM file this device needs.  Enter picks another file.  "
     "Applies after Save & Reset.";
 
 /* nth < 0: every slot of the class; else only the nth one (§dual-head — the
@@ -1991,10 +2003,7 @@ static UINT32 add_slot_rows_nth(setup_item_t *items, UINT32 n, UINT32 cap, UINT8
         /* ROM-capable devices get the row always; visibility follows slot_needs_rom
          * (a video card's only shows with Video BIOS = Card ROM). */
         UINT8 dv = pending_setup_cfg.devs.slot[si].dev;
-        if (n < cap && (dv == DEV_MT32 || dv == DEV_MT32_NEW || dv == DEV_CM32L || dv == DEV_CM32LN ||
-                        (dv >= DEV_SC55_100 && dv <= DEV_SC55MK2) || dv == DEV_SBAWE32 || dv == DEV_SBAWE64 ||
-                        dv == DEV_CIRRUS_GD5446 || dv == DEV_S3_TRIO64 || dv == DEV_S3_VIRGE_DX ||
-                        dv == DEV_VGA || dv == DEV_S3_TRIO64_VLB || dv == DEV_CIRRUS_GD5428_VLB))
+        if (n < cap && (dev_has_sound_rom(dv) || dev_has_video_bios(dv)))
             items[n++] = (setup_item_t){ SETUP_ITEM_TEXT, "  ROM File", NULL, k_rom_help,
                                          0, (UINT8)(DV_ROM_FIRST + si), TRUE };
     }
@@ -2088,7 +2097,7 @@ static UINT32 add_opt_rows(setup_item_t *items, UINT32 n, UINT32 cap, UINTN si, 
                 /* «Open» = the ROM that may ship: SeaVGABIOS (LGPL) + our card code
                  * (Trio64 · ViRGE); «Card ROM» = the maker's, a file the user has. */
                 str_copy(opt_help[k], sizeof opt_help[k],
-                    "Open: built in.  Card ROM: the maker's own, from the ROM File.  "
+                    "Open: built in.  Card ROM: the maker's own, from a ROM file you choose.  "
                     "Applies after Save & Reset.");
             } else if (dd->opts[p] == DEVOPT_NIC_IPX) {
                 str_copy(opt_help[k], sizeof opt_help[k],
@@ -4773,7 +4782,7 @@ static void resolve_dynamic_value_raw(UINT16 dyn, char *out, UINT32 out_sz)
     }
     case DV_SYSROM_FILE: {
         const char *ref = pending_setup_cfg.sysrom_ref;
-        if (!ref[0]) { str_copy(out, out_sz, "(not set)"); break; }
+        if (!ref[0]) { str_copy(out, out_sz, rom_builtin(DV_SYSROM_FILE) ? "(built in)" : "(missing)"); break; }
         const char *b = ref;
         for (const char *q = ref; *q; q++) if ((*q == '/' || *q == ':') && q[1]) b = q + 1;
         str_copy(out, out_sz, b);
@@ -4966,7 +4975,11 @@ static void resolve_dynamic_value_raw(UINT16 dyn, char *out, UINT32 out_sz)
     case DV_ROM_FIRST ... DV_ROM_LAST: {
         const char *ref = setup_cfg_rom_ref(&pending_setup_cfg,
                               pending_setup_cfg.devs.slot[dyn - DV_ROM_FIRST].dev);
-        if (!ref[0]) { str_copy(out, out_sz, "(not set)"); break; }
+        if (!ref[0]) {   /* sound: looked for in the machine's MIDI/ROMS */
+            str_copy(out, out_sz, rom_builtin(dyn) ? "(built in)"
+                                : dev_has_sound_rom(pending_setup_cfg.devs.slot[dyn - DV_ROM_FIRST].dev) ? "(auto)" : "(missing)");
+            break;
+        }
         const char *b = ref;
         for (const char *q = ref; *q; q++) if ((*q == '/' || *q == ':') && q[1]) b = q + 1;
         str_copy(out, out_sz, b);
@@ -6572,6 +6585,8 @@ static void mc_summary(void)
         if (has || was == DEV_NONE) continue;
         mc_change(lines, buf, &n, om->slots[k].label, devspec_devs[was].label, "(not on this board)");
     }
+    if (machine_def(mc.board) && machine_def(mc.board)->post_needs_jit && pending_setup_cfg.exec_engine == 2)
+        mc_line(lines, buf, &n, "Engine: this board needs Hybrid or JIT to start");    /* §post-jit */
     BOOLEAN moved = FALSE;
     for (UINTN i = 0; i < TOPO_MAX_HDD; i++)
         if (pending_topology.hdd[i].present) mc_move_drive(&pending_topology.hdd[i].ide, "Hard disk", lines, buf, &n, &moved);
@@ -6586,6 +6601,21 @@ static void mc_summary(void)
     setup.dirty = TRUE;
 }
 
+/* ==================================================================
+ * §rom-ask (user 2027-01-02) — a board or card that needs a ROM file is taken together with the file.
+ * The pick that makes a ROM needed (Board · Machine Class · a card · Video BIOS ▶ Card ROM) opens the Picker at once; without a
+ * file chosen the whole pick is undone, so no machine is left waiting for a ROM.  Save asks too for a board / video ROM that is
+ * missing already (an older or hand-written SETUP.INI): such a machine would quietly start as another one.
+ * ================================================================== */
+static struct {
+    BOOLEAN     on, save;
+    UINT32      done;                    /* bit 0 = the board · bit 1 + si = a slot: answered */
+    char        label[40];               /* save: the Save & Exit action to go on with */
+    setup_cfg_t was_cfg;
+    topology_t  was_topo;
+    BOOLEAN     was_dirty;
+} rg;
+static void rom_ask_begin(const setup_cfg_t *was, const topology_t *topo, BOOLEAN dirty);
 /* Every frame: a notice box closed → its list; the summary answered → keep or put the machine back. */
 static void mc_tick(void)
 {
@@ -6602,16 +6632,129 @@ static void mc_tick(void)
             pending_dirty = mc.was_dirty;
             build_slot_forms();
         } else {
+            rom_ask_begin(&mc.was_cfg, &mc.was_topo, mc.was_dirty);    /* §rom-ask — No file = the machine as it was */
             pending_touched();
             build_slot_forms();
-            ui_toast_show("Machine changed - Save & Reset to start it");
+            if (!rg.on) ui_toast_show("Machine changed - Save & Reset to start it");
         }
         mc_reset();
         setup.dirty = TRUE;
     }
 }
 
+static void invoke_saveexit_action(const char *label);
+static void picker_file_tools(void);
+
+static char g_rom_last[sizeof pending_setup_cfg.sysrom_ref];   /* the ROM file picked last */
+static void rom_picker_open(UINT16 dyn)
+{
+    static char title[80];
+    const char *ref;
+    str_copy(title, sizeof title, "Select ROM File: ");
+    if (dyn == DV_SYSROM_FILE) {
+        str_append(title, sizeof title, pend_machine()->short_label);
+        ref = pending_setup_cfg.sysrom_ref;
+    } else {
+        UINT8 d = pending_setup_cfg.devs.slot[dyn - DV_ROM_FIRST].dev;
+        str_append(title, sizeof title, devspec_devs[d].label);
+        ref = setup_cfg_rom_ref(&pending_setup_cfg, d);
+    }
+    if (!ref[0]) ref = g_rom_last;                         /* the next ROM is mostly in the same folder */
+    ui_picker_open(title, PICKER_FILTER_ROM, dyn, ref);
+    ui_picker_set_has_media(rom_builtin(dyn));             /* the third button = «Use Built-in ROM» — there is no clearing */
+    picker_file_tools();
+    setup.dirty = TRUE;
+}
+/* The next ROM to ask for, 0 = none. */
+static UINT16 rom_ask_next(void)
+{
+    const setup_cfg_t *c = &pending_setup_cfg, *w = &rg.was_cfg;
+    if (cfg_needs_sysrom(c) && !(rg.done & 1u)) {
+        if (rg.save ? !c->sysrom_ref[0] && !rom_builtin(DV_SYSROM_FILE) : c->machine != w->machine) return DV_SYSROM_FILE;
+    }
+    for (UINTN si = 0; si < pend_machine()->nslots; si++) {
+        const UINT16 dyn = (UINT16)(DV_ROM_FIRST + si);
+        const UINT8 d = c->devs.slot[si].dev;
+        if (!cfg_slot_needs_rom(c, si) || (rg.done >> (si + 1) & 1u) || setup_cfg_rom_ref(c, d)[0]) continue;
+        if (rg.save ? dev_has_video_bios(d) && !rom_builtin(dyn)
+                    : !(c->machine == w->machine && w->devs.slot[si].dev == d && cfg_slot_needs_rom(w, si))) return dyn;
+    }
+    return 0;
+}
+_Static_assert(DEVSPEC_SLOT_MAX < 31, "rg.done is 32 bits");
+static void rom_ask_answered(UINT16 dyn) { rg.done |= dyn == DV_SYSROM_FILE ? 1u : 1u << (dyn - DV_ROM_FIRST + 1); }
+/* The pick is in the working copy; was = before it. */
+static void rom_ask_begin(const setup_cfg_t *was, const topology_t *topo, BOOLEAN dirty)
+{
+    rg.save = FALSE; rg.done = 0;
+    rg.was_cfg = *was; rg.was_topo = *topo; rg.was_dirty = dirty;
+    if (cfg_needs_sysrom(&pending_setup_cfg) && pending_setup_cfg.machine != was->machine)
+        pending_setup_cfg.sysrom_ref[0] = 0;               /* another board's ROM */
+    rg.on = rom_ask_next() != 0;
+}
+static void rom_ask_cancel(void)
+{
+    if (!rg.on) return;
+    rg.on = FALSE;
+    setup.dirty = TRUE;
+    if (rg.save) { ui_toast_show("Not saved - a ROM file is missing"); return; }
+    pending_setup_cfg = rg.was_cfg;
+    pending_topology  = rg.was_topo;
+    pending_touched();                                     /* the pick had gone live already */
+    pending_dirty = rg.was_dirty;
+    build_slot_forms();
+    ui_toast_show("No ROM file chosen - nothing changed");
+}
+static void rom_ask_tick(void)
+{
+    if (!rg.on || ui_picker_is_active() || ui_modal_is_visible()) return;
+    const UINT16 dyn = rom_ask_next();
+    if (dyn) { rom_picker_open(dyn); return; }
+    rg.on = FALSE;
+    build_slot_forms();
+    if (rg.save) invoke_saveexit_action(rg.label);
+    else if (rg.was_cfg.machine != pending_setup_cfg.machine) ui_toast_show("Machine changed - Save & Reset to start it");
+    setup.dirty = TRUE;
+}
+/* Is the picked file one the device can use?  FALSE = said why, the Picker stays. */
+static BOOLEAN rom_file_fits(UINT16 dyn, const char *ref)
+{
+    char p[512];
+    UINT8 h[2] = { 0, 0 };
+    if (EFI_ERROR(fs_ref_host_path(ref, p, sizeof p))) return TRUE;      /* cannot look: as before */
+    FILE *f = fopen(p, "rb");
+    if (!f) return TRUE;
+    size_t got = fread(h, 1, 2, f);
+    long sz = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+    fclose(f);
+    if (dyn == DV_SYSROM_FILE) {
+        if (sz == 65536 || sz == 131072 || sz == 262144) return TRUE;
+        modal_wrapped("ROM File", "Not a system BIOS ROM: it has to be 64, 128 or 256 KB.");
+        return FALSE;
+    }
+    const UINT8 d = pending_setup_cfg.devs.slot[dyn - DV_ROM_FIRST].dev;
+    if (dev_has_video_bios(d) && !(got == 2 && h[0] == 0x55 && h[1] == 0xAA)) {
+        modal_wrapped("ROM File", "Not a video BIOS ROM: it does not begin with the mark every card ROM has (55 AA).");
+        return FALSE;
+    }
+    if ((d == DEV_SBAWE32 || d == DEV_SBAWE64) && sz != 1048576) {
+        modal_wrapped("ROM File", "Not the card's sample ROM: it has to be 1 MB.");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void popup_commit_pick(void);
 static void popup_commit(void)
+{
+    static setup_cfg_t was; static topology_t topo;
+    const BOOLEAN dirty = pending_dirty;
+    was = pending_setup_cfg; topo = pending_topology;
+    popup_commit_pick();
+    if (mc.step == MC_NONE && !rg.on) rom_ask_begin(&was, &topo, dirty);     /* a machine change asks after its Yes (mc_tick) */
+}
+
+static void popup_commit_pick(void)
 {
     if (setup.popup_selected >= setup.popup_count) return;
     UINT8 cookie = setup.popup_opts[setup.popup_selected].cookie;
@@ -7065,6 +7208,11 @@ static void popup_commit(void)
     case DV_EXEC_ENGINE: {
         BOOLEAN note = FALSE;
         const char *msg = engine_apply((UINT8)cookie, &note);
+        if (!note && cookie == 2 && machine_def(pending_setup_cfg.machine) && machine_def(pending_setup_cfg.machine)->post_needs_jit) {
+            note = TRUE;                         /* §post-jit */
+            msg = "This board's BIOS cannot start on Host CPU (Direct): the next start stops at a black screen.  "
+                  "Choose Hybrid or JIT for it.";
+        }
         if (note) modal_wrapped("Engine", msg);   /* 못 바꿨다 · 다음 부팅부터 — 성공은 행 값이 보여 준다 */
         break;
     }
@@ -8637,6 +8785,7 @@ void ui_setup_enter(void)
      * was open) — Setup 진입은 항상 root 본문부터 보여야 한다. */
     if (ui_picker_is_active())
         ui_picker_dismiss();
+    rom_ask_cancel();                    /* §rom-ask — Setup was left with the question open */
     {
         ui_picker_result_t junk;
         (void)ui_picker_consume_result(&junk);
@@ -9491,21 +9640,9 @@ void ui_setup_handle_key(UINT16 key, BOOLEAN down)
                                   : (UINT32)sizeof pending_setup_cfg.ivshmem_server - 1);
                 setup.dirty = TRUE;
             } else if (it->type == SETUP_ITEM_TEXT && it->dyn == DV_SYSROM_FILE) {
-                ui_picker_open("Select System BIOS ROM File", PICKER_FILTER_ROM, it->dyn,
-                               pending_setup_cfg.sysrom_ref);
-                picker_file_tools();
-                setup.dirty = TRUE;
+                rom_picker_open(it->dyn);
             } else if (it->type == SETUP_ITEM_TEXT && DV_IS_ROM(it->dyn)) {
-                /* ▶ ROM File — the Picker, starting at the current file. */
-                UINTN si = (UINTN)(it->dyn - DV_ROM_FIRST);
-                static char title[64];
-                title[0] = 0;
-                str_append(title, sizeof title, "Select ROM File: ");
-                str_append(title, sizeof title, devspec_devs[pending_setup_cfg.devs.slot[si].dev].label);
-                ui_picker_open(title, PICKER_FILTER_ROM, it->dyn,
-                               setup_cfg_rom_ref(&pending_setup_cfg, pending_setup_cfg.devs.slot[si].dev));
-                picker_file_tools();
-                setup.dirty = TRUE;
+                rom_picker_open(it->dyn);                  /* ▶ ROM File — the Picker, starting at the current file */
             } else if (it->type == SETUP_ITEM_TEXT && it->slot_brackets) {
                 /* Read-only view mode — bracketed TEXT 의 잘린 값을      *
                  * ←→ 로 스크롤 읽기. ONEOF 는 popup 으로 별개 경로.     */
@@ -9884,31 +10021,20 @@ static void handle_picker_result(const ui_picker_result_t *r)
         ui_picker_close();
         return;
     }
-    if (r->trigger == DV_SYSROM_FILE) {
-        if (r->ejected) pending_setup_cfg.sysrom_ref[0] = 0;
-        else if (EFI_ERROR(fs_volume_format_ref(r->volume_idx, r->path, pending_setup_cfg.sysrom_ref,
-                                                sizeof pending_setup_cfg.sysrom_ref))) {
-            ui_modal_info("Setup", "Cannot encode volume reference.");
-            return;
-        }
-        pending_touched();
-        ui_toast_show("Saved (next boot)");
-        ui_picker_close();
-        return;
-    }
-    /* ▶ ROM File (setup_cfg [roms]) — any volume; Eject clears it.  Reboot item. */
-    if (DV_IS_ROM(r->trigger)) {
-        UINT8 dev = pending_setup_cfg.devs.slot[r->trigger - DV_ROM_FIRST].dev;
-        if (r->ejected) {
-            setup_cfg_rom_set(&pending_setup_cfg, dev, "");
-        } else {
-            char ref[200];
+    /* ▶ ROM File (setup_cfg [roms]) — any volume.  ejected = «Use Built-in ROM».  Reboot item. */
+    if (r->trigger == DV_SYSROM_FILE || DV_IS_ROM(r->trigger)) {
+        char ref[sizeof pending_setup_cfg.sysrom_ref] = "";
+        if (!r->ejected) {
             if (EFI_ERROR(fs_volume_format_ref(r->volume_idx, r->path, ref, sizeof ref))) {
                 ui_modal_info("Setup", "Cannot encode volume reference.");
                 return;
             }
-            setup_cfg_rom_set(&pending_setup_cfg, dev, ref);
+            if (!rom_file_fits(r->trigger, ref)) return;   /* picker stays open */
         }
+        if (r->trigger == DV_SYSROM_FILE) str_copy(pending_setup_cfg.sysrom_ref, sizeof pending_setup_cfg.sysrom_ref, ref);
+        else setup_cfg_rom_set(&pending_setup_cfg, pending_setup_cfg.devs.slot[r->trigger - DV_ROM_FIRST].dev, ref);
+        if (ref[0]) str_copy(g_rom_last, sizeof g_rom_last, ref);
+        if (rg.on) rom_ask_answered(r->trigger);
         pending_touched();
         ui_toast_show("Saved (next boot)");
         ui_picker_close();
@@ -10228,8 +10354,10 @@ void ui_setup_tick(void)
         if (ui_picker_consume_result(&r)) {
             if (!r.cancelled)
                 handle_picker_result(&r);
+            else rom_ask_cancel();                         /* §rom-ask — only a pick that waits for its ROM */
             setup.dirty = TRUE;
         }
+        rom_ask_tick();
         /* Opened by a Media hotkey — back to the guest once the Picker is gone. */
         if (g_media_oneshot && !ui_picker_is_active()) {
             g_media_oneshot = FALSE;
@@ -10304,6 +10432,11 @@ static void invoke_saveexit_action(const char *label)
 {
     const char *prompt = NULL;
     UINT8 act = PA_NONE;
+
+    if (label_eq(label, "Save Changes and Reset") || label_eq(label, "Save Changes and Exit")) {   /* §rom-ask */
+        rg.save = TRUE; rg.done = 0;
+        if (rom_ask_next()) { str_copy(rg.label, sizeof rg.label, label); rg.on = TRUE; setup.dirty = TRUE; return; }
+    }
 
     if (label_eq(label, "Save Changes and Reset")) {
         prompt = "Save changes and reset?";
@@ -10518,7 +10651,7 @@ int ui_setup_quick_get(quick_var_t v)
     const setup_cfg_t *c = &pending_setup_cfg;
     switch (v) {
     case QV_FF:        { UINT32 n = jit_ff_get(); return n > 1 ? (int)n : 1; }
-    case QV_ENGINE:    return hyb_hybrid_on() ? 3 : vcpu_cpu() == VCPU_CPU_HV_ONLY ? 2 : 1;   /* 지금 도는 엔진 (auto 는 풀어서) */
+    case QV_ENGINE:    return hyb_hybrid_on() || hyb_post_jit() ? 3 : vcpu_cpu() == VCPU_CPU_HV_ONLY ? 2 : 1;   /* 지금 도는 엔진 (auto 는 풀어서) */
     case QV_CPU_SPEED: if (!jit_speed_available()) return 0;          /* 0 = 이 판에선 n/a (HV · 페이서 끈 JIT — Setup 행과 같은 규칙) */
                        return setup_cfg_speed(c);                    /* (auto) per machine */
     case QV_STRETCH:   return (int)SHOWN_MON(*c).stretch_mode;

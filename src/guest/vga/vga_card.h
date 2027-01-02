@@ -23,4 +23,9 @@
 
 #define VGA_MAX_CARDS 2
 
+#include <efi.h>
+
+/* This build carries the maker's ROM of that card (the dev box's — vga_device.c). */
+BOOLEAN vga_card_rom_builtin(UINT8 dev);
+
 #endif /* VGA_CARD_H */

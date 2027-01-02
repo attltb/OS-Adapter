@@ -25,6 +25,7 @@ void bios_init(void);
  * machine resolver asks it (guest/machine.c): a machine whose ROM we do not
  * carry must degrade as a whole, not just in its firmware. */
 BOOLEAN bios_period_rom_available(UINT8 machine_id);
+BOOLEAN bios_period_rom_builtin(UINT8 machine_id);   /* this build carries it (the dev box's) */
 
 /* The running machine's period ROM's own name — «Award Modular BIOS v4.51G» as
  * the ROM image spells it (§post-period header, 2026-11-24).  FALSE when the

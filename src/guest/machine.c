@@ -142,6 +142,7 @@ static const machine_def_t g_machines[] = {
         .ide_enabled_at_por         = FALSE,
         .nvram_seed                 = TRUE,   /* the resources/nvram seed (0402.001) */
         .rom_flash                  = FALSE,  /* EPROM */
+        .post_needs_jit             = TRUE,
         .speed_auto_realtime        = TRUE,
         .max_floor_part_clock       = TRUE,
     },

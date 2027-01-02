@@ -100,10 +100,12 @@ CMOS: 외래 BIOS 보드에선 0x30/0x31/0x34/0x35 도 저장값대로 복원 (�
   PII·PPro 는 CPUF_ALL.  클럭 40/50/66.
 - JIT: 모델별 #UD — `jit_fast` 입구 게이트 `jf_cpu_absent` (위 명령 → 게스트 #UD 합성, 번역 시점).
 - HV 축: CPUID 는 늘 VM exit 이라 #UD 주입 가능 · RDTSC 는 링 3 만 CR4.TSD 로 — 완전히 숨길 수 없다 (HV 는 이 클래스의 정본 엔진이 아님).
-- ★**계측 보드 (실 Award) 는 HV_ONLY · HYBRID 에서 POST 도중 검은 화면으로 멈춘다 — 우리 결함이 아니라 그 BIOS 의 속도 측정 한계** (2026-12-29 확인).
+- ★**계측 보드 (실 Award) 의 POST 는 HV 엔진에서 검은 화면으로 멈춘다 — 그 BIOS 의 속도 측정 한계** (2026-12-29 확인).
   POST 가 나눗셈 310 번 (62 × 5) 에 걸린 8254 눈금을 CX 로 세어 `5A26F5h ÷ CX` 를 낸다 (RAM 에 푼 코드 `1000:013B`).  486DX2-66 이면 CX ≈ 900,
   호스트 CPU 가 직접 돌면 5 ~ 26 → 몫이 16 비트를 넘음 (CX ≤ 5Ah) → #DE → 기본 처리기 (`F000:EF6F`) 가 그 명령으로 되돌아와 끝없이 반복.
-  확인: 멈춘 자리의 저장된 CX 를 383h 로 고쳐 주면 HV_ONLY 로 MS-DOS 6.22 까지 간다.  이 보드는 JIT_ONLY 로 쓴다 — 제품 보드 (486vlb · SeaBIOS) 는 무관.
+  확인: 멈춘 자리의 저장된 CX 를 383h 로 고쳐 주면 HV_ONLY 로 MS-DOS 6.22 까지 간다.
+  **HYBRID 는 POST 동안만 JIT_ONLY (장부 시계) 로 돌고 부트 섹터부터 Hybrid** (§post-jit · 2027-01-02 · DESIGN-HYBRID §6.3).
+  HV_ONLY 는 여전히 안 켜진다 — Setup 이 고를 때 알린다.  P65UP5 (Award) 는 HV_ONLY 로도 켜진다 (`post_needs_jit` 아님).
 - 타이밍: 86Box `codegen_timing_486.c` 표 그대로 + AGI 1 사이클 = `timing/timing_486.c` (DESIGN-PACER §5.1 모델 모듈) · 사건 비용은
   cpu.c CPU_i486DX 값.  클럭 66 MHz · 버스 33.  실시간 페이싱에서 POST «80486DX2 CPU at 66MHz» = 오라클 · BIOS 속도 측정 카운터
   FC5C vs 오라클 FC5D.  §max-floor — Max 클럭 바닥 = 66 MHz (DESIGN-PACER §11) → Max 에서도 POST 측정 = 실시간 · 오라클.
@@ -111,8 +113,9 @@ CMOS: 외래 BIOS 보드에선 0x30/0x31/0x34/0x35 도 저장값대로 복원 (�
 ## 6. 카드
 
 - **IBM VGA (ISA)** `vga` (86Box `vga`) — 486 보드 기본 카드.  `video_bios = real` = ibm_vga.bin +0x2000 24 KB (dev 내장
-  `isavgareal.inc`, Setup ROM File 우선).  계측 보드에서 SeaVGABIOS(ISA) 는 Award 웜 POST 가 다시 안 불러 (BDA 모드 7) Save & Exit 뒤
-  검은 화면 — 실 IBM VGA ROM 이면 정상.
+  `isavgareal.inc`, Setup ROM File 우선).  Award 웜 POST (Ctrl+Alt+Del · Save & Exit) 뒤 검은 화면이던 것은
+  §vga-repost (2027-01-02) 로 고침 — 우리 VGA BIOS 가 두 번째 POST 를 건너뛰었다 (IVT 는 Award 가 비운 뒤).  이제 건너뛰는 것은
+  SeaBIOS 의 S3 재개뿐이다 (ECX 표식 `VGA_POST_S3_RESUME`).  그때 C0000 셰도가 쓰기 금지일 수 있어 ROM 안 변수로 판단하지 않는다.
 - **NE2000 ISA** `ne2k` (86Box `ne2k` · 점퍼 300h–360h · IRQ 3/5/9/10/11) — ne2k.c ISA 모드 (고정 베이스 · 8259 IRQ) · 486 보드
   nic1 기본.  확인: `486vlb-net.ini` + `tools/make-net486-floppy.sh` — Crynwr 패킷 드라이버 · mTCP DHCP.
 - **S3 Trio64 (VLB)** `s3_trio64_vlb` — 같은 Trio64 모델을 PCI 함수 없이 · CR36 버스 스트랩 VLB · 선형 창 = CR59/5A · 오픈 VBIOS 는

@@ -89,7 +89,7 @@
 #define BTN_CANCEL_TEXT "[ Cancel ]"
 #define BTN_CANCEL_W    10
 #define BTN_EJECT_TEXT  "[ Eject Current Image ]"
-#define BTN_CLEAR_TEXT  "[   Clear ROM File    ]"      /* same width — a ROM pick (PICKER_FILTER_ROM) */
+#define BTN_CLEAR_TEXT  "[  Use Built-in ROM   ]"      /* same width — a ROM pick (PICKER_FILTER_ROM) when the build has one (§rom-ask) */
 #define BTN_DEFLT_TEXT  "[    Remove Image     ]"      /* same width — an image pick: back to (none) */
 #define BTN_EDID_TEXT   "[   Clear EDID File   ]"      /* same width — an EDID pick: back to the default model */
 static BOOLEAN g_img_ctx;
@@ -366,6 +366,15 @@ static BOOLEAN ext_in_list(const char *name, const char *list)
     return FALSE;
 }
 
+static BOOLEAN ext_is_number(const char *name)      /* three digits (a board BIOS's revision) */
+{
+    UINTN n = 0;
+    while (name[n]) n++;
+    if (n < 5 || name[n - 4] != '.') return FALSE;
+    for (UINTN i = n - 3; i < n; i++) if (name[i] < '0' || name[i] > '9') return FALSE;
+    return TRUE;
+}
+
 static BOOLEAN file_passes_filter(const char *name, UINT8 filter)
 {
     switch (filter) {
@@ -385,7 +394,7 @@ static BOOLEAN file_passes_filter(const char *name, UINT8 filter)
     case PICKER_FILTER_DISK:
         return ext_in_list(name, "img");
     case PICKER_FILTER_ROM:
-        return ext_in_list(name, "rom bin raw vbi");
+        return ext_in_list(name, "rom bin raw vbi awd ami bio") || ext_is_number(name);   /* Award updates: 0402.001 */
     case PICKER_FILTER_IMAGE:
         return ext_in_list(name, "bmp");
     case PICKER_FILTER_EDID:
@@ -1135,6 +1144,7 @@ void ui_picker_open(const char *title,
 }
 
 void ui_picker_has_media(void) { picker.has_media = TRUE; }
+void ui_picker_set_has_media(BOOLEAN on) { picker.has_media = on; }
 
 BOOLEAN ui_picker_is_active(void)
 {

@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include "tools/hist.h"
 #include "tools/hyb_meter.h"
+#include "guest/machine.h"             /* §post-jit */
 #include "guest/pic/pic.h"     /* pic_irq0_fidelity — §time-fidelity */
 #include "guest/irq/lapic.h"   /* lapic_tick_fidelity — A4 */
 #include "guest/irq/vapic.h"   /* vapic_tpr_patchable — §vapic */
@@ -281,8 +282,8 @@ void hyb_meter_note_dirty(UINT64 pages, UINT64 tsc)
  *   The decision leaves its numbers (hs_note), the one place where an engine changes (hyb_meter_engine_changed) writes the record —
  *   so a switch by hand (Setup · console · hotkey) is in it too, and nothing is added to the paths the guest runs on.
  *   Read: console `hist` · HIST-*.TXT (`hist save`) · FZnn_HIST.TXT · the log at the end of a run (hyb_rec_dump). */
-enum { HS_STORM = 0, HS_CALC, HS_QUIET, HS_IRQLATE, HS_PITFLOOR, HS_TICK, HS_FORCED, HS_HAND, HS_WHY_N };
-static const char *const g_hs_name[HS_WHY_N] = { "device storm", "calculating", "no storm", "timer late", "timer limit", "0.1 s check", "forced", "by hand" };
+enum { HS_STORM = 0, HS_CALC, HS_QUIET, HS_IRQLATE, HS_PITFLOOR, HS_TICK, HS_FORCED, HS_HAND, HS_POST, HS_WHY_N };
+static const char *const g_hs_name[HS_WHY_N] = { "device storm", "calculating", "no storm", "timer late", "timer limit", "0.1 s check", "forced", "by hand", "BIOS start" };
 #define HS_N 4096u
 typedef struct {
     UINT64 t_us;                                   /* since the machine started, paused time left out */
@@ -423,8 +424,49 @@ static BOOLEAN g_meter_print;            /* 묶음 줄 [hyb-meter] 을 찍나 �
  *   페이서는 그 판 그대로 — JIT ↔ HV 의 G 이음매는 §engine-live 가 이미 맞춘다 (D2 의 벽시계 G 는 Hybrid 로 «부팅» 한 판). */
 static volatile int g_hyb_live_req = -1;
 BOOLEAN hyb_hybrid_can_enable(void) { return TRUE; }
+/* ══ §post-jit — a board whose BIOS cannot start on the host CPU (machine.h post_needs_jit · DESIGN-486-CLASS §5) ══
+ *   Its speed test counts 8254 ticks over 310 divides and overflows a 16-bit quotient when the divides take no time: #DE for
+ *   ever.  So a Hybrid machine runs that POST as JIT_ONLY — the JIT engine AND its clock (the cycle ledger; on Hybrid's wall
+ *   clock the JIT is too fast as well) — and turns Hybrid at the boot sector.  Begin: power-on (vcpu_cpu_select) · the
+ *   chipset's DRAM set-up, which only a POST writes (sis471.c — a warm start is a jump into the ROM, no reset to see).  End: the boot sector
+ *   is translated (jit.c) · a snapshot is loaded · POST_JIT_MAX_S. */
+#define POST_JIT_MAX_S 180u
+static BOOLEAN g_post_jit;
+static int     g_post_tmr = -1;
+static void    hs_note(int to, int why, UINT64 win, UINT64 now_, UINT64 oth, UINT64 ev, UINT64 calc);
+BOOLEAN hyb_post_jit(void) { return g_post_jit; }
+static void hyb_live_request(BOOLEAN on)
+{
+    __atomic_store_n(&g_hyb_live_req, on ? 1 : 0, __ATOMIC_RELEASE);
+    extern void vcpu_request_loop_top(void);
+    vcpu_request_loop_top();
+}
+void hyb_post_end(const char *why)
+{
+    if (!g_post_jit) return;
+    g_post_jit = FALSE;
+    if (g_post_tmr >= 0) { timer_unregister(g_post_tmr); g_post_tmr = -1; }
+    serial_printf("[hybrid] §post-jit: %a — Hybrid 시작\n", why);
+    hyb_live_request(TRUE);
+}
+static void post_jit_late(void *arg, UINT64 sched) { (void)arg; (void)sched; hyb_post_end("시간 초과"); }
+void hyb_post_begin(BOOLEAN power_on)
+{
+    if (g_post_jit || !machine_get()->post_needs_jit || !(power_on || g_hybrid_on)) return;
+    g_post_jit = TRUE;
+    serial_printf("[hybrid] §post-jit: 이 보드의 BIOS 는 시작하는 동안 JIT 으로 (%a)\n", power_on ? "전원" : "다시 시작");
+    g_post_tmr = timer_register_bsp(post_jit_late, NULL, POST_JIT_MAX_S * 1000000ull);
+    hyb_live_request(FALSE);
+    if (vcpu_cpu() != VCPU_CPU_JIT_ONLY) { hs_note(VCPU_CPU_JIT_ONLY, HS_POST, 0, 0, 0, 0, 0); (void)vcpu_cpu_request(VCPU_CPU_JIT_ONLY); }
+}
 void    hyb_hybrid_set(BOOLEAN on)
 {
+    if (g_post_jit) {                            /* picked by hand during that POST: Hybrid = already on its way · else the POST is the user's */
+        if (on) return;
+        g_post_jit = FALSE;
+        if (g_post_tmr >= 0) { timer_unregister(g_post_tmr); g_post_tmr = -1; }
+        return;                                  /* Hybrid is off (or its request is in) */
+    }
     if (on == g_hybrid_on && g_hyb_live_req < 0) return;
     __atomic_store_n(&g_hyb_live_req, on ? 1 : 0, __ATOMIC_RELEASE);
     extern void vcpu_request_loop_top(void);
@@ -1290,7 +1332,8 @@ void hyb_hist_sum(void (*put)(const char *))
     static const char *const what[HS_WHY_N] = {
         "HV -> JIT: device accesses cost more than JIT would take", "JIT -> HV: almost only guest code", "JIT -> HV: few enough device accesses",
         "HV -> JIT: the guest's timer interrupts came too late", "HV -> JIT: the guest's timer is faster than KVM's limit",
-        "either way: the 0.1 s estimate (HYB_FAST=0)", "either way: HYB_FORCE_MS / _US", "Setup, the menu, a hotkey or the console" };
+        "either way: the 0.1 s estimate (HYB_FAST=0)", "either way: HYB_FORCE_MS / _US", "Setup, the menu, a hotkey or the console",
+        "HV -> JIT: this board's BIOS starts on JIT; Hybrid goes on at the boot sector" };
     char l[200];
     const BOOLEAN jit = (int)vcpu_cpu() == VCPU_CPU_JIT_ONLY;
     UINT64 t[2] = { g_hs_us[0], g_hs_us[1] }; if (g_hs_last_t) t[jit] += us(tsc_now() - g_hs_last_t);

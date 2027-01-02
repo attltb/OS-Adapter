@@ -610,7 +610,7 @@ breakpoint) 이 없다**.  엔드유저 용도는 "치명 오류 시 상태 캡�
 | CD-ROM Media | `*.iso;*.cue;*.mds;*.ccd;*.img` |
 | Floppy Media | `*.ima;*.img;*.vfd;*.flp` |
 | HDD Source ▶ Disk Image File… | `*.img` (디스크 풀에서 열림) |
-| 장치 ROM File (DESIGN-SETUP-LAYOUT §3.3.1) | `*.rom;*.bin;*.raw;*.vbi` |
+| 장치 ROM File (DESIGN-SETUP-LAYOUT §3.3.1) | `*.rom;*.bin;*.raw;*.vbi;*.awd;*.ami;*.bio` · 숫자 세 자리 (`0402.001`) |
 | POST Logo · Cert Mark | `*.bmp` |
 | Monitor Model ▶ EDID File… | `*.bin;*.edid;*.dat;*.raw` |
 
