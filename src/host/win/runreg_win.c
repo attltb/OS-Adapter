@@ -30,6 +30,19 @@ uint64_t runreg_plat_start(uint32_t pid)
     return t;
 }
 
+/* the folder under its one true name (the letters' case, \\ for /): the table compares text.  0 = keep the one given */
+int osa_win_true_path(const char *in, char *out, int cap)
+{
+    wchar_t w[1024], r[1024];
+    if (!MultiByteToWideChar(CP_UTF8, 0, in, -1, w, 1024)) return 0;
+    HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    DWORD n = GetFinalPathNameByHandleW(h, r, 1024, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (!n || n >= 1024 || wcsncmp(r, L"\\\\?\\", 4) || r[5] != L':') return 0;      /* (a network folder keeps its drive letter) */
+    return WideCharToMultiByte(CP_UTF8, 0, r + 4, -1, out, cap, NULL, NULL) > 0;
+}
+
 /* a machine asked to the front (host/sdl_fb.c) may only come when the one in front lets it */
 void osa_win_let_front(unsigned pid) { AllowSetForegroundWindow(pid); }
 

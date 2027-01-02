@@ -36,6 +36,7 @@
 #include "guest/disk/disk_pool.h"
 #include "ui/ui.h"
 #include "host/cpu_pin.h"
+#include "host/shortcut.h"        /* §shortcut */
 #include "host/runreg.h"          /* §multi — the machines that run now */
 #include "guest/disk/disk.h"     /* disk_image_busy_elsewhere — §pool-lock */
 #include "config/devcfg.h"
@@ -87,7 +88,7 @@ typedef enum {
     PG_LIST, PG_NAME, PG_SETUPTYPE, PG_OS, PG_MEDIA, PG_MEDIA_FILE,   /* §os-preset */
     PG_CLASS, PG_PARAVIRT, PG_RAM, PG_VIDEO, PG_SOUND, PG_YEAR, PG_DISK, PG_SIZE, PG_SIZETYPE, PG_DISKNAME, PG_PASS,
     PG_FREEDOS, PG_SUMMARY,
-    PG_MACHINE, PG_RENAME, PG_REMOVE, PG_CLONE, PG_TURNOFF, PG_OFFWAIT, PG_OFFASK, PG_CORES,   /* the per-machine menu */
+    PG_MACHINE, PG_RENAME, PG_REMOVE, PG_CLONE, PG_TURNOFF, PG_OFFWAIT, PG_OFFASK, PG_CORES, PG_NOSTART,   /* the per-machine menu */
     /* Settings (DESIGN-SETUP-LAYOUT §4.2): the user's own groups, then this computer's (§4.1) */
     PG_SETTINGS, PG_HK_CATS, PG_HK_LIST, PG_HK_KEY, PG_VCAP, PG_DISPLAY, PG_CLOCK, PG_PREF_PICK,
     PG_HOST, PG_HOST_PICK,
@@ -106,6 +107,7 @@ static const char *wrap_note(const char *t, int w, int lines);
 enum { HS_MON1 = 1, HS_MON2, HS_AOUT, HS_VOL, HS_AIN, HS_LOGSPARE, HS_GPU, HS_CLOCK, HS_WIN };   /* This Computer Only rows */
 static void update_status_line(void);
 static const char *ins_note(page_t p);
+static void launch_failed(void);
 static BOOLEAN is_ins_page(page_t p) { return p >= PG_INS_VOL && p <= PG_INS_END; }
 static BOOLEAN is_x_page(page_t p) { return p >= PG_X_FILE && p <= PG_X_RUN; }
 static const char *x_note(page_t p);
@@ -142,7 +144,8 @@ static struct {
     BOOLEAN       off_knows;        /* PG_TURNOFF — its OS turns itself off at the power button (ui_switcher.c moff_rows) */
     UINT64        off_ms;           /* PG_OFFWAIT — when its power button was pressed */
     UINT32        off_sec;
-    BOOLEAN       launch_only;      /* §mgr-start — started with --start <machine>: the machine's power-off ends the program */
+    BOOLEAN       launch_only;      /* §mgr-start — started with --start <machine>: never the Manager's pages; the machine's power-off ends the program */
+    char          why[400];         /* PG_NOSTART — why it was not started */
     enum { ACT_NONE, ACT_START, ACT_POWER, ACT_CREATE, ACT_SETTINGS } act;
     char          cur[64];                  /* the machine the per-machine menu is about (= mgr_machine_t.name) */
     /* wizard */
@@ -558,6 +561,14 @@ static void run_poll(void)
     }
     if (page && mg.pg == PG_MACHINE) build_page(PG_MACHINE);
 }
+/* started (by a shortcut, from the switcher) since its page was opened: its folder must stay as it is */
+static BOOLEAN now_runs(void)
+{
+    if (!machine_runs(mg.cur)) return FALSE;
+    mg.status_info = FALSE;
+    snprintf(mg.status, sizeof mg.status, "\"%.60s\" runs now.  Turn it off first.", mg.cur);
+    return TRUE;
+}
 static void run_show(const char *name)                      /* its window to the front */
 {
     char d[700];
@@ -667,11 +678,12 @@ static void scan_machines(void)
             BOOLEAN hit = FALSE;
             for (int i = 0; i < mg.nrows; i++)
                 if (mg.rows[i].kind == ROW_MACHINE && !strcmp(mg.m[mg.rows[i].machine].name, st)) { mg.sel = i; hit = TRUE; }
-            if (hit) { mg.act = ACT_START; mg.launch_only = TRUE; serial_printf("[manager] --start '%s'\n", st); }
+            snprintf(mg.cur, sizeof mg.cur, "%.63s", st);
+            mg.launch_only = TRUE;
+            if (hit) { mg.act = ACT_START; serial_printf("[manager] --start '%s'\n", st); }
             else {
                 snprintf(mg.status, sizeof mg.status, "There is no machine named \"%s\".", st);
-                mg.status_info = FALSE;
-                serial_printf("[manager] --start '%s': no such machine\n", st);
+                launch_failed();
             }
             unsetenv("OSA_MANAGER_START");
         }
@@ -829,7 +841,7 @@ static const char *page_question(page_t p)
     case PG_TURNOFF: return "Turn Off";
     case PG_OFFWAIT: return "Turning Off";
     case PG_OFFASK:  return "Turn Off";
-    case PG_CORES:   return "Start";
+    case PG_CORES: case PG_NOSTART: return "Start";
     case PG_HOST:    return "This Computer Only";
     case PG_SETTINGS: return "Settings";
     case PG_UPDATE:  return "OS Adapter Update";
@@ -846,6 +858,17 @@ static const char *switcher_note(void)
     return n;
 }
 
+/* §mgr-start — --start could not start it: says why, and the program ends (2027-01-02 user: not the Manager in its place) */
+static void launch_failed(void)
+{
+    snprintf(mg.why, sizeof mg.why, "%s", mg.status);
+    serial_printf("[manager] --start '%a' failed: %a\n", mg.cur, mg.why);
+    mg.act = ACT_NONE;
+    mg.pg = PG_LIST; mg.nback = 0;
+    go(PG_NOSTART);
+    mg.dirty = TRUE;
+}
+
 static BOOLEAN off_known(void)
 {
     char d[700];
@@ -854,6 +877,11 @@ static BOOLEAN off_known(void)
     return runreg_state(d, &pid) == RUN_ON && runreg_button_known(pid) ? TRUE : FALSE;
 }
 
+#ifdef _WIN32
+#define SHORTCUT_LABEL "Create Desktop Shortcut"
+#else
+#define SHORTCUT_LABEL "Add to Applications"
+#endif
 static const char *page_note(page_t p)
 {
     switch (p) {
@@ -902,6 +930,7 @@ static const char *page_note(page_t p)
         static char n[200];
         return no_core_left(n, sizeof n) ? n : "";
     }
+    case PG_NOSTART: return wrap_note(mg.why, 60, 2);
     case PG_MACHINE: {                              /* what the row under the bar does */
         int v = mg.nopt ? mg.opt[mg.osel].val : 0;
         BOOLEAN hid = mgr_machine_hidden(mg.install, mg.cur);
@@ -922,6 +951,13 @@ static const char *page_note(page_t p)
         case 4: return hid ? "Puts it back into the GRUB boot menu.\n"
                            : "Leaves it out of the GRUB boot menu; it can still be\n"
                              "started from here.";
+#ifdef _WIN32
+        case 9: return "Puts a shortcut on the Windows desktop.  It starts this\n"
+                       "machine by itself, without the Manager.";
+#else
+        case 9: return "Adds this machine to this computer's applications list.\n"
+                       "It starts from there by itself, without the Manager.";
+#endif
         case 5: return "Deletes the machine's settings and snapshots.  The next\n"
                        "page asks what to do with its hard disks.";
         default: return "Back to the machine list.\n";   /* every note two lines: the box keeps its height */
@@ -2400,6 +2436,7 @@ static void build_page(page_t p)
             add_opt("Rename It", "turn it off first", TRUE, 3);
             add_opt("Make a Copy (Clone)", "turn it off first", TRUE, 6);
             add_opt(hid ? "Show in the Boot Menu" : "Hide from the Boot Menu", "turn it off first", TRUE, 4);
+            if (remote()) add_opt(SHORTCUT_LABEL, NULL, FALSE, 9);
             add_opt("Remove This Machine", "turn it off first", TRUE, 5);
             add_opt("Back to the Machine List", NULL, FALSE, 0);
             cur = 7;
@@ -2412,6 +2449,7 @@ static void build_page(page_t p)
         add_opt("Make a Copy (Clone)", "shares the hard disks", FALSE, 6);
         add_opt(hid ? "Show in the Boot Menu" : "Hide from the Boot Menu",
                 hid ? "hidden from GRUB now" : "shown in GRUB now", FALSE, 4);
+        if (remote()) add_opt(SHORTCUT_LABEL, NULL, FALSE, 9);
         add_opt("Remove This Machine", "asks about its disks", FALSE, 5);
         add_opt("Back to the Machine List", NULL, FALSE, 0);
         cur = 1;
@@ -2436,6 +2474,10 @@ static void build_page(page_t p)
     case PG_CORES:
         add_opt("Start Anyway", NULL, FALSE, 1);
         add_opt("Cancel", NULL, FALSE, 0);
+        cur = 0;
+        break;
+    case PG_NOSTART:
+        add_opt("Close", NULL, FALSE, 0);
         cur = 0;
         break;
     case PG_REMOVE: {
@@ -2539,6 +2581,7 @@ static void off_wait_tick(void)
 
 static void go_back(void)
 {
+    if (mg.launch_only) { mg.act = ACT_POWER; return; }     /* §mgr-start — there is no Manager behind it */
     if (mg.pg == PG_X_RUN) return;
     if (mg.pg == PG_INS_RUN) return;                       /* installing: only its Cancel row stops it */
     if (mg.pg == PG_INS_END) mg.nback = 0;
@@ -2749,6 +2792,17 @@ static void commit(void)
             mg.osel = 4;                            /* stays on Hide / Show */
             break;
         case 5: go(PG_REMOVE); break;
+        case 9: {                                   /* §shortcut */
+            char why[160] = "";
+            mg.status_info = shortcut_make(mg.install, mg.cur, why, sizeof why) != 0;
+#ifdef _WIN32
+            if (mg.status_info) snprintf(mg.status, sizeof mg.status, "A shortcut to \"%.60s\" is on the desktop.", mg.cur);
+#else
+            if (mg.status_info) snprintf(mg.status, sizeof mg.status, "\"%.60s\" is in the applications list now.", mg.cur);
+#endif
+            else snprintf(mg.status, sizeof mg.status, "That did not work: %.150s", why);
+            break;
+        }
         case 6: {                                   /* §clone — "<name> 2", "<name> 3" … */
             char why[96];
             for (int k = 2; k < 100; k++) {
@@ -2779,15 +2833,19 @@ static void commit(void)
     case PG_OFFWAIT: go_back(); break;
     case PG_CORES: {
         const BOOLEAN yes = o->val != 0;
-        go_back();
+        if (mg.launch_only && yes) { mg.pg = PG_LIST; mg.nback = 0; }
+        else go_back();
         if (yes) { mg.cores_ok = TRUE; mg.act = ACT_START; }
         break;
     }
+    case PG_NOSTART: go_back(); break;
     case PG_RENAME:
+        if (now_runs()) return;
         if (EFI_ERROR(mgr_rename(mg.install, mg.cur, mg.nw.name, err, sizeof err))) {
             snprintf(mg.status, sizeof mg.status, "%s", err[0] ? err : "Could not rename the machine.");
             return;
         }
+        if (remote()) shortcut_rename(mg.install, mg.cur, mg.nw.name);
         snprintf(mg.cur, sizeof mg.cur, "%.40s", mg.nw.name);
         snprintf(mg.select_after, sizeof mg.select_after, "%s", mg.cur);
         scan_machines();
@@ -2808,10 +2866,12 @@ static void commit(void)
         break;
     case PG_REMOVE:
         if (!o->val) { go_back(); break; }
+        if (now_runs()) return;
         if (EFI_ERROR(mgr_remove(mg.install, mg.cur, err, sizeof err))) {
             snprintf(mg.status, sizeof mg.status, "%s", err[0] ? err : "Could not remove the machine.");
             return;
         }
+        if (remote()) shortcut_drop(mg.install, mg.cur);
         {
             UINTN gone = 0, kept = 0;
             for (UINTN i = 0; o->val == 2 && i < mg.nrm; i++) {
@@ -3063,7 +3123,7 @@ static void draw_wizard(surface_t *s)
     else if (is_x_page(mg.pg))   snprintf(title, sizeof title, "%s%s", xp.out ? "Export Machines" : "Import Machines",
                                           mg.pg == PG_X_FILE ? (xp.out ? " - Folder" : " - File") : mg.pg == PG_X_MACH ? " - Machines" : mg.pg == PG_X_MEDIA ? " - Media" : mg.pg == PG_X_NAME ? " - Name" : "");
     else if (mg.pg == PG_RENAME || mg.pg == PG_REMOVE || mg.pg == PG_CLONE ||
-             (mg.pg >= PG_TURNOFF && mg.pg <= PG_CORES))
+             (mg.pg >= PG_TURNOFF && mg.pg <= PG_NOSTART))
                                  snprintf(title, sizeof title, "%s - %s", page_question(mg.pg), mg.cur);
     else                         snprintf(title, sizeof title, "New Machine - %s", page_question(mg.pg));
     if (mg.pg == PG_SUMMARY) summary_lines(lines, &nl);
@@ -3090,8 +3150,9 @@ static void draw_wizard(surface_t *s)
       : mg.pg == PG_HK_KEY ? "Ctrl/Alt + a key = Set    Del = (none)    Esc = Back"
       : mg.pg == PG_HOST || mg.pg == PG_HK_LIST || mg.pg == PG_VCAP || mg.pg == PG_DISPLAY || mg.pg == PG_CLOCK
               ? "Enter = Change    ↑↓ = Move    Esc = Back"
+      : mg.pg == PG_NOSTART ? "Enter = Close"
       : mg.pg == PG_SETTINGS || mg.pg == PG_HK_CATS || mg.pg == PG_PREF_PICK
-     || mg.pg == PG_SUMMARY || mg.pg == PG_MACHINE || mg.pg == PG_REMOVE || (mg.pg >= PG_TURNOFF && mg.pg <= PG_CORES) || mg.pg == PG_HOST_PICK || mg.pg == PG_UPDATE
+     || mg.pg == PG_SUMMARY || mg.pg == PG_MACHINE || mg.pg == PG_REMOVE || (mg.pg >= PG_TURNOFF && mg.pg <= PG_NOSTART) || mg.pg == PG_HOST_PICK || mg.pg == PG_UPDATE
               ? "Enter = Select    ↑↓ = Move    Esc = Back"
               : "Enter = Next    ↑↓ = Select    Esc = Back";
     ui_vmenu_screen_t sc;
@@ -3479,7 +3540,8 @@ void ui_manager_init(const char *install_dir, UINT32 w, UINT32 h)
     else          mgr_drop_half_images(mg.install);
     scan_machines();
     mgr_write_machines_cfg(mg.install);                    /* §menu-drift — machine folders put in or taken out by hand */
-    {   char st[600];                                       /* §machine-pkg — an import a power cut ended */
+    if (!mg.launch_only) {                                 /* (beside a Manager that may be importing right now) */
+        char st[600];                                       /* §machine-pkg — an import a power cut ended */
         snprintf(st, sizeof st, "%s/.osapkg-import", mg.install);
         if (!access(st, F_OK)) mi_pkg_clean(ins_tool(), mg.install);
     }
@@ -3488,7 +3550,8 @@ void ui_manager_init(const char *install_dir, UINT32 w, UINT32 h)
     /* §self-update — the background check (appliance-init) noted a newer release: ask (never automatic) */
     {
         su_state_t st = su_state();
-        if ((st == SU_AVAILABLE || st == SU_FAILED) && !su_dismissed()) go(PG_UPDATE);
+        if (mg.launch_only) ;                              /* only the machine */
+        else if ((st == SU_AVAILABLE || st == SU_FAILED) && !su_dismissed()) go(PG_UPDATE);
         else update_status_line();
         serial_printf("[manager] self-update: state %d · %s → %s\n", (int)st, su_installed(), su_version());
     }
@@ -3792,7 +3855,6 @@ void ui_manager_say(const char *say, BOOLEAN bad)
 
 static void ask_cores(const char *name)
 {
-    mg.launch_only = FALSE;
     snprintf(mg.cur, sizeof mg.cur, "%s", name);
     go(PG_CORES);
     mg.dirty = TRUE;
@@ -3867,7 +3929,7 @@ void ui_manager_tick(void)
             const BOOLEAN anyway = mg.cores_ok, fits = !bm || run_fits(bm);
             mg.cores_ok = FALSE;
             if (bm && fits && !anyway && multi() && no_core_left(cw, sizeof cw)) { ask_cores(bm->name); return; }
-            if (bm && (!fits || !box_prepare(bm))) { mg.launch_only = FALSE; mg.dirty = TRUE; return; }   /* §mgr-start: the Manager, with why */
+            if (bm && (!fits || !box_prepare(bm))) { if (mg.launch_only) launch_failed(); mg.dirty = TRUE; return; }
             if (bm && !mg.launch_only) {
                 mg.status_info = run_machine(bm);
                 snprintf(mg.status, sizeof mg.status, mg.status_info ? "\"%.60s\" runs in its own window." : "\"%.60s\" could not be started.", bm->name);
@@ -3894,6 +3956,7 @@ void ui_manager_tick(void)
             return;
         }
 #endif
+        if (settings && mg.pg == PG_MACHINE && now_runs()) { mg.dirty = TRUE; return; }
         if (mg.pg == PG_MACHINE) {                          /* from the machine menu: by name */
             for (int i = 0; i < mg.n; i++)
                 if (!strcmp(mg.m[i].name, mg.cur)) start_machine(&mg.m[i], settings);

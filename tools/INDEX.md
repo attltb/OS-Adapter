@@ -283,6 +283,8 @@
 - `seat-vm.py` — 그 PC 한 대를 켜 두고 키 · 그림 · 안의 셸 (`sh=`)
 - `multi-check.sh` — 여러 머신 동시에 켜기 (리눅스 박스 러너 · 1 분)
 - `multi-check.ps1` — 같은 것 (윈도우 박스 러너)
+- `launch-check.sh` — 데스크톱의 Manager 는 하나 · `--start` · 바로가기 (리눅스 박스 러너 · 1 분)
+- `launch-check.ps1` — 같은 것 (윈도우 박스 러너 · 시험용 가상 PC 에서만)
 - `mok-vm-test.sh` — Secure Boot 켠 Ubuntu
 - `tpm-luks-vm-test.sh` — 설치가 TPM 봉인 LUKS 를 깨지 않는지
 - `usb-write-test.sh` — `osa-install usb` 를 QEMU USB 에

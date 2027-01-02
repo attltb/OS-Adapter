@@ -257,6 +257,17 @@ static run_slot_t *by_pid(uint32_t pid)
     return hit;
 }
 void runreg_enter_manager(const char *dir) { runreg_enter(dir); if (g_me) g_me->manager = 1; }
+int runreg_manager_there(const char *dir, uint32_t *pid)
+{
+    for (int i = 0; i < 50; i++) {
+        const run_slot_t *s = find(dir);
+        if (!s || !alive(s) || s->pid == runreg_plat_pid() || s->pid == runreg_plat_replaces()) return 0;
+        if (pid) *pid = s->pid;
+        if (!s->left) return 1;
+        usleep(100000);
+    }
+    return 0;
+}
 void runreg_note_setup(const char *dir) { if (g_me) snprintf(g_me->setup, sizeof g_me->setup, "%s", dir ? dir : ""); }
 void runreg_busy(int on) { if (g_me) g_me->busy = (uint32_t)on; }
 int  runreg_in_setup(const char *dir)

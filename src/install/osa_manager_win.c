@@ -61,7 +61,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
             WideCharToMultiByte(CP_UTF8, 0, argv[a], -1, dest, sizeof dest, NULL, NULL);
     }
     if (start[0]) setenv8("OSA_MANAGER_START", start);   /* §mgr-start — the Manager starts it at once */
-    if (!dest[0]) osi_win_conf_read(dest, sizeof dest, guid, sizeof guid);
+    if (!dest[0]) {
+        osi_win_conf_read(dest, sizeof dest, guid, sizeof guid);
+        if (dest[0]) setenv8("OSA_INSTALL_OWN", "1");      /* §shortcut: it needs no folder (host/win/shortcut_win.c) */
+    }
     if (!dest[0]) {
         static char found[8][OSI_PATH_CAP];
         if (osi_find_installs(found, 8) > 0) snprintf(dest, sizeof dest, "%s", found[0]);
@@ -96,7 +99,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
     snprintf(p, sizeof p, "%s\\boot", dest);     setenv8("OSA_ASSETS", p);
     setenv8("KVM_RUN_SECS", "0");
 
-    /* the log: %LOCALAPPDATA%\OS Adapter\manager.log (the last run's) */
+    /* the log: %LOCALAPPDATA%\OS Adapter\manager.log (the last run's — added to while another of our programs runs: they
+     * share it, and the table of what runs is there · host/win/runreg_win.c) */
     wchar_t logp[MAX_PATH] = L"";
     HANDLE log = INVALID_HANDLE_VALUE;
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", logp, MAX_PATH);
@@ -105,7 +109,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
         CreateDirectoryW(logp, NULL);
         wcscat(logp, L"\\manager.log");
         SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
-        log = CreateFileW(logp, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, 0, NULL);
+        HANDLE runs = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\osa-running");
+        log = CreateFileW(logp, FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, runs ? OPEN_ALWAYS : CREATE_ALWAYS, 0, NULL);
+        if (runs) CloseHandle(runs);
     }
     STARTUPINFOW si = { .cb = sizeof si };
     if (log != INVALID_HANDLE_VALUE) {

@@ -59,6 +59,7 @@ enum { RUN_BUSY_NO = 0, RUN_BUSY_WORK, RUN_BUSY_SETUP };        /* it writes som
 enum { RUN_OFF_NO = 0, RUN_OFF_WAIT, RUN_OFF_ASK, RUN_OFF_LAST };  /* «Power Off Computer»: buttons pressed, waiting · some did not end: ask · told to end */
 
 void     runreg_enter_manager(const char *dir);      /* this process is the Manager (or a Setup it opened) */
+int      runreg_manager_there(const char *dir, uint32_t *pid);   /* another process is that Manager (one on its way out is waited for) */
 void     runreg_note_setup(const char *dir);         /* … and it has this machine's Setup open (NULL = none) */
 void     runreg_busy(int on);                        /* … it writes something */
 int      runreg_in_setup(const char *dir);           /* the Manager has that machine's Setup open */

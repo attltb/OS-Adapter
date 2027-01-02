@@ -148,8 +148,18 @@ Alt+Tab · 윈도우의 작업 보기에서 익힌 모양이라 «오가는 창�
   `Local\osa-running`.  한 칸 = 머신 폴더 · pid 와 시작 시각 · 끝난 꼴 · vCPU 코어 · MAC · 실물 디스크.  살아 있음은 pid 와 시작 시각으로
   판정하므로 죽은 칸을 치울 필요가 없다.  다시 시작은 켜진 것으로 남는다 (리눅스는 execv 라 pid 가 같고, 윈도우는 새 프로세스가 칸을 잇는다).
   표를 못 만들면 머신은 혼자인 것처럼 돈다.
-- **켜기** = `ui_manager.c` run_machine.  목록의 Enter 만이다 — 바로가기의 `--start <머신>` 은 예전처럼 그 프로세스가 머신이 된다
-  (이미 켜져 있으면 그 창을 앞으로 부르고 끝난다).  Setup (Settings) 도 예전처럼 Manager 가 바뀌었다 돌아온다.
+- **켜기** = `ui_manager.c` run_machine.  목록의 Enter 만이다 — 바로가기의 `--start <머신>` 은 그 프로세스가 머신이 된다
+  (이미 켜져 있으면 그 창을 앞으로 부르고 끝난다).  Setup (Settings) 은 Manager 가 바뀌었다 돌아온다.
+- **Manager 는 설치 폴더마다 하나** (§one-mgr · 2027-01-02 사용자 · 베어메탈과 같게) — `vmm_main.c` take_desktop.  Manager (와 그것이 연 Setup) 도
+  표에 `<설치 폴더>/manager` 로 오른다.  둘째 것은 첫째 창을 앞으로 부르고 끝난다.  PC 설치본과 USB 것은 폴더가 달라 따로 열린다.
+  폴더는 본래 이름으로 바꿔 견준다 (심볼릭 링크 · 윈도우의 대소문자).  `--start` 는 여기서 빠진다: Manager 가 있든 없든 머신 창만 뜬다.
+- **Setup 을 연 머신은 켜지 않는다** — 위 덕분에 데스크톱에서도 `runreg_in_setup` 이 통한다 (목록 · `--start` 모두).
+- **`--start` 가 못 켜면** 까닭만 보이고 닫힌다 (PG_NOSTART · 전에는 그 창이 Manager 로 바뀌었다).  코어가 모자라다는 물음에서 Cancel 도 끝낸다.
+- **바로가기** (§shortcut · 2027-01-02 사용자 · `src/host/shortcut.h`) — 머신 메뉴의 한 줄, 데스크톱 Manager 에만.  윈도우 = «Create Desktop
+  Shortcut» (바탕화면 .lnk) · 리눅스 = «Add to Applications» (`~/.local/share/applications`).  묻지 않고 만든다.  이름을 바꾸면 고치고 지우면
+  지운다: 리눅스는 우리가 정한 파일 이름으로, 윈도우는 바탕화면의 .lnk 중 대상과 인수가 우리 것인 것으로 찾는다.  다른 데로 옮긴 것은 못
+  고친다 («There is no machine named …»).  이 컴퓨터의 설치 폴더면 인수에 폴더를 안 적는다 (드라이브 문자가 바뀌어도 되고, 안 마운트된
+  볼륨은 실행기가 마운트한다).  프로그램을 제거하면 리눅스는 목록에서 저절로 빠지고 (TryExec), 윈도우는 .lnk 가 바탕화면에 남는다.
 - Manager → 머신의 부탁 (창을 앞으로 · 끄기) 은 표의 칸에 적고 머신이 이벤트 펌프에서 읽는다.
 - **거절**: 쓰기 가능한 디스크 이미지 (§pool-lock 을 켜기 «전» 에 물음) · 실물 디스크 (표) · 메모리 (이미 켜진 머신이 있을 때만: 남은 메모리 <
   게스트 RAM + 256 MB).  한 머신이 다시 시작하는 동안이면 최대 3 초 기다렸다 묻는다.
@@ -163,7 +173,7 @@ Alt+Tab · 윈도우의 작업 보기에서 익힌 모양이라 «오가는 창�
   브리지 = 머신마다 공유기에서 제 주소를 받는다.  같은 PC 의 머신끼리는 스위치가 되돌려 주지 않으므로 `net_bridge.c` 가 이 PC 가
   내보낸 프레임 중 제 MAC 이 아닌 것을 받는다 (12-31 · 전에는 서로 안 보였다: ARP 응답 없음 → 고친 뒤 PING 4/4 · QEMU 의 도스 둘).
 - 잰 것 (같은 머신 둘 · Hybrid · Doom demo3 의 realtics, 작을수록 빠름): 리눅스 8 코어 227 → 230 · 228.  윈도우 4 코어 267 → 275 · 283.
-- 점검: `tools/multi-check.sh` (리눅스) · `tools/multi-check.ps1` (윈도우) · `tools/box-vm-test.sh` (실물 디스크).
+- 점검: `tools/launch-check.sh` · `.ps1` (Manager 하나 · `--start` · 바로가기) · `tools/multi-check.sh` (리눅스) · `tools/multi-check.ps1` (윈도우) · `tools/box-vm-test.sh` (실물 디스크).
 
 ### 5.2 2 단계 구현 (베어메탈 · 2026-12-31)
 

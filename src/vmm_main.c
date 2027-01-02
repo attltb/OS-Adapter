@@ -476,16 +476,63 @@ static void take_seat(void)
     seat_start();
 }
 
+/* §multi on a desktop OS — the programs of one install folder in the table of what runs.
+ * §one-mgr (2027-01-02 user) — one Manager per install folder, as on bare metal: a second one brings the first to the front and
+ * ends.  Not «--start <machine>» (OSA_MANAGER_START): that one becomes the machine, beside the Manager or without it. */
+static void take_desktop(void)
+{
+    const char *in = getenv("OSA_INSTALL"), *m = getenv("OSA_MACHINE"), *mm = getenv("META_MOUNT"), *st = getenv("OSA_MANAGER_START");
+    char d[700], s[700], t[1024];
+    if (getenv("OSA_MANAGER") && in && *in) {                                 /* one name for the folder, however it was given */
+#ifdef _WIN32
+        const BOOLEAN ok = osa_win_true_path(in, t, sizeof t) != 0;
+#else
+        char *r = realpath(in, NULL);
+        const BOOLEAN ok = r && strlen(r) < sizeof t;
+        if (ok) strcpy(t, r);
+        free(r);
+#endif
+        if (ok && strcmp(t, in)) {
+            setenv("OSA_INSTALL", t, 1);
+            snprintf(d, sizeof d, "%s/manager", t);
+            setenv("META_MOUNT", d, 1);
+            in = getenv("OSA_INSTALL");
+        }
+    }
+    if (!getenv("OSA_MANAGER") && !getenv("OSA_SETUP_ONLY")) {
+        if (m && mm) runreg_enter(mm);                                       /* a machine */
+        return;
+    }
+    if (!in || !*in || (st && *st)) return;
+    snprintf(d, sizeof d, "%s/manager", in);
+    if (!getenv("OSA_MANAGER")) {                                            /* the Manager, showing a machine's Setup */
+        if (!getenv("OSA_FROM_MANAGER")) return;
+        snprintf(s, sizeof s, "%s/machines/%s", in, m ? m : "");
+        runreg_enter_manager(d);
+        runreg_note_setup(s);
+        return;
+    }
+    uint32_t pid = 0;
+    if (!runreg_manager_there(d, &pid)) {
+        runreg_enter_manager(d);
+        runreg_note_setup("");
+        if (!runreg_manager_there(d, &pid)) return;                          /* (two started in the same moment: one has the place) */
+    }
+#ifdef _WIN32
+    osa_win_let_front(pid);
+#endif
+    runreg_request(d, RUN_REQ_SHOW);
+    printf("[manager] the Manager of %s is open already (process %u) - its window to the front\n", in, pid);
+    fflush(stdout);
+    exit(0);
+}
+
 int main(void)
 {
     seat_supervise();                /* §multi — bare metal: from here on a child of the supervisor */
     note_running_machine();
     if (getenv("OSA_SEAT")) take_seat();
-    else
-    /* §multi — a machine in a window on a desktop OS takes its place in the table of running machines (not its Setup, not
-     * the Manager · bare metal: when it can hold more than one) */
-    if (getenv("OSA_REMOTE") && getenv("OSA_MACHINE") && getenv("META_MOUNT") && !getenv("OSA_MANAGER") && !getenv("OSA_SETUP_ONLY"))
-        runreg_enter(getenv("META_MOUNT"));
+    else if (getenv("OSA_REMOTE")) take_desktop();
     host_huge_self();   /* §huge-text — 코드·.bss 를 2 MB 페이지에 (링 0 VM 을 세우기 전) */
     /* Set when the meta fallback already ran the host-disk enumeration, so the
      * POST phase does not repeat it. */

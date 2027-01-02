@@ -125,6 +125,8 @@ static const char *win_title(void)
     static char t[160];
     const char *m = getenv("OSA_MACHINE");
     if (remote_on() && !remote_mgr() && m && *m) { snprintf(t, sizeof t, "%s - OS Adapter", m); return t; }
+    const char *st = getenv("OSA_MANAGER_START");                 /* --start: never the Manager */
+    if (remote_on() && st && *st) { snprintf(t, sizeof t, "%s - OS Adapter", st); return t; }
     return remote_on() ? "Machine Manager (OS Adapter)" : "OS Adapter (KVM dev-box)";
 }
 /* §remote-win — the room a desktop window's picture has on display 0 (where SDL_WINDOWPOS_CENTERED puts it): the
